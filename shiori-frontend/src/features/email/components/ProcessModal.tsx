@@ -1,11 +1,10 @@
 import { useState, useEffect } from "react";
 import { useEmail } from "../hooks/useEmail";
-import * as emailService from "../../../services/emailService";
 import Button from "../../../shared/ui/components/Button";
 import { motion } from "framer-motion";
 
 const ProcessModal = ({ open, onClose, onComplete }: any) => {
-  const { processEmails, job, fetchJobStatus } = useEmail();
+  const { processEmails, job } = useEmail();
 
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");

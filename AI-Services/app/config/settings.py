@@ -4,9 +4,10 @@ from pathlib import Path
 
 # 🔥 Force correct .env path
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
+
 ENV_PATH = BASE_DIR / ".env"
 
-load_dotenv(dotenv_path="E:/Shiori/AI-Services/.env")
+load_dotenv(ENV_PATH)
 class Settings:
     AI_PROVIDER: str = os.getenv("AI_PROVIDER", "ollama")
 
