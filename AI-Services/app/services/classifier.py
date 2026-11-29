@@ -1,26 +1,10 @@
-import asyncio
+
+from app.services.model_service import call_model
 from app.utils.parser import extract_json
 from app.prompts.email_classifier import build_prompt, build_batch_prompt
-from app.config.settings import settings
-
-# providers
-from app.providers.ollama import generate as ollama_generate
-from app.providers.openai_provider import generate as openai_generate
-from app.services.summarizer import summarize_email_async
 
 
-# =========================
-# 🔁 PROVIDER SWITCH
-# =========================
-async def call_model(prompt):
-    if settings.AI_PROVIDER == "openai":
-        return await openai_generate(prompt)
-    else:
-        loop = asyncio.get_event_loop()
-        return await loop.run_in_executor(
-            None,
-            lambda: ollama_generate(prompt, settings.OLLAMA_MODEL_FAST)
-        )
+
 
 # =========================
 # SINGLE
@@ -58,13 +42,13 @@ async def classify_emails_batch(data):
         for email in emails
     ]
 
-    print("COMPRESSED EMAILS:", compressed_emails)
+    # print("COMPRESSED EMAILS:", compressed_emails)
 
     prompt = build_batch_prompt(compressed_emails, labels)
 
     raw = await call_model(prompt)
 
-    print("RAW MODEL OUTPUT:\n", raw)
+    # print("RAW MODEL OUTPUT:\n", raw)
 
     parsed = extract_json(raw)
 
