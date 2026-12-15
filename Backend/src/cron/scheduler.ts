@@ -1,34 +1,33 @@
 import cron from "node-cron";
-import { User } from "../models/user.model";
+import * as profileRepo from "../repositories/profileRepo";
+import type { Profile } from "../repositories/profileRepo";
 import { emailQueue } from "../queue/emailQueue";
 
-function shouldRun(user: any): boolean {
-  const schedule = user.schedule;
-
-  if (!schedule?.enabled) return false;
+function shouldRun(user: Profile): boolean {
+  if (!user.scheduleEnabled) return false;
 
   const now = new Date();
-  const lastRun = schedule.lastScheduledRunAt
-    ? new Date(schedule.lastScheduledRunAt)
+  const lastRun = user.lastScheduledRunAt
+    ? new Date(user.lastScheduledRunAt)
     : null;
 
   // =========================
   // INTERVAL
   // =========================
-  if (schedule.type === "interval") {
+  if (user.scheduleType === "interval") {
     if (!lastRun) return true;
 
     const diffMinutes =
       (now.getTime() - lastRun.getTime()) / 60000;
 
-    return diffMinutes >= schedule.intervalMinutes;
+    return diffMinutes >= user.intervalMinutes;
   }
 
   // =========================
   // DAILY
   // =========================
-  if (schedule.type === "daily") {
-    const [hour, minute] = schedule.dailyTime
+  if (user.scheduleType === "daily") {
+    const [hour, minute] = user.dailyTime
       .split(":")
       .map(Number);
 
@@ -80,21 +79,17 @@ export const startScheduler = () => {
       time: new Date(),
     });
 
-    const users = await User.find({
-      "schedule.enabled": true,
-    });
+    const users = await profileRepo.listScheduled();
 
     for (const user of users) {
       try {
-        const schedule = user.schedule;
-
         // =========================
         // 🔥 HANDLE RUNNING STATE
         // =========================
-        if (schedule.isRunning) {
-          if (schedule.runningType === "cron") {
-            const lastRun = schedule.lastScheduledRunAt
-              ? new Date(schedule.lastScheduledRunAt)
+        if (user.isRunning) {
+          if (user.runningType === "cron") {
+            const lastRun = user.lastScheduledRunAt
+              ? new Date(user.lastScheduledRunAt)
               : null;
 
             const now = new Date();
@@ -107,13 +102,10 @@ export const startScheduler = () => {
             ) {
               console.log(
                 "⚠️ RESETTING STALE CRON LOCK",
-                user._id
+                user.id
               );
 
-              await User.findByIdAndUpdate(user._id, {
-                "schedule.isRunning": false,
-                "schedule.runningType": null,
-              });
+              await profileRepo.resetRunLock(user.id);
             } else {
               continue;
             }
@@ -126,14 +118,14 @@ export const startScheduler = () => {
         if (!shouldRun(user)) continue;
 
         const now = new Date();
-        const lastRun = schedule.lastScheduledRunAt ||
+        const lastRun = user.lastScheduledRunAt ||
           new Date(now.getTime() - 5 * 60 * 1000);
 
-        const traceId = `cron-traceId-${user._id}-${Date.now()}`;
+        const traceId = `cron-traceId-${user.id}-${Date.now()}`;
 
         console.log("📅 SCHEDULER TRIGGER", {
           traceId,
-          userId: user._id,
+          userId: user.id,
           email: user.email,
           lastRun,
           now,
@@ -142,23 +134,11 @@ export const startScheduler = () => {
         // =========================
         // 🔒 ATOMIC LOCK
         // =========================
-        const updated = await User.findOneAndUpdate(
-          {
-            _id: user._id,
-            "schedule.isRunning": false,
-          },
-          {
-            $set: {
-              "schedule.isRunning": true,
-              "schedule.runningType": "cron",
-            },
-          },
-          { returnDocument: "after" }
-        );
+        const claimed = await profileRepo.claimCronRun(user.id);
 
-        if (!updated) {
+        if (!claimed) {
           console.log("⛔ SKIPPED (race condition)", {
-            userId: user._id,
+            userId: user.id,
           });
           continue;
         }
@@ -166,7 +146,7 @@ export const startScheduler = () => {
         await emailQueue.add(
           "process-user-emails",
           {
-            userId: user._id,
+            userId: user.id,
             startTime: lastRun,
             endTime: now,
             jobType:
@@ -174,23 +154,21 @@ export const startScheduler = () => {
             traceId,
           },
           {
-            jobId: `cron-${user._id}-${Date.now()}`,
+            jobId: `cron-${user.id}-${Date.now()}`,
             priority: 1,
           }
         );
 
         console.log("📤 SCHEDULER QUEUED", {
           traceId,
-          userId: user._id,
+          userId: user.id,
         });
 
         // =========================
         // 🔥 OPTIONAL SAFETY UPDATE
         // =========================
         // (prevents duplicate if worker crashes early)
-        await User.findByIdAndUpdate(user._id, {
-          "schedule.lastScheduledRunAt": now,
-        });
+        await profileRepo.touchScheduledRun(user.id, now);
 
       } catch (err: any) {
         console.error("❌ Scheduler error", {

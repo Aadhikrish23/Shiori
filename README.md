@@ -1,3 +1,16 @@
+# Shiori
+
+Gmail automation: sign in with Google, classify email with an AI service, then label and archive it, with live progress over WebSockets.
+
+- `Backend/`: Express + TypeScript API on Postgres (Prisma) and Redis. Setup and details in [Backend/README.md](Backend/README.md).
+- `shiori-frontend/`: React + Vite app. `npm install && npm run dev`.
+- `AI-Services/`: Python FastAPI service that classifies email.
+- `start-dev.bat` starts all three on Windows.
+
+Needs Redis and Postgres running locally. The database moved from MongoDB to Postgres on 2026-12-15; there is no data migration, since the old database held development data only.
+
+The rest of this file is a directory listing.
+
 
 ```
 Shiori

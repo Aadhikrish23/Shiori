@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
 interface LabelConfig {
-  _id: string;
+  id: string;
   name: string;
   tags: string[];
 }
@@ -27,13 +27,13 @@ export const useLabelConfigStore = create<Store>((set) => ({
 
   removeConfigLocal: (id) =>
     set((state) => ({
-      configs: state.configs.filter((c) => c._id !== id),
+      configs: state.configs.filter((c) => c.id !== id),
     })),
 
   updateConfigLocal: (updated) =>
     set((state) => ({
       configs: state.configs.map((c) =>
-        c._id === updated._id ? updated : c
+        c.id === updated.id ? updated : c
       ),
     })),
 }));

@@ -1,6 +1,5 @@
 import { classifyEmailsBatch } from "../services/aiService";
 import { Email } from "../types/email";
-import { ILabelConfig } from "../models/labelConfig.model";
 import {
   applyLabel,
   archiveEmail,
@@ -8,18 +7,18 @@ import {
   getOrCreateLabel,
   starEmail,
 } from "../services/gmailService";
-import { getAllLabels } from "../repositories/labelConfigRepo";
+import { getAllLabels, ILabelConfig } from "../repositories/labelConfigRepo";
+import { UserId } from "../types/ids";
 import {
   isProcessed,
   markAsProcessed,
 } from "../repositories/processedEmailRepo";
-import mongoose from "mongoose";
 import pLimit from "p-limit";
 import { pubClient } from "../config/redis";
 import { getEmailsStream } from "../services/gmailService";
 
 interface JobParams {
-  userId: mongoose.Types.ObjectId;
+  userId: UserId;
   startTime?: Date;
   endTime?: Date;
   includeProcessed?: boolean;

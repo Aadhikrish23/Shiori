@@ -204,7 +204,7 @@ const Emails = () => {
     }
 
     return emails.map((email) => (
-      <EmailRow key={email._id} email={email} onClick={handleEmailClick} />
+      <EmailRow key={email.id} email={email} onClick={handleEmailClick} />
     ));
   }, [emails, loading, handleEmailClick]);
   // =========================

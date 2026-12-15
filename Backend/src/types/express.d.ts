@@ -1,11 +1,10 @@
 import { Request } from "express";
-import mongoose from "mongoose";
+import { UserId } from "./ids";
 
 export interface AuthRequest extends Request {
   user?: {
-    id: mongoose.Types.ObjectId;
+    id: UserId;
     email?: string;
     plan?: "free" | "premium";
-    
   };
 }

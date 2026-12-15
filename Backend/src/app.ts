@@ -7,7 +7,7 @@ dotenv.config();
 
 import emailRoutes from "./routes/emailRoutes";
 import { errorHandler } from "./middlewares/errorHandler";
-import connectMongoose from "./config/mongo";
+import { connectPostgres } from "./config/postgres";
 import { connectRedis } from "./config/redis";
 import authRoutes from "./routes/authRoutes";
 import { startScheduler } from "./cron/scheduler";
@@ -57,7 +57,7 @@ app.get("/", (req: Request, res: Response) => {
 app.use(errorHandler);
 const server = http.createServer(app);
 const startServer = async () => {
-  await connectMongoose();
+  await connectPostgres();
   await connectRedis();
   const io = initSocket(server);
   await subClient.subscribe("job-progress", (message) => {

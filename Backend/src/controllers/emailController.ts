@@ -1,7 +1,8 @@
 import { NextFunction, Request, Response } from "express";
 import { emailQueue } from "../queue/emailQueue";
 import * as emailService from "../services/emailServices";
-import { User } from "../models/user.model";
+import * as profileRepo from "../repositories/profileRepo";
+import * as emailRepo from "../repositories/processedEmailRepo";
 import {
   archiveEmail,
   getFullEmail,
@@ -10,7 +11,6 @@ import {
   unArchiveEmail,
   unStarEmail,
 } from "../services/gmailService";
-import { ProcessedEmail } from "../models/processedEmail.model";
 import { AuthRequest } from "../types/express";
 // 🔥 PROCESS DEFAULT (cron/manual trigger)
 export const processUserEmails = async (req: AuthRequest, res: Response) => {
@@ -26,9 +26,7 @@ export const processUserEmails = async (req: AuthRequest, res: Response) => {
     userId,
     jobType: req.user?.plan === "premium" ? "premium" : "free",
   });
-  await User.findByIdAndUpdate(userId, {
-    currentJobId: job.id,
-  });
+  await profileRepo.setCurrentJobId(userId, job.id ?? null);
   res.json({ message: "User job added" });
 };
 
@@ -79,9 +77,7 @@ export const processCustomRange = async (
         priority: 2,
       },
     );
-    await User.findByIdAndUpdate(userId, {
-      currentJobId: job.id,
-    });
+    await profileRepo.setCurrentJobId(userId, job.id ?? null);
     res.json({
       message: "Custom processing job added",
     });
@@ -199,9 +195,7 @@ export const processBulkEmails = async (req: AuthRequest, res: Response) => {
       priority: 5, // 🔥 LOW priority
     },
   );
-  await User.findByIdAndUpdate(userId, {
-    currentJobId: job.id,
-  });
+  await profileRepo.setCurrentJobId(userId, job.id ?? null);
   res.json({
     message: "Bulk processing started",
   });
@@ -242,14 +236,7 @@ export const markImportantController = async (
   }
   await starEmail(userId, messageId);
 
-  await ProcessedEmail.updateOne(
-    { userId: userId as any, messageId },
-    {
-      $set: {
-        action: "needs_action",
-      },
-    },
-  );
+  await emailRepo.setAction(userId, messageId, "needs_action");
 
   res.json({ success: true });
 };
@@ -264,14 +251,7 @@ export const archiveController = async (req: AuthRequest, res: Response) => {
   }
   await archiveEmail(userId, messageId);
 
-  await ProcessedEmail.updateOne(
-    { userId: userId as any, messageId },
-    {
-      $set: {
-        action: "noise",
-      },
-    },
-  );
+  await emailRepo.setAction(userId, messageId, "noise");
 
   res.json({ success: true });
 };
@@ -287,14 +267,7 @@ export const unarchiveController = async (req: AuthRequest, res: Response) => {
   }
   await unArchiveEmail(userId, messageId);
 
-  await ProcessedEmail.updateOne(
-    { userId: userId as any, messageId },
-    {
-      $set: {
-        action: "info",
-      },
-    },
-  );
+  await emailRepo.setAction(userId, messageId, "info");
 
   res.json({ success: true });
 };
@@ -312,14 +285,7 @@ export const unmarkImportantController = async (
   }
   await unStarEmail(userId, messageId);
 
-  await ProcessedEmail.updateOne(
-    { userId: userId as any, messageId },
-    {
-      $set: {
-        action: "info",
-      },
-    },
-  );
+  await emailRepo.setAction(userId, messageId, "info");
 
   res.json({ success: true });
 };

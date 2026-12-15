@@ -26,7 +26,7 @@ const EmailFilters = ({ filters, setFilters, onBulkArchive }: Props) => {
         >
           <option value="">All Labels</option>
           {configs.map((label) => (
-            <option key={label._id} value={label.name}>
+            <option key={label.id} value={label.name}>
               {label.name.charAt(0).toUpperCase() + label.name.slice(1)}
             </option>
           ))}

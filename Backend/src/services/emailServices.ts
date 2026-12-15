@@ -1,26 +1,27 @@
-import mongoose from "mongoose";
+import { UserId } from "../types/ids";
 import {
   getEmailStats,
-  getDashboardStats,getProcessedEmailsWithFilters,getProcessedCount
+  getDashboardStats,getProcessedEmailsWithFilters,getProcessedCount,
+  findUnarchivedNoise,
+  markNoiseArchived,
 } from "../repositories/processedEmailRepo";
 import { archiveEmail, getTotalEmailCount } from "./gmailService";
 
 import { decrypt } from "../utils/crypto";
-import { ProcessedEmail } from "../models/processedEmail.model";
 
 
-export const getStats = async (userId:mongoose.Types.ObjectId ) => {
+export const getStats = async (userId:UserId ) => {
   return await getEmailStats(userId);
 };
 
-export const getDashboard = async (userId:mongoose.Types.ObjectId  ) => {
+export const getDashboard = async (userId:UserId  ) => {
   return await getDashboardStats(userId);
 };
 
 
 
 export const getEmailList = async (
-  userId: mongoose.Types.ObjectId,
+  userId: UserId,
   query: any
 ) => {
   const page = Math.max(parseInt(query.page) || 1, 1);
@@ -59,7 +60,7 @@ export const getEmailList = async (
 };
 
 export const getEmailOverview = async (
-  userId: mongoose.Types.ObjectId
+  userId: UserId
 ) => {
   const [processed, total] = await Promise.all([
     getProcessedCount(userId),
@@ -74,26 +75,14 @@ export const getEmailOverview = async (
     totalUnprocessed: unprocessed,
   };
 };
-export const archiveNoiseEmails = async (userId:mongoose.Types.ObjectId ) => {
-  const noiseEmails = await ProcessedEmail.find({
-    userId:userId as any,
-    action: "noise",
-    isArchived: { $ne: true },
-  });
+export const archiveNoiseEmails = async (userId:UserId ) => {
+  const noiseEmails = await findUnarchivedNoise(userId);
 
   for (const email of noiseEmails) {
     await archiveEmail(userId, email.messageId);
   }
 
-  await ProcessedEmail.updateMany(
-    {
-      userId:userId as any,
-      action: "noise",
-    },
-    {
-      $set: { isArchived: true, isImportant: false },
-    }
-  );
+  await markNoiseArchived(userId);
 
   return noiseEmails.length;
 };

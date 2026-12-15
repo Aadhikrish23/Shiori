@@ -1,6 +1,6 @@
 import { google } from "googleapis";
 import { config } from "../config";
-import { User } from "../models/user.model";
+import * as profileRepo from "../repositories/profileRepo";
 import { encrypt } from "../utils/crypto";
 
 const oAuth2Client = new google.auth.OAuth2(
@@ -37,21 +37,20 @@ console.log("SCOPES:", tokenInfo.scopes);
   const userInfo = await oauth2.userinfo.get();
   const email = userInfo.data.email!;
 
-  let user = await User.findOne({ email });
+  let user = await profileRepo.findByEmail(email);
 
   if (!user) {
-    user = await User.create({
+    user = await profileRepo.createProfile({
       email,
       accessToken: encrypt(tokens.access_token!),
       refreshToken: encrypt(tokens.refresh_token!),
     });
   } else {
-    user.accessToken = encrypt(tokens.access_token!);
-
-    if (tokens.refresh_token) {
-      user.refreshToken = encrypt(tokens.refresh_token);
-    }
-    await user.save();
+    user = await profileRepo.updateTokens(
+      user.id,
+      encrypt(tokens.access_token!),
+      tokens.refresh_token ? encrypt(tokens.refresh_token) : undefined,
+    );
   }
 
   return user;
