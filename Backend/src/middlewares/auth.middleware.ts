@@ -1,11 +1,11 @@
 import { RequestHandler } from "express";
-import { AuthRequest } from "../types/express";
+import { isUuid } from "../types/ids";
 
 export const requireAuth: RequestHandler = (req: any, res, next) => {
   try {
     const sessionUser = (req.session as any)?.user;
 
-    if (!sessionUser || !sessionUser.id) {
+    if (!sessionUser || !isUuid(sessionUser.id)) {
       return res.status(401).json({ error: "Unauthorized" });
     }
 

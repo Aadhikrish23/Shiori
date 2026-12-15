@@ -1,12 +1,12 @@
 import { prisma } from "../db/prisma";
-import { UserId } from "../types/ids";
+import { UserId, isUuid } from "../types/ids";
 import { ShioriProfile, Prisma } from "../generated/prisma/client";
 import { ScheduleType } from "../generated/prisma/enums";
 
 export type Profile = ShioriProfile;
 
 export const findById = (id: UserId) =>
-  prisma.shioriProfile.findUnique({ where: { id } });
+  isUuid(id) ? prisma.shioriProfile.findUnique({ where: { id } }) : Promise.resolve(null);
 
 export const findByEmail = (email: string) =>
   prisma.shioriProfile.findUnique({ where: { email } });

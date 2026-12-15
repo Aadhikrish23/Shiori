@@ -134,7 +134,7 @@ test("data is scoped per user", async () => {
   const b = await makeProfile("scopeB");
   await emailRepo.markAsProcessed(a.id, "same", emailData());
   assert.equal(await emailRepo.isProcessed(b.id, "same"), false);
-  const l = await labelRepo.createLabel(a.id, "Work", ["Boss"], "d");
+  const l = await labelRepo.createLabel(a.id, `${run}-Work`, ["Boss"], "d");
   assert.equal(await labelRepo.updateLabel(b.id, l.id, "x", [], ""), null);
   await labelRepo.deleteLabel(b.id, l.id);
   assert.equal((await labelRepo.getAllLabels(a.id)).length, 1);
@@ -155,6 +155,14 @@ test("labels: lowercase, unique per user, update and delete", async () => {
 
   await labelRepo.deleteLabel(p.id, l.id);
   assert.equal((await labelRepo.getAllLabels(p.id)).length, 0);
+});
+
+test("malformed ids behave like not-found instead of throwing", async () => {
+  const p = await makeProfile("baduuid");
+  assert.equal(await profileRepo.findById("not-a-uuid"), null);
+  assert.equal(await labelRepo.updateLabel(p.id, "not-a-uuid", "x", [], ""), null);
+  assert.deepEqual(await labelRepo.deleteLabel(p.id, "not-a-uuid"), { count: 0 });
+  assert.match(p.id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 });
 
 test("tag library: concurrent updates keep exact counts", async () => {

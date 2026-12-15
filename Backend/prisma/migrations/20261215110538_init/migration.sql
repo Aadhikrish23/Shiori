@@ -15,7 +15,7 @@ CREATE TYPE "EmailAction" AS ENUM ('needs_action', 'waiting', 'info', 'noise');
 
 -- CreateTable
 CREATE TABLE "profiles" (
-    "id" TEXT NOT NULL,
+    "id" UUID NOT NULL,
     "workspaceId" TEXT NOT NULL DEFAULT 'default',
     "email" TEXT NOT NULL,
     "accessToken" TEXT NOT NULL,
@@ -39,9 +39,9 @@ CREATE TABLE "profiles" (
 
 -- CreateTable
 CREATE TABLE "processed_emails" (
-    "id" TEXT NOT NULL,
+    "id" UUID NOT NULL,
     "workspaceId" TEXT NOT NULL DEFAULT 'default',
-    "userId" TEXT NOT NULL,
+    "userId" UUID NOT NULL,
     "messageId" TEXT NOT NULL,
     "subject" TEXT,
     "from" TEXT,
@@ -60,9 +60,9 @@ CREATE TABLE "processed_emails" (
 
 -- CreateTable
 CREATE TABLE "labels" (
-    "id" TEXT NOT NULL,
+    "id" UUID NOT NULL,
     "workspaceId" TEXT NOT NULL DEFAULT 'default',
-    "userId" TEXT NOT NULL,
+    "userId" UUID NOT NULL,
     "name" TEXT NOT NULL,
     "tags" TEXT[],
     "description" TEXT NOT NULL DEFAULT '',
@@ -72,7 +72,7 @@ CREATE TABLE "labels" (
 
 -- CreateTable
 CREATE TABLE "tag_library" (
-    "id" TEXT NOT NULL,
+    "id" UUID NOT NULL,
     "keyword" TEXT NOT NULL,
     "usageCount" INTEGER NOT NULL DEFAULT 1,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -83,8 +83,8 @@ CREATE TABLE "tag_library" (
 
 -- CreateTable
 CREATE TABLE "tag_counts" (
-    "id" TEXT NOT NULL,
-    "libraryId" TEXT NOT NULL,
+    "id" UUID NOT NULL,
+    "libraryId" UUID NOT NULL,
     "tag" TEXT NOT NULL,
     "count" INTEGER NOT NULL DEFAULT 1,
 

@@ -1,5 +1,5 @@
 import { prisma } from "../db/prisma";
-import { UserId } from "../types/ids";
+import { UserId, isUuid } from "../types/ids";
 import { Label } from "../generated/prisma/client";
 import { updateTagLibrary } from "./tagLibraryRepo";
 
@@ -38,6 +38,8 @@ export const updateLabel = async (
   tags: string[],
   description: string,
 ): Promise<Label | null> => {
+  if (!isUuid(id)) return null;
+
   const { count } = await prisma.label.updateMany({
     where: { id, userId },
     data: {
@@ -55,4 +57,6 @@ export const updateLabel = async (
 
 // 🔹 Delete label
 export const deleteLabel = (userId: UserId, id: string) =>
-  prisma.label.deleteMany({ where: { id, userId } });
+  isUuid(id)
+    ? prisma.label.deleteMany({ where: { id, userId } })
+    : Promise.resolve({ count: 0 });
