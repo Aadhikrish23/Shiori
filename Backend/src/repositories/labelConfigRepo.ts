@@ -1,26 +1,28 @@
-import mongoose from "mongoose";
-import { LabelConfig, ILabelConfig } from "../models/labelConfig.model";
-import { TagLibrary } from "../models/tagLibrary.model";
+import { prisma } from "../db/prisma";
+import { UserId } from "../types/ids";
+import { Label } from "../generated/prisma/client";
+import { updateTagLibrary } from "./tagLibraryRepo";
+
+export type ILabelConfig = Label;
 
 // 🔹 Get all labels (USER SCOPED)
-export const getAllLabels = async (
-  userId: mongoose.Types.ObjectId
-): Promise<ILabelConfig[]> => {
-  return await LabelConfig.find({ userId });
-};
+export const getAllLabels = (userId: UserId): Promise<Label[]> =>
+  prisma.label.findMany({ where: { userId } });
 
 // 🔹 Create label
 export const createLabel = async (
-   userId: mongoose.Types.ObjectId,
+  userId: UserId,
   name: string,
   tags: string[],
-  description: string
-): Promise<ILabelConfig> => {
-  const label = await LabelConfig.create({
-    userId,
-    name: name.toLowerCase(),
-    tags: tags.map((t) => t.toLowerCase()),
-    description
+  description: string,
+): Promise<Label> => {
+  const label = await prisma.label.create({
+    data: {
+      userId,
+      name: name.toLowerCase(),
+      tags: tags.map((t) => t.toLowerCase()),
+      description,
+    },
   });
 
   await updateTagLibrary(name, tags);
@@ -28,64 +30,29 @@ export const createLabel = async (
   return label;
 };
 
-// 🔹 Update label
+// 🔹 Update label (null when it doesn't exist or isn't the user's)
 export const updateLabel = async (
-   userId: mongoose.Types.ObjectId,
+  userId: UserId,
   id: string,
   name: string,
   tags: string[],
-   description: string
-): Promise<ILabelConfig | null> => {
-  const label = await LabelConfig.findOneAndUpdate(
-    { _id: id, userId },
-    {
+  description: string,
+): Promise<Label | null> => {
+  const { count } = await prisma.label.updateMany({
+    where: { id, userId },
+    data: {
       name: name.toLowerCase(),
       tags: tags.map((t) => t.toLowerCase()),
-       description
+      description,
     },
-    { new: true }
-  );
+  });
+  if (count === 0) return null;
 
-  if (label) {
-    await updateTagLibrary(name, tags);
-  }
+  await updateTagLibrary(name, tags);
 
-  return label;
+  return prisma.label.findFirst({ where: { id, userId } });
 };
 
 // 🔹 Delete label
-export const deleteLabel = async ( userId: mongoose.Types.ObjectId, id: string) => {
-  return await LabelConfig.findOneAndDelete({ _id: id, userId });
-};
-
-// 🔥 Tag Library Updater (NO CHANGE)
-const updateTagLibrary = async (keyword: string, tags: string[]) => {
-  const normalizedKeyword = keyword.toLowerCase();
-
-  let doc = await TagLibrary.findOne({ keyword: normalizedKeyword });
-
-  if (!doc) {
-    await TagLibrary.create({
-      keyword: normalizedKeyword,
-      tags: tags.map((t) => ({ tag: t.toLowerCase(), count: 1 })),
-      usageCount: 1,
-    });
-    return;
-  }
-
-  const tagMap = new Map(doc.tags.map((t) => [t.tag, t]));
-
-  tags.forEach((tag) => {
-    const normalizedTag = tag.toLowerCase();
-
-    if (tagMap.has(normalizedTag)) {
-      tagMap.get(normalizedTag)!.count += 1;
-    } else {
-      doc.tags.push({ tag: normalizedTag, count: 1 });
-    }
-  });
-
-  doc.usageCount += 1;
-
-  await doc.save();
-};
+export const deleteLabel = (userId: UserId, id: string) =>
+  prisma.label.deleteMany({ where: { id, userId } });

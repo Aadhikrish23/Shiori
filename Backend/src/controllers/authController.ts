@@ -20,7 +20,7 @@ export const googleCallback = async (req: any, res: Response) => {
     const user = await handleGoogleCallback(code);
 
     req.session.user = {
-      id: user._id.toString(), // 🔥 IMPORTANT (string)
+      id: user.id,
       email: user.email,
     };
 

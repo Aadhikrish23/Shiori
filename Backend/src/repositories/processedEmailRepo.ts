@@ -1,19 +1,32 @@
-import mongoose from "mongoose";
-import { ProcessedEmail } from "../models/processedEmail.model";
-import { encrypt, decrypt } from "../utils/crypto";
+import { prisma } from "../db/prisma";
+import { Prisma } from "../generated/prisma/client";
+import { EmailAction, EmailType } from "../generated/prisma/enums";
+import { UserId } from "../types/ids";
+import { encrypt } from "../utils/crypto";
+import * as profileRepo from "./profileRepo";
+
+// The AI service returns free text; Postgres enums reject unknown values (Mongo stored them
+// silently), so anything unexpected falls back to the schema defaults.
+const asType = (v: unknown): EmailType =>
+  Object.values(EmailType).includes(v as EmailType) ? (v as EmailType) : "primary";
+const asAction = (v: unknown): EmailAction =>
+  Object.values(EmailAction).includes(v as EmailAction) ? (v as EmailAction) : "info";
 
 // ✅ Check if already processed (per user)
 export const isProcessed = async (
-  userId:  mongoose.Types.ObjectId,
+  userId: UserId,
   messageId: string,
 ): Promise<boolean> => {
-  const exists = await ProcessedEmail.findOne({ userId:userId as any, messageId });
-  return !!exists;
+  const row = await prisma.processedEmail.findUnique({
+    where: { userId_messageId: { userId, messageId } },
+    select: { id: true },
+  });
+  return !!row;
 };
 
 // ✅ Mark as processed (per user)
 export const markAsProcessed = async (
-  userId:  mongoose.Types.ObjectId,
+  userId: UserId,
   messageId: string,
   data: {
     category: string;
@@ -26,84 +39,82 @@ export const markAsProcessed = async (
     snippet: string;
   },
 ) => {
-  await ProcessedEmail.updateOne(
-    { userId:userId as any, messageId },
-    {
-      $set: {
-        // 📧 metadata
-        subject: data.subject,
-        from: data.from,
-        snippet: encrypt(data.snippet), // 🔐 encrypted
+  const confidence = Number.isFinite(Number(data.confidence))
+    ? Number(data.confidence)
+    : 0.7;
 
-        // 🧠 AI
-        category: data.category,
-        type: data.type,
-        action: data.action,
-        confidence: data.confidence,
+  const fields = {
+    // 📧 metadata
+    subject: data.subject,
+    from: data.from,
+    snippet: encrypt(data.snippet), // 🔐 encrypted
 
-        processedAt: new Date(),
-      },
-    },
-    { upsert: true },
-  );
-};
-export const getEmailStats = async (userId:  mongoose.Types.ObjectId) => {
-  const totalProcessed = await ProcessedEmail.countDocuments({ userId:userId as any });
+    // 🧠 AI
+    category: data.category,
+    type: asType(data.type),
+    action: asAction(data.action),
+    confidence,
 
-  const todayStart = new Date();
-  todayStart.setHours(0, 0, 0, 0);
+    processedAt: new Date(),
+  };
 
-  const processedToday = await ProcessedEmail.countDocuments({
-    userId:userId as any,
-    processedAt: { $gte: todayStart },
+  await prisma.processedEmail.upsert({
+    where: { userId_messageId: { userId, messageId } },
+    create: { userId, messageId, ...fields },
+    update: fields,
   });
+};
 
-  const lastProcessed = await ProcessedEmail.findOne({ userId:userId as any })
-    .sort({ processedAt: -1 })
-    .select("processedAt");
+const startOfToday = () => {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d;
+};
 
-  // 🔥 GET USER SCHEDULE
-  const user = await mongoose.model("User").findById(userId).select("schedule");
+export const getEmailStats = async (userId: UserId) => {
+  const [totalProcessed, processedToday, lastProcessed, profile] =
+    await Promise.all([
+      prisma.processedEmail.count({ where: { userId } }),
+      prisma.processedEmail.count({
+        where: { userId, processedAt: { gte: startOfToday() } },
+      }),
+      prisma.processedEmail.findFirst({
+        where: { userId },
+        orderBy: { processedAt: "desc" },
+        select: { processedAt: true },
+      }),
+      profileRepo.findById(userId),
+    ]);
 
   return {
     totalProcessed,
     processedToday,
     lastProcessedAt: lastProcessed?.processedAt || null,
 
-    // 🔥 NEW
-    lastRunAt: user?.schedule?.lastScheduledRunAt || null,
-    lastManualRunAt: user?.schedule?.lastManualRunAt || null,
-    lastActivityAt: user?.schedule?.lastProcessedAt || null,
-    lastActivityCount: user?.schedule?.lastProcessedCount || 0,
+    lastRunAt: profile?.lastScheduledRunAt || null,
+    lastManualRunAt: profile?.lastManualRunAt || null,
+    lastActivityAt: profile?.lastProcessedAt || null,
+    lastActivityCount: profile?.lastProcessedCount || 0,
   };
 };
 
-export const getDashboardStats = async (
-  userId:  mongoose.Types.ObjectId,
-) => {
+export const getDashboardStats = async (userId: UserId) => {
   // 🔥 LABEL COUNTS
-  const labelStats = await ProcessedEmail.aggregate([
-    { $match: { userId } },
-    {
-      $group: {
-        _id: "$category",
-        count: { $sum: 1 },
-      },
-    },
-    { $sort: { count: -1 } },
-  ]);
-
-  // 🔥 TOTAL
-  const totalProcessed = await ProcessedEmail.countDocuments({ userId:userId as any });
-
-  // 🔥 TODAY
-  const todayStart = new Date();
-  todayStart.setHours(0, 0, 0, 0);
-
-  const processedToday = await ProcessedEmail.countDocuments({
-    userId:userId as any,
-    processedAt: { $gte: todayStart },
+  const grouped = await prisma.processedEmail.groupBy({
+    by: ["category"],
+    where: { userId },
+    _count: { _all: true },
   });
+  const labelStats = grouped
+    .map((g) => ({ category: g.category, count: g._count._all }))
+    .sort((a, b) => b.count - a.count);
+
+  const [totalProcessed, processedToday] = await Promise.all([
+    prisma.processedEmail.count({ where: { userId } }),
+    prisma.processedEmail.count({
+      where: { userId, processedAt: { gte: startOfToday() } },
+    }),
+  ]);
 
   return {
     totalProcessed,
@@ -114,48 +125,87 @@ export const getDashboardStats = async (
 };
 
 export const getProcessedEmailsWithFilters = async (
-  userId:  mongoose.Types.ObjectId,
+  userId: UserId,
   filters: {
     action?: string;
     type?: string;
     label?: string;
     page: number;
     limit: number;
-    isImportant:boolean;
-    isArchived:boolean
+    isImportant: boolean;
+    isArchived: boolean;
   },
 ) => {
-  const query: any = { userId };
+  const where: Prisma.ProcessedEmailWhereInput = { userId };
 
-  if (filters.action) query.action = filters.action;
-  if (filters.type) query.type = filters.type;
-  if (filters.label) query.category = filters.label;
-  if (filters.isImportant) {
-    query.isImportant = true;
-  }
-  if (filters.isArchived) {
-    query.isArchived = true;
-  }
+  if (filters.action) where.action = asAction(filters.action);
+  if (filters.type) where.type = asType(filters.type);
+  if (filters.label) where.category = filters.label;
+  if (filters.isImportant) where.isImportant = true;
+  if (filters.isArchived) where.isArchived = true;
 
   const skip = (filters.page - 1) * filters.limit;
 
   const [emails, total] = await Promise.all([
-    ProcessedEmail.find(query)
-      .sort({ processedAt: -1 })
-      .skip(skip)
-      .limit(filters.limit)
-      .lean(),
-
-    ProcessedEmail.countDocuments(query),
+    prisma.processedEmail.findMany({
+      where,
+      orderBy: { processedAt: "desc" },
+      skip,
+      take: filters.limit,
+    }),
+    prisma.processedEmail.count({ where }),
   ]);
 
-  return {
-    emails,
-    total,
-  };
+  return { emails, total };
 };
-export const getProcessedCount = async (
-  userId:  mongoose.Types.ObjectId,
-) => {
-  return await ProcessedEmail.countDocuments({ userId:userId as any });
-};
+
+export const getProcessedCount = (userId: UserId) =>
+  prisma.processedEmail.count({ where: { userId } });
+
+// ---------- single-email updates (no-ops when the row doesn't exist, like Mongo's updateOne) ----------
+
+export const findByMessage = (userId: UserId, messageId: string) =>
+  prisma.processedEmail.findUnique({
+    where: { userId_messageId: { userId, messageId } },
+  });
+
+export const setAction = (userId: UserId, messageId: string, action: EmailAction) =>
+  prisma.processedEmail.updateMany({
+    where: { userId, messageId },
+    data: { action },
+  });
+
+export const setImportant = (userId: UserId, messageId: string, isImportant: boolean) =>
+  prisma.processedEmail.updateMany({
+    where: { userId, messageId },
+    data: { isImportant },
+  });
+
+export const setUnarchived = (userId: UserId, messageId: string) =>
+  prisma.processedEmail.updateMany({
+    where: { userId, messageId },
+    data: { isArchived: false },
+  });
+
+// Upserts: archiving can happen for an email that was never classified.
+export const saveArchived = (
+  userId: UserId,
+  messageId: string,
+  originalLabels: string[],
+) =>
+  prisma.processedEmail.upsert({
+    where: { userId_messageId: { userId, messageId } },
+    create: { userId, messageId, isArchived: true, originalLabels },
+    update: { isArchived: true, originalLabels },
+  });
+
+export const findUnarchivedNoise = (userId: UserId) =>
+  prisma.processedEmail.findMany({
+    where: { userId, action: "noise", isArchived: false },
+  });
+
+export const markNoiseArchived = (userId: UserId) =>
+  prisma.processedEmail.updateMany({
+    where: { userId, action: "noise" },
+    data: { isArchived: true, isImportant: false },
+  });

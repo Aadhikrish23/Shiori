@@ -4,7 +4,10 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "dev": "ts-node-dev --respawn src/app.ts"
+    "dev": "ts-node-dev --respawn src/app.ts",
+    "test": "node --require ts-node/register --test src/__tests__/*.test.ts",
+    "db:migrate": "prisma migrate dev",
+    "db:generate": "prisma generate"
   },
   "keywords": [],
   "author": "",
@@ -20,7 +23,6 @@
     "express-session": "^1.19.0",
     "googleapis": "^171.4.0",
     "ioredis": "^5.10.1",
-    "mongoose": "^9.4.1",
     "node-cron": "^4.2.1",
     "p-limit": "^7.3.0",
     "pg": "^8.23.1",

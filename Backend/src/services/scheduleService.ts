@@ -1,23 +1,18 @@
-import mongoose from "mongoose";
-import { User } from "../models/user.model";
+import { UserId } from "../types/ids";
+import * as profileRepo from "../repositories/profileRepo";
 
-export const saveSchedule = async (userId: mongoose.Types.ObjectId, updates: any) => {
-  const user = await User.findById(userId);
+export const saveSchedule = async (userId: UserId, updates: any) => {
+  const user = await profileRepo.findById(userId);
 
   if (!user) throw new Error("User not found");
 
-  user.schedule = {
-    ...user.schedule,
-    ...updates,
-  };
-
-  await user.save();
+  await profileRepo.updateSchedule(userId, updates);
 };
 
-export const getSchedule = async (userId: mongoose.Types.ObjectId) => {
-  const user = await User.findById(userId).select("schedule");
+export const getSchedule = async (userId: UserId) => {
+  const user = await profileRepo.findById(userId);
 
   if (!user) throw new Error("User not found");
 
-  return user.schedule;
+  return profileRepo.toScheduleView(user);
 };

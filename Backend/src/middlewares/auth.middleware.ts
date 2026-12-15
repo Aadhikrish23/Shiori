@@ -1,5 +1,4 @@
 import { RequestHandler } from "express";
-import mongoose from "mongoose";
 import { AuthRequest } from "../types/express";
 
 export const requireAuth: RequestHandler = (req: any, res, next) => {
@@ -10,9 +9,8 @@ export const requireAuth: RequestHandler = (req: any, res, next) => {
       return res.status(401).json({ error: "Unauthorized" });
     }
 
-    // 🔥 Convert string → ObjectId ONCE
     req.user = {
-      id: new mongoose.Types.ObjectId(sessionUser.id),
+      id: String(sessionUser.id),
       email: sessionUser.email,
       plan: sessionUser.plan || "free",
       

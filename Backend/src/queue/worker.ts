@@ -1,7 +1,7 @@
 import { Worker, Job } from "bullmq";
 import { redisConnection } from "./connection";
 import { processEmailsJob } from "../jobs/processEmailsJob";
-import { User } from "../models/user.model";
+import * as profileRepo from "../repositories/profileRepo";
 import { pubClient } from "../config/redis";
 
 console.log("🔥 Workers starting...");
@@ -59,10 +59,7 @@ async function handleJob(job: Job) {
     });
 
     if (result?.processedCount > 0) {
-      await User.findByIdAndUpdate(userId, {
-        "schedule.lastProcessedAt": new Date(),
-        "schedule.lastProcessedCount": result.processedCount,
-      });
+      await profileRepo.recordProcessed(userId, result.processedCount);
     }
 
     return result;
@@ -77,17 +74,7 @@ async function handleJob(job: Job) {
     const isCron =
       job.data.jobId?.startsWith("cron") || job.id?.startsWith("cron");
 
-    const update: any = {
-      "schedule.isRunning": false,
-    };
-
-    if (isCron) {
-      update["schedule.lastScheduledRunAt"] = new Date();
-    } else {
-      update["schedule.lastManualRunAt"] = new Date();
-    }
-
-    await User.findByIdAndUpdate(userId, update);
+    await profileRepo.finishRun(userId, !!isCron);
   }
 }
 

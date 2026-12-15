@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import { emailQueue } from "../queue/emailQueue";
-import { User } from "../models/user.model";
+import * as profileRepo from "../repositories/profileRepo";
 import { AuthRequest } from "../types/express";
 
 export const getJobStatus = async (req: AuthRequest, res: Response) => {
@@ -9,7 +9,7 @@ if (!userId) {
   res.status(401).json({ message: "Unauthorized" });
   return;
 }
-  const user = await User.findById(userId);
+  const user = await profileRepo.findById(userId);
 
   if (!user?.currentJobId) {
     return res.json({ status: "idle", progress: 0 });
@@ -40,7 +40,7 @@ export const cancelJob = async (req: AuthRequest, res: Response) => {
   return;
 }
 
-  const user = await User.findById(userId);
+  const user = await profileRepo.findById(userId);
 
   if (!user?.currentJobId) {
     return res.status(400).json({ message: "No active job" });
@@ -52,9 +52,7 @@ export const cancelJob = async (req: AuthRequest, res: Response) => {
     await job.remove();
   }
 
-  await User.findByIdAndUpdate(userId, {
-    currentJobId: null,
-  });
+  await profileRepo.setCurrentJobId(userId, null);
 
   res.json({ message: "Job cancelled" });
 };

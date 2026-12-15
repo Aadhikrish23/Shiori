@@ -2,15 +2,15 @@ import { google } from "googleapis";
 import { config } from "../config";
 import { gmail_v1 } from "googleapis";
 
-import { User } from "../models/user.model";
+import * as profileRepo from "../repositories/profileRepo";
+import * as emailRepo from "../repositories/processedEmailRepo";
+import { UserId } from "../types/ids";
 import { decrypt } from "../utils/crypto";
-import mongoose from "mongoose";
 import { createReportFile, appendToReport } from "../utils/reportLogger";
 import { Email } from "../types/email";
-import { ProcessedEmail } from "../models/processedEmail.model";
 
-export async function getGmailClient(userId:  mongoose.Types.ObjectId) {
-  const user = await User.findById(userId);
+export async function getGmailClient(userId:  UserId) {
+  const user = await profileRepo.findById(userId);
 
   if (!user) {
     throw new Error("User not found");
@@ -33,7 +33,7 @@ export async function getGmailClient(userId:  mongoose.Types.ObjectId) {
 // ==============================
 // 📥 FETCH EMAILS
 // ==============================
-export async function getEmails(userId:  mongoose.Types.ObjectId) {
+export async function getEmails(userId:  UserId) {
   const gmail = await getGmailClient(userId);
 
   const res = await gmail.users.messages.list({
@@ -128,7 +128,7 @@ export const getOrCreateLabel = async (
 // 🏷️ APPLY LABEL
 // ==============================
 export async function applyLabel(
-  userId:  mongoose.Types.ObjectId,
+  userId:  UserId,
   messageId: string,
   labelId: string,
 ) {
@@ -147,7 +147,7 @@ export async function applyLabel(
 // ⭐ STAR EMAIL
 // ==============================
 export async function starEmail(
-  userId:  mongoose.Types.ObjectId,
+  userId:  UserId,
   messageId: string,
 ) {
   const gmail = await getGmailClient(userId);
@@ -159,17 +159,14 @@ export async function starEmail(
       addLabelIds: ["STARRED"],
     },
   });
-  await ProcessedEmail.updateOne(
-    { userId:userId as any, messageId },
-    { $set: { isImportant: true } },
-  );
+  await emailRepo.setImportant(userId, messageId, true);
 }
 
 // ==============================
 // 📥 ARCHIVE EMAIL
 // ==============================
 export async function archiveEmail(
-  userId:  mongoose.Types.ObjectId,
+  userId:  UserId,
   messageId: string,
 ) {
   const gmail = await getGmailClient(userId);
@@ -180,11 +177,7 @@ export async function archiveEmail(
 
   const currentLabels = message.data.labelIds || [];
 
-  await ProcessedEmail.updateOne(
-    { userId:userId as any, messageId },
-    { $set: { isArchived: true, originalLabels: currentLabels } },
-    { upsert: true },
-  );
+  await emailRepo.saveArchived(userId, messageId, currentLabels);
 
   await gmail.users.messages.modify({
     userId: "me",
@@ -199,7 +192,7 @@ export async function archiveEmail(
 const delay = (ms: number) => new Promise((res) => setTimeout(res, ms));
 
 export async function getEmailsByTimeRange(
-  userId:  mongoose.Types.ObjectId,
+  userId:  UserId,
   start: Date,
   end: Date,
   traceId: string,
@@ -302,7 +295,7 @@ export async function getEmailsByTimeRange(
 }
 
 export async function getTotalEmailCount(
-  userId:  mongoose.Types.ObjectId,
+  userId:  UserId,
 ) {
   const gmail = await getGmailClient(userId);
 
@@ -316,7 +309,7 @@ export async function getTotalEmailCount(
 }
 
 export async function getFullEmail(
-  userId:  mongoose.Types.ObjectId,
+  userId:  UserId,
   messageId: string,
 ) {
   const gmail = await getGmailClient(userId);
@@ -366,12 +359,12 @@ function extractBody(payload: any): string {
 }
 
 export async function unArchiveEmail(
-  userId:  mongoose.Types.ObjectId,
+  userId:  UserId,
   messageId: string,
 ) {
   const gmail = await getGmailClient(userId);
 
-  const email = await ProcessedEmail.findOne({ userId:userId as any, messageId });
+  const email = await emailRepo.findByMessage(userId, messageId);
   if (!email) {
     throw new Error("No archived record found for this message");
   }
@@ -384,14 +377,11 @@ export async function unArchiveEmail(
     requestBody: { addLabelIds: labelsToRestore },
   });
 
-  await ProcessedEmail.updateOne(
-    { userId:userId as any, messageId },
-    { $set: { isArchived: false } },
-  );
+  await emailRepo.setUnarchived(userId, messageId);
 }
 
 export async function unStarEmail(
-  userId:  mongoose.Types.ObjectId,
+  userId:  UserId,
   messageId: string,
 ) {
   const gmail = await getGmailClient(userId);
@@ -403,13 +393,10 @@ export async function unStarEmail(
       removeLabelIds: ["STARRED"],
     },
   });
-    await ProcessedEmail.updateOne(
-    { userId:userId as any, messageId },
-    { $set: { isImportant: false } },
-  );
+  await emailRepo.setImportant(userId, messageId, false);
 }
 export async function* getEmailsStream(
-  userId: mongoose.Types.ObjectId,
+  userId: UserId,
   startTime: Date,
   endTime: Date
 ) {
