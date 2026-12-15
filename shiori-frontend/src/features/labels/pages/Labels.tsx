@@ -62,11 +62,11 @@ const Labels = () => {
           ">
             {configs.map((config) => (
               <LabelCard
-                key={config._id}
-                id={config._id}
+                key={config.id}
+                id={config.id}
                 name={config.name}
                 tags={config.tags}
-                onDelete={() => deleteConfig(config._id)}
+                onDelete={() => deleteConfig(config.id)}
                 onEdit={() => {
                   setEditingLabel(config);
                   setOpen(true);

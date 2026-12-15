@@ -34,7 +34,7 @@ const CreateLabelModal = ({ open, onClose, initialData }: any) => {
     const exists = configs.some(
       (c) =>
         c.name.toLowerCase() === name &&
-        (!initialData || c._id !== initialData._id)
+        (!initialData || c.id !== initialData.id)
     );
 
     if (exists) {
@@ -46,7 +46,7 @@ const CreateLabelModal = ({ open, onClose, initialData }: any) => {
       setLoading(true); // 🔥 START LOADING
 
       if (initialData) {
-        await updateConfig(initialData._id, name, tags);
+        await updateConfig(initialData.id, name, tags);
       } else {
         await addConfig(name, tags);
       }

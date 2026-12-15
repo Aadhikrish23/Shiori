@@ -81,10 +81,10 @@ const Dashboard = () => {
                 const percent = (l.count / total) * 100;
 
                 return (
-                  <div key={l._id}>
+                  <div key={l.category ?? "uncategorized"}>
                     <div className="flex justify-between text-sm mb-1">
                       <span className="text-[var(--text)]">
-                        {l._id}
+                        {l.category ?? "Uncategorized"}
                       </span>
                       <span className="text-[var(--muted)]">
                         {l.count}
