@@ -80,7 +80,7 @@ test.describe("per-mailbox switches", () => {
     await expect(sw(page, "finance", A)).toBeChecked();
     await expect(sw(page, "finance", B)).not.toBeChecked();
     await expect(page.getByRole("switch")).toHaveCount(2);
-    await expect(page.getByText("Apply in", { exact: true })).toHaveCount(2);
+    await expect(page.getByText("Apply in these mailboxes", { exact: true })).toHaveCount(1); // once per label, not once per switch
   });
 
   test("switching off calls PUT with optedOut true, switching on calls it with false", async ({ page }) => {
@@ -322,13 +322,49 @@ test.describe("layout", () => {
   });
 });
 
+test.describe("a mailbox that needs a reconnect", () => {
+  test("its switch stays inside the card on every screen, with the warning beside or under the chip", async ({ page }) => {
+    const state = seededState();
+    state.connections[1].address = `a-rather-long-mailbox-name-for-the-phone@long-company-domain.example`;
+    await open(page, state);
+    const li = page.getByRole("listitem").filter({ has: page.getByRole("heading", { level: 2, name: "Finance" }) });
+    await expect(li.getByText("Needs reconnect", { exact: true })).toBeVisible();
+    const edges = await li.evaluate((el) => {
+      const card = el.getBoundingClientRect();
+      return [...el.querySelectorAll("label")].map((l) => Math.round(card.right - l.getBoundingClientRect().right));
+    });
+    for (const gap of edges) expect(gap, "a switch row reaches past the card's right edge").toBeGreaterThanOrEqual(0);
+    expect(await noOverflow(page)).toBeLessThanOrEqual(0);
+  });
+
+  test("Apply in these mailboxes is said once per label, not on every row", async ({ page }) => {
+    await open(page);
+    await expect(page.getByText("Apply in these mailboxes")).toHaveCount(1);
+  });
+
+  test("a focused field has one ring: the border turns accent, the outline sits flush against it", async ({ page }) => {
+    await open(page);
+    await page.getByRole("button", { name: "Edit finance" }).click();
+    const name = dialog(page).getByLabel("Label name");
+    await name.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    const ring = await name.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { border: s.borderTopColor, outline: s.outlineColor, offset: s.outlineOffset };
+    });
+    expect(ring.offset).toBe("0px");
+    expect(ring.border).toBe(ring.outline);
+  });
+});
+
 test.describe("screenshots @shots", () => {
   for (const theme of ["light", "dark"] as const) {
     test(`labels ${theme}`, async ({ page }, info) => {
       test.slow(); // several pages and screenshots in one test
-      const snap = async (name: string) => {
+      const snap = async (name: string, fullPage = true) => {
         await settle(page);
-        await page.screenshot({ path: `e2e/screenshots/labels-${name}-${theme}-${info.project.name}.png`, fullPage: true });
+        await page.screenshot({ path: `e2e/screenshots/labels-${name}-${theme}-${info.project.name}.png`, fullPage });
       };
       await page.addInitScript((t) => localStorage.setItem("theme", t), theme);
       const state = seededState();
@@ -337,10 +373,10 @@ test.describe("screenshots @shots", () => {
       await open(page, state);
       await snap("list");
       await page.getByRole("button", { name: "Edit finance" }).click();
-      await snap("edit");
+      await snap("edit", false);
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Delete newsletters" }).click();
-      await snap("delete");
+      await snap("delete", false);
     });
   }
 });

@@ -123,6 +123,25 @@ test.describe("dashboard", () => {
   });
 });
 
+test.describe("layout of the mailbox filter and the cards", () => {
+  test("on a phone the mailbox pills are one column, not a staircase", async ({ page }, info) => {
+    test.skip(info.project.name !== "chrome-phone", "one column is the phone layout");
+    await open(page);
+    const xs = await filter(page).getByRole("checkbox").evaluateAll((boxes) => boxes.map((b) => Math.round(b.getBoundingClientRect().x)));
+    expect(xs).toHaveLength(4);
+    expect(new Set(xs).size, "the checkboxes line up").toBe(1);
+  });
+
+  test("on a wide screen By mailbox and Labels are the same height", async ({ page }, info) => {
+    test.skip(info.project.name !== "chrome-desktop", "side by side from 1024 px");
+    await open(page);
+    const heights = await Promise.all(
+      ["By mailbox", "Labels"].map(async (name) => Math.round((await page.getByRole("region", { name }).boundingBox())!.height)),
+    );
+    expect(heights[0]).toBe(heights[1]);
+  });
+});
+
 test.describe("screenshots @shots", () => {
   for (const theme of ["light", "dark"] as const) {
     test(`dashboard ${theme}`, async ({ page }, info) => {

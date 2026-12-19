@@ -8,10 +8,25 @@ import { settle } from "./helpers/settle";
 // :connectionId route, the message drawer, the process modal with per-mailbox progress, and the per-mailbox run strip.
 // Shapes and status codes come from the backend (emailController, processController, jobController, socket).
 
-const open = async (page: Page, state: MockState = threeMailboxes(), path = "/emails") => {
+/**
+ * Under 640 px the mailbox strip and the filters sit behind two toggles (so the first message is on the first screen).
+ * Most tests are about those controls, not about the toggles: they open them, the way a person who wants them would.
+ */
+const expandControls = async (page: Page) => {
+  for (const name of ["Mailboxes", "Filters"]) {
+    const toggle = page.getByRole("button", { name: new RegExp(`^${name}\\b`), expanded: false });
+    if (await toggle.isVisible({ timeout: 3000 }).catch(() => false)) await toggle.click();
+  }
+};
+
+const open = async (page: Page, state: MockState = threeMailboxes(), path = "/emails", opts: { collapsed?: boolean } = {}) => {
   const api = await mockApi(page, state);
   await page.goto(path);
   await expect(page.getByRole("heading", { level: 1, name: "Emails" })).toBeVisible();
+  if (!opts.collapsed && (page.viewportSize()?.width ?? 1440) < 640 && state.connections.length > 0) {
+    await page.getByRole("button", { name: /^Mailboxes\b/ }).waitFor({ timeout: 5000 }).catch(() => undefined);
+    await expandControls(page);
+  }
   return api;
 };
 
@@ -158,6 +173,10 @@ test.describe("mailbox filter", () => {
     await expect(page.getByLabel("Label")).toHaveValue("Finance");
     await page.reload();
     await expect(page.getByRole("heading", { level: 1, name: "Emails" })).toBeVisible();
+    if ((page.viewportSize()?.width ?? 1440) < 640) {
+      await page.getByRole("button", { name: /^Mailboxes\b/ }).waitFor();
+      await expandControls(page); // a reload starts with the panels closed on a phone
+    }
     await expect(mailboxBox(page, B)).toBeChecked();
     await expect(rows(page)).toHaveCount(1);
     const q = lastList(state);
@@ -382,14 +401,18 @@ test.describe("message drawer", () => {
 
   test("while the body loads the preview from the list is shown, not a spinner on blank", async ({ page }) => {
     await mockApi(page, threeMailboxes());
+    // The body answer is held until the test lets it go: no timer to lose a race against on a busy machine.
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
     await page.route(`**/api/email/${CONN_A}/ext1`, async (route) => {
-      await new Promise((r) => setTimeout(r, 600));
+      await released;
       await route.fallback();
     });
     await page.goto("/emails");
     await opener(page, "Invoice 2214 is due Friday").click();
     await expect(dialog(page).getByText("Invoice 2214 is due Friday. Preview text for message 1.")).toBeVisible();
     await expect(dialog(page).getByText("Loading message")).toBeAttached();
+    release();
     await expect(dialog(page).locator("iframe")).toBeVisible();
   });
 
@@ -1175,6 +1198,128 @@ test.describe("layout and legacy styling", () => {
   });
 });
 
+test.describe("phone first screen and the one-pattern controls", () => {
+  test("on a phone the first message starts within the first screen, the mailbox strip and filters behind two toggles", async ({ page }, info) => {
+    test.skip(info.project.name !== "chrome-phone", "the toggles exist under 640 px");
+    await open(page, threeMailboxes(), "/emails", { collapsed: true });
+    const first = rows(page).first();
+    await expect(first).toBeVisible();
+    const box = (await first.boundingBox())!;
+    expect(box.y + box.height, "the whole first message is inside the first screen (844 px)").toBeLessThanOrEqual(844);
+    await expect(mailboxFilter(page)).toBeHidden();
+    await expect(page.getByLabel("Action")).toBeHidden();
+    await expect(page.getByRole("region", { name: "Mailboxes" })).toBeHidden();
+
+    const mailboxes = page.getByRole("button", { name: /^Mailboxes\b/ });
+    await expect(mailboxes).toHaveAttribute("aria-expanded", "false");
+    await mailboxes.click();
+    await expect(mailboxes).toHaveAttribute("aria-expanded", "true");
+    await expect(mailboxFilter(page)).toBeVisible();
+    await expect(page.getByRole("region", { name: "Mailboxes" })).toBeVisible();
+    await mailboxBox(page, A).click();
+    await expect(mailboxes).toContainText("1 of 3"); // what is chosen stays readable when the panel is closed again
+
+    const filters = page.getByRole("button", { name: /^Filters\b/ });
+    await expect(filters).toContainText("None");
+    await filters.click();
+    await page.getByLabel("Type").selectOption("update");
+    await expect(filters).toContainText("1 on");
+    await filters.click();
+    await expect(page.getByLabel("Type")).toBeHidden();
+  });
+
+  test("from 640 px nothing is hidden and there are no toggles", async ({ page }, info) => {
+    test.skip(info.project.name !== "chrome-desktop", "the controls are always shown from 640 px");
+    await open(page);
+    await expect(page.getByRole("button", { name: /^Filters\b/ })).toBeHidden();
+    await expect(page.getByRole("button", { name: /^Mailboxes\b/ })).toBeHidden();
+    await expect(mailboxFilter(page)).toBeVisible();
+    await expect(page.getByLabel("Action")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Mailboxes" })).toBeVisible();
+  });
+
+  test("every mailbox pill has its checkbox in the same place, one under another on a phone", async ({ page }, info) => {
+    test.skip(info.project.name !== "chrome-phone", "one column is the phone layout");
+    await open(page);
+    const xs = await mailboxFilter(page).getByRole("checkbox").evaluateAll((boxes) => boxes.map((b) => Math.round(b.getBoundingClientRect().x)));
+    expect(xs).toHaveLength(4); // All mailboxes and three mailboxes
+    expect(new Set(xs).size, "the checkboxes line up").toBe(1);
+  });
+
+  test("the process window's percentages are one aligned column that never wraps", async ({ page }) => {
+    const { emit } = await open(page);
+    await page.getByRole("button", { name: "Process mailboxes" }).click();
+    await dialog(page).getByRole("button", { name: "Process all mailboxes" }).click();
+    await expect(dialog(page).getByRole("progressbar")).toHaveCount(3);
+    emit("job-progress", { accountId: "x", connectionId: CONN_A, stage: "processing", processed: 1, fetched: 20 });
+    emit("job-progress", { accountId: "x", connectionId: CONN_B, stage: "fetching", fetched: 25 });
+    const figures = dialog(page).getByText(/^\d+%$/);
+    await expect(figures).toHaveCount(3);
+    const boxes = await figures.evaluateAll((els) =>
+      els.map((el) => {
+        const r = el.getBoundingClientRect();
+        return { right: Math.round(r.right), height: r.height, line: parseFloat(getComputedStyle(el).lineHeight) };
+      }),
+    );
+    for (const b of boxes) expect(b.height, "a percentage wrapped onto two lines").toBeLessThanOrEqual(b.line + 1);
+    expect(new Set(boxes.map((b) => b.right)).size, "the percentages share a right edge").toBe(1);
+    expect(await noOverflow(page)).toBeLessThanOrEqual(0);
+  });
+
+  test("a mailbox that cannot be picked shows why instead of an empty grey box", async ({ page }) => {
+    const state = threeMailboxes();
+    state.connections[1].status = "needs_reconnect";
+    await open(page, state);
+    await page.getByRole("button", { name: "Process mailboxes" }).click();
+    const item = dialog(page).getByRole("listitem").filter({ hasText: B });
+    await expect(item.getByRole("checkbox")).toBeDisabled();
+    const checkbox = await item.getByRole("checkbox").boundingBox();
+    expect(checkbox!.width, "the disabled box is not drawn").toBeLessThanOrEqual(2);
+    await expect(item.locator("svg.lucide-triangle-alert").first()).toBeVisible();
+    await expect(item.getByRole("link", { name: "Reconnect in Settings" })).toBeVisible();
+  });
+
+  test("Clear finished and every Dismiss end on the content edge of their container", async ({ page }, info) => {
+    test.skip(info.project.name !== "chrome-desktop", "right-aligned from 640 px");
+    const { emit } = await open(page);
+    await page.getByRole("button", { name: "Process mailboxes" }).click();
+    await dialog(page).getByRole("button", { name: "Process all mailboxes" }).click();
+    emit("job-complete", { accountId: "x", connectionId: CONN_A });
+    const clear = dialog(page).getByRole("button", { name: "Clear finished" });
+    await expect(clear).toBeVisible();
+    const gap = await clear.evaluate((el) => {
+      const section = el.closest("section")!.getBoundingClientRect();
+      return Math.round(section.right - el.getBoundingClientRect().right);
+    });
+    expect(gap, "the ghost button's invisible padding hangs outside the content edge").toBe(-12);
+  });
+});
+
+test.describe("message drawer facts", () => {
+  test("the confidence shares a line with the other facts, it never sits alone", async ({ page }) => {
+    await open(page);
+    await opener(page, "Invoice 2214 is due Friday").click();
+    const sure = dialog(page).getByText(/% sure$/);
+    await expect(sure).toBeVisible();
+    const badge = dialog(page).getByText("Needs action", { exact: true });
+    const [a, b] = [(await sure.boundingBox())!, (await badge.boundingBox())!];
+    expect(Math.abs(a.y + a.height / 2 - (b.y + b.height / 2)), "same line as the Needs action badge").toBeLessThan(6);
+  });
+
+  test("a short message does not leave a tall empty frame", async ({ page }) => {
+    const state = threeMailboxes();
+    state.emails[0].body = "<p>Short note.</p>";
+    await open(page, state);
+    await opener(page, "Invoice 2214 is due Friday").click();
+    const frame = dialog(page).locator("iframe");
+    await expect(frame).toBeVisible();
+    const height = (await frame.boundingBox())!.height;
+    const viewport = page.viewportSize()!.height;
+    expect(height, "a one-line message gets the minimum frame, not 60% of the screen").toBeLessThan(viewport * 0.45);
+    expect(height).toBeGreaterThanOrEqual(viewport * 0.4 - 1);
+  });
+});
+
 test.describe("screenshots @shots", () => {
   for (const theme of ["light", "dark"] as const) {
     test(`inbox ${theme}`, async ({ page }, info) => {
@@ -1187,7 +1332,9 @@ test.describe("screenshots @shots", () => {
       const state = threeMailboxes();
       state.emails[1].isArchived = true;
       state.emails[0].body = `<div style="font-family:Georgia"><h2>Invoice 2214</h2><p>Hello Asha,</p><p>This is a reminder that invoice 2214 for 412.00 is due on Friday. Please find the details below.</p><table border="1" cellpadding="6"><tr><td>Design work</td><td>300.00</td></tr><tr><td>Hosting</td><td>112.00</td></tr></table><p>Thank you,<br>Billing</p></div>`;
-      const { emit } = await open(page, state);
+      const { emit } = await open(page, state, "/emails", { collapsed: true });
+      await snap("list-first-screen", false); // what a phone shows before any scrolling
+      await expandControls(page);
       await snap("list");
       await opener(page, "Invoice 2214 is due Friday").click();
       await expect(dialog(page).locator("iframe")).toBeVisible();

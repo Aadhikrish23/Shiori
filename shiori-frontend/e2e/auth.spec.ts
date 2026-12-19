@@ -451,6 +451,36 @@ test.describe("sign up", () => {
   });
 });
 
+test.describe("sign up wording", () => {
+  test("a short password is said once, in the hint's own line, and nothing moves", async ({ page }) => {
+    await mockApi(page, emptyState());
+    await page.goto("/auth/register");
+    await page.getByLabel("Email").fill("new@example.com");
+    await page.getByLabel("Password", { exact: true }).fill("too short");
+    const submit = page.getByRole("button", { name: "Create account" });
+    const before = (await submit.boundingBox())!.y;
+    await submit.click();
+    await expect(page.getByText("Password must be at least 10 characters.")).toHaveCount(1);
+    await expect(page.getByText("At least 10 characters.", { exact: true })).toHaveCount(0);
+    expect((await submit.boundingBox())!.y).toBe(before);
+    await page.getByLabel("Password", { exact: true }).fill("long enough password");
+    await expect(page.getByText("At least 10 characters.", { exact: true })).toBeVisible(); // the hint is back once it is fixed
+    expect((await submit.boundingBox())!.y).toBe(before);
+  });
+
+  test("Use a different email looks like a link", async ({ page }) => {
+    await mockApi(page, emptyState());
+    await page.goto("/auth/register");
+    await page.getByLabel("Email").fill("mika@example.com");
+    await page.getByLabel("Password", { exact: true }).fill("ten characters!");
+    await page.getByRole("button", { name: "Create account" }).click();
+    const back = page.getByRole("button", { name: "Use a different email" });
+    await expect(back).toBeVisible();
+    expect(await back.evaluate((el) => getComputedStyle(el).textDecorationLine)).toContain("underline");
+    expect((await back.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  });
+});
+
 test.describe("session", () => {
   for (const target of ["/settings?x=1#y", "/emails?label=Finance"]) {
     test(`a signed-out visit to ${target} signs in and returns to exactly that page`, async ({ page }) => {
@@ -587,7 +617,10 @@ test.describe("one account's data never shows for the next", () => {
 
     // The server forgets the session; the next call the app makes finds out.
     state.sessionAccountId = null;
-    await spaGo(page, "/settings");
+    // The 401 can send the app to the sign-in page before this call has returned: that navigation is the point, not an error.
+    await spaGo(page, "/settings").catch((err: Error) => {
+      if (!/Execution context was destroyed/.test(err.message)) throw err;
+    });
     await expect(page).toHaveURL(/\/auth\/login$/);
     await expect(page.getByRole("heading", { level: 1, name: "Sign in to Shiori" })).toBeVisible();
 

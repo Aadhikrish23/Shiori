@@ -139,4 +139,24 @@ test.describe("mock API contract", () => {
     await expect(page.locator("img[src*='tracker.example']")).toBeAttached();
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   });
+
+  // The twin of the test above: the same block, but from inside the message frame (about:srcdoc), which is the one place
+  // the app means to block pictures. That must not fail a test.
+  test("a CSP block inside the message frame is forgiven", async ({ page, expectConsole }) => {
+    expectConsole(/violates the following Content Security Policy|Refused to/);
+    await mockApi(page);
+    await page.goto("/auth/login");
+    const blocked = page.waitForEvent("requestfailed", (req) => req.url().includes("tracker.example")); // proves the block really happened
+    await page.evaluate(() => {
+      const frame = document.createElement("iframe");
+      frame.title = "Message body";
+      frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="img-src 'none'"><img src="https://tracker.example/pixel.gif" alt="">`;
+      document.body.append(frame);
+    });
+    await expect(page.locator("iframe[title='Message body']")).toBeAttached();
+    const request = await blocked;
+    expect(request.failure()?.errorText).toMatch(/csp/i);
+    expect(request.frame()?.url()).toBe("about:srcdoc");
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  });
 });

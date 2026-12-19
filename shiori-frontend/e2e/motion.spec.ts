@@ -198,6 +198,7 @@ for (const mode of ["normal", "reduced"] as const) {
     }
 
     test("signed-out screens follow the motion rules", async ({ page, expectResponse }) => {
+      test.slow(); // several pages and a scan after each
       expectResponse("POST /auth/login 401");
       expectResponse("POST /auth/login 403");
       const found: Finding[] = [];

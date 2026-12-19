@@ -255,7 +255,7 @@ test.describe("reconnect", () => {
     const { state } = await open(page);
     await page.getByRole("button", { name: `Reconnect ${B}` }).click();
     // the mock's Google sends the person back to Settings, connected
-    await expect(page.getByRole("status").filter({ hasText: B })).toContainText("connected");
+    await expect(page.getByRole("status").filter({ hasText: B })).toContainText("connected", { timeout: 15_000 }); // a full page load
     expect(state.calls).toContain(`POST /connections/${CONN_B}/reconnect`);
     await expect(row(page, B).getByText("Connected", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: `Reconnect ${B}` })).toHaveCount(0);
@@ -822,14 +822,67 @@ test.describe("layout", () => {
   });
 });
 
+test.describe("card layout", () => {
+  test("on a phone the actions are the last thing in the card, Reconnect first and filled", async ({ page }, info) => {
+    test.skip(info.project.name !== "chrome-phone", "the bottom action row is the phone layout");
+    await open(page);
+    const card = row(page, B);
+    const schedule = card.getByText("Schedule", { exact: true });
+    const reconnect = card.getByRole("button", { name: `Reconnect ${B}` });
+    const remove = removeButton(page, B);
+    const [s, r, d] = [(await schedule.boundingBox())!, (await reconnect.boundingBox())!, (await remove.boundingBox())!];
+    expect(r.y, "Reconnect is under the schedule row").toBeGreaterThan(s.y);
+    expect(Math.abs(r.y - d.y), "both actions share one row").toBeLessThan(2);
+    expect(r.x, "Reconnect comes first").toBeLessThan(d.x);
+    expect(await reconnect.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
+  });
+
+  test("from 640 px Remove is quiet text beside the chip, and gets its outline on hover and focus", async ({ page }, info) => {
+    test.skip(info.project.name !== "chrome-desktop", "hover and the top-right action row are the desktop layout");
+    await open(page);
+    const remove = removeButton(page, A);
+    const chip = row(page, A).locator('[title*="@"]').first();
+    const [c, d] = [(await chip.boundingBox())!, (await remove.boundingBox())!];
+    expect(Math.abs(c.y + c.height / 2 - (d.y + d.height / 2)), "same line as the chip").toBeLessThan(6);
+    const border = () => remove.evaluate((el) => getComputedStyle(el).borderTopColor);
+    expect(await border()).toBe("rgba(0, 0, 0, 0)");
+    await remove.hover();
+    await expect.poll(border).not.toBe("rgba(0, 0, 0, 0)");
+    await page.mouse.move(0, 0);
+    await remove.focus();
+    await page.keyboard.press("Shift+Tab"); // keyboard focus, not pointer
+    await page.keyboard.press("Tab");
+    await expect.poll(border).not.toBe("rgba(0, 0, 0, 0)");
+  });
+
+  test("the section says it once: no second line under Connections", async ({ page }) => {
+    await open(page);
+    await expect(page.getByText("The mailboxes Shiori reads and sorts")).toHaveCount(0);
+    await expect(page.getByText("Your mailboxes and when Shiori processes them.")).toBeVisible();
+  });
+
+  test("the top bar ends on the same right edge as the content", async ({ page }, info) => {
+    test.skip(info.project.name !== "chrome-desktop", "the content is a centred column from 768 px");
+    await open(page);
+    await expect(page.getByRole("heading", { level: 2, name: "Connections" })).toBeVisible();
+    const edges = await page.evaluate(() => {
+      const bar = document.querySelector("header > div")!.getBoundingClientRect();
+      const main = document.querySelector("main")!.getBoundingClientRect();
+      return { bar: Math.round(bar.right), main: Math.round(main.right), barLeft: Math.round(bar.left), mainLeft: Math.round(main.left) };
+    });
+    expect(edges.bar).toBe(edges.main);
+    expect(edges.barLeft).toBe(edges.mainLeft);
+  });
+});
+
 test.describe("screenshots @shots", () => {
   for (const theme of ["light", "dark"] as const) {
     test(`connections ${theme}`, async ({ page, expectResponse }, info) => {
       test.slow(); // several pages and screenshots in one test
       expectResponse(`DELETE /connections/${CONN_B} 500`);
-      const snap = async (name: string) => {
+      const snap = async (name: string, fullPage = true) => {
         await settle(page);
-        await page.screenshot({ path: `e2e/screenshots/connections-${name}-${theme}-${info.project.name}.png`, fullPage: true });
+        await page.screenshot({ path: `e2e/screenshots/connections-${name}-${theme}-${info.project.name}.png`, fullPage });
       };
       await page.addInitScript((t) => localStorage.setItem("theme", t), theme);
       const { state } = await open(page);
@@ -846,11 +899,11 @@ test.describe("screenshots @shots", () => {
       await snap("schedule-error");
 
       await removeButton(page, B).click();
-      await snap("remove");
+      await snap("remove", false);
       state.forced[`DELETE /connections/${CONN_B}`] = { status: 500, body: { message: "Internal error" } };
       await page.getByRole("dialog").getByRole("button", { name: "Remove mailbox" }).click();
       await expect(page.getByRole("dialog").getByRole("alert")).toBeVisible();
-      await snap("remove-failed");
+      await snap("remove-failed", false);
       delete state.forced[`DELETE /connections/${CONN_B}`];
       await page.getByRole("dialog").getByRole("button", { name: "Remove mailbox" }).click();
       await expect(page.getByRole("status").filter({ hasText: "was removed" })).toBeVisible();
