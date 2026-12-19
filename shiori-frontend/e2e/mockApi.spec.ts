@@ -119,4 +119,24 @@ test.describe("mock API contract", () => {
     expect(res.status).toBe(200);
     expect(res.body.url).toMatch(/^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\?/);
   });
+
+  // The fixture only forgives a CSP block that comes from the message frame (about:srcdoc). This one comes from the app's
+  // own page, so the fixture must fail the test: `test.fail()` makes that failure the passing outcome.
+  test("a CSP block outside the message frame fails the test", async ({ page, expectConsole }) => {
+    test.fail();
+    expectConsole(/violates the following Content Security Policy|Refused to/); // leave the requestfailed check as the only guard
+    await mockApi(page);
+    await page.goto("/auth/login");
+    await page.evaluate(() => {
+      const meta = document.createElement("meta");
+      meta.httpEquiv = "Content-Security-Policy";
+      meta.content = "img-src 'none'";
+      document.head.append(meta);
+      const img = new Image();
+      img.src = "https://tracker.example/pixel.gif";
+      document.body.append(img);
+    });
+    await expect(page.locator("img[src*='tracker.example']")).toBeAttached();
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  });
 });

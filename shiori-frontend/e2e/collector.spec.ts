@@ -1,5 +1,6 @@
 import { mockApi, seededState, test, expect } from "./helpers/mockApi";
 import { mockSocket } from "./helpers/socketMock";
+import { settle } from "./helpers/settle";
 
 // The `consoleErrors` fixture (auto) must really fail a test. `test.fail` passes only when the inner test fails,
 // so these pass exactly when the collector catches the problem. The last two are positive controls.
@@ -15,7 +16,7 @@ test.describe("console-error collector", () => {
     await mockApi(page);
     await page.goto("/auth/login");
     await page.evaluate(() => setTimeout(() => { throw new Error("uncaught"); }, 0));
-    await page.waitForTimeout(100);
+    await settle(page);
   });
 
   test.fail("fails the test on an unexpected HTTP 500", async ({ page }) => {
@@ -71,7 +72,7 @@ test.describe("socket mock", () => {
         ),
       )
       .toContain(1); // OPEN
-    await page.waitForTimeout(300);
+    await settle(page);
     const states = await page.evaluate(() =>
       (window as unknown as { __sockets: WebSocket[] }).__sockets.map((s) => s.readyState),
     );

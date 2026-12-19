@@ -86,7 +86,7 @@ const ProcessModal = ({ open, onClose, connections, colors }: Props) => {
   const [tried, setTried] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<StartError | null>(null);
-  const [started, setStarted] = useState<{ id: number; text: string } | null>(null);
+  const [started, setStarted] = useState<{ id: number; text: string; skipped: string[] } | null>(null);
 
   // Every time the window opens it starts fresh (changes are noticed while rendering, not in an effect).
   const [wasOpen, setWasOpen] = useState(open);
@@ -146,7 +146,14 @@ const ProcessModal = ({ open, onClose, connections, colors }: Props) => {
       if (useAuthStore.getState().user?.id !== accountId) return; // signed out while it was starting
       const startedIds = result.jobs.map((j) => j.connectionId);
       startJobs(startedIds);
-      setStarted({ id: (started?.id ?? 0) + 1, text: `Processing started for ${startedIds.length} ${startedIds.length === 1 ? "mailbox" : "mailboxes"}` });
+      // With connectionIds left out the server passes over mailboxes that need a reconnect and says which (`skipped`).
+      const skippedConnections = (result.skipped ?? []).map((id) => connections.find((c) => c.id === id)).filter((c): c is Connection => !!c);
+      const base = `Processing started for ${startedIds.length} ${startedIds.length === 1 ? "mailbox" : "mailboxes"}`;
+      setStarted({
+        id: (started?.id ?? 0) + 1,
+        text: skippedConnections.length ? `${base}. Skipped, needs reconnect: ${skippedConnections.map((c) => c.address).join(", ")}` : base,
+        skipped: skippedConnections.map((c) => c.id),
+      });
       void queryClient.invalidateQueries({ queryKey: jobKeys.status(accountId) });
     } catch (err) {
       setError(startError(err));
@@ -189,6 +196,29 @@ const ProcessModal = ({ open, onClose, connections, colors }: Props) => {
       <div className="flex flex-col gap-5">
         <JobAnnouncer connections={connections} started={started} />
         {hasJobs && <JobProgress connections={connections} colors={colors} />}
+
+        {started && started.skipped.length > 0 && (
+          <Notice
+            tone="warn"
+            title={`${started.skipped.length} ${started.skipped.length === 1 ? "mailbox" : "mailboxes"} skipped: needs reconnect`}
+            action={
+              <LinkButton to="/settings" size="sm" variant="secondary">
+                Reconnect in Settings
+              </LinkButton>
+            }
+          >
+            <ul className="flex flex-wrap gap-1.5">
+              {started.skipped.map((id) => {
+                const c = connections.find((x) => x.id === id);
+                return c ? (
+                  <li key={id}>
+                    <ConnectionChip connection={{ id: c.id, address: c.address, provider: c.provider, status: c.status }} colorIndex={colors[c.id] ?? 0} />
+                  </li>
+                ) : null;
+              })}
+            </ul>
+          </Notice>
+        )}
 
         {error?.kind === "none" && (
           <Notice

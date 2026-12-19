@@ -918,8 +918,11 @@ export const test = base.extend<{
       page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
       page.on("requestfailed", (req) => {
         const reason = req.failure()?.errorText ?? "";
-        // "csp" is the browser enforcing a Content-Security-Policy; the matching console error is still checked (expectConsole)
-        if (!reason.includes("ERR_ABORTED") && reason !== "csp") errors.push(`requestfailed: ${req.method()} ${req.url()} ${reason}`);
+        // "csp" is the browser enforcing a Content-Security-Policy. It is expected only from the message frame (the sandboxed
+        // srcdoc iframe), where blocking is the point; a CSP block anywhere else is the app breaking its own page. The
+        // frame's matching console error is still checked (expectConsole).
+        const fromMessageFrame = req.frame()?.url() === "about:srcdoc";
+        if (!reason.includes("ERR_ABORTED") && !(reason === "csp" && fromMessageFrame)) errors.push(`requestfailed: ${req.method()} ${req.url()} ${reason}`);
       });
       page.on("response", (res) => {
         if (res.status() < 400) return;

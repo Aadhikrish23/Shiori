@@ -1,6 +1,5 @@
 import { Mail } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
 import Button from "../../../shared/ui/components/Button";
 import EmptyState from "../../../shared/ui/components/EmptyState";
 import Notice from "../../../shared/ui/components/Notice";
@@ -11,6 +10,7 @@ import { connectMessage } from "../connectErrors";
 import AddMailboxButton from "../components/AddMailboxButton";
 import ConnectionCard from "../components/ConnectionCard";
 import RemoveConnectionDialog from "../components/RemoveConnectionDialog";
+import { useUrlParams } from "../../email/hooks/useUrlParams";
 import { useConnectionColors, useConnections, useRemoveConnection } from "../hooks/useConnections";
 
 type Flash =
@@ -54,7 +54,7 @@ const ConnectionsPanel = () => {
   const colors = useConnectionColors();
   const removal = useRemoveConnection();
 
-  const [params, setParams] = useSearchParams();
+  const { params, change } = useUrlParams();
   // Google's return trip lands here as ?connected=<id> or ?error=<code>. Read it once, show it once, then take it out of
   // the address so a refresh or a shared link does not repeat it.
   const [flash, setFlash] = useState<Flash | null>(() => {
@@ -65,16 +65,14 @@ const ConnectionsPanel = () => {
   });
   useEffect(() => {
     if (!params.has("connected") && !params.has("error")) return;
-    setParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
+    change(
+      (next) => {
         next.delete("connected");
         next.delete("error");
-        return next;
       },
       { replace: true },
     );
-  }, [params, setParams]);
+  }, [params, change]);
 
   const [target, setTarget] = useState<Connection | null>(null);
   const [removeError, setRemoveError] = useState<string | null>(null);

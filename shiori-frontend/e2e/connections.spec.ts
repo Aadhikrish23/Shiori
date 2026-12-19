@@ -11,6 +11,8 @@ import {
   type MockConnection,
   type MockState,
 } from "./helpers/mockApi";
+import { settle } from "./helpers/settle";
+import { smallTargets } from "./helpers/touch";
 
 // Connections in Settings: list, add, reconnect, remove and the per-connection schedule, against the mocked API
 // (shapes copied from Backend connectionController, connectionService and scheduleService).
@@ -152,6 +154,12 @@ test.describe("add a Gmail mailbox", () => {
     await expect(page).toHaveURL(/\/settings$/);
     await page.reload();
     await expect(page.getByRole("status").filter({ hasText: "connected" })).toHaveCount(0);
+  });
+
+  test("removing ?connected and ?error from the address keeps every other query parameter", async ({ page }) => {
+    await open(page, seededState(), `/settings?connected=${CONN_A}&error=already_connected&keep=1`);
+    await expect(row(page, A)).toBeVisible();
+    await expect(page).toHaveURL(/\/settings\?keep=1$/);
   });
 
   test("?connected=<id not in the list> (forged or stale) says nothing and is removed from the address", async ({ page }) => {
@@ -317,10 +325,16 @@ test.describe("sign out while a save is in flight", () => {
     await open(page, state);
     await row(page, A).getByRole("button", { name: /^Schedule/ }).click();
     await expect(row(page, A).getByLabel("Every", { exact: true })).toBeVisible();
+    // The PUT is held until the test lets it go, then answered through the mock like any other.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let answered!: () => void;
+    const lateAnswer = new Promise<void>((resolve) => (answered = resolve));
     await page.route(`**/api/schedule/${CONN_A}`, async (route) => {
       if (route.request().method() !== "PUT") return route.fallback();
-      await new Promise((resolve) => setTimeout(resolve, 2500));
-      return route.fallback();
+      await gate;
+      await route.fallback();
+      answered();
     });
     await row(page, A).getByLabel("Every", { exact: true }).fill("5");
     await row(page, A).getByRole("button", { name: "Save schedule" }).click();
@@ -337,7 +351,9 @@ test.describe("sign out while a save is in flight", () => {
     await page.getByLabel("Password", { exact: true }).fill("another long password");
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(/\/dashboard$/);
-    await page.waitForTimeout(2500); // the late answer arrives now
+    release(); // the late answer arrives now
+    await lateAnswer;
+    await settle(page); // and the page has had its turn to (wrongly) use it
     await page.evaluate(() => {
       history.pushState({}, "", "/settings");
       window.dispatchEvent(new PopStateEvent("popstate"));
@@ -461,9 +477,13 @@ test.describe("remove", () => {
     page,
   }) => {
     const { state } = await open(page);
+    // The DELETE is held open until the test releases it, so every attempt to close happens while it is in flight
+    // (a fixed delay raced the scrim click on a slow machine).
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
     await page.route(`**/api/connections/${CONN_B}`, async (route) => {
       if (route.request().method() !== "DELETE") return route.fallback();
-      await new Promise((resolve) => setTimeout(resolve, 900));
+      await gate;
       return route.fallback();
     });
     await removeButton(page, B).click();
@@ -472,10 +492,11 @@ test.describe("remove", () => {
     await confirm.dblclick();
     await expect(dialog.getByRole("button", { name: "Removing mailbox" })).toHaveAttribute("aria-busy", "true");
     await page.keyboard.press("Escape");
-    await dialog.getByRole("button", { name: "Close" }).click();
+    await dialog.getByRole("button", { name: "Close" }).click(); // ignored while removing
     await page.mouse.click(5, 5); // the scrim
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    release();
     await expect(dialog).toHaveCount(0); // closes by itself once the delete is answered
     await expect(row(page, B)).toHaveCount(0);
     expect(state.calls.filter((c) => c.startsWith("DELETE"))).toEqual([`DELETE /connections/${CONN_B}`]);
@@ -796,12 +817,7 @@ test.describe("layout", () => {
     test.skip(info.project.name !== "chrome-phone", "touch sizes apply under 768 px");
     await open(page);
     await row(page, A).getByRole("button", { name: /^Schedule/ }).click();
-    const small = await page.locator("main").locator("button, a[href], input, select, textarea").evaluateAll((els) =>
-      els
-        .filter((el) => (el as HTMLElement).offsetParent !== null)
-        .map((el) => ({ el: (el as HTMLElement).outerHTML.slice(0, 80), h: el.getBoundingClientRect().height }))
-        .filter((x) => x.h < 43.5 && !/type="checkbox"|type="radio"/.test(x.el)),
-    );
+    const small = await smallTargets(page, "main");
     expect(small).toEqual([]);
   });
 });
@@ -811,7 +827,7 @@ test.describe("screenshots @shots", () => {
     test(`connections ${theme}`, async ({ page, expectResponse }, info) => {
       expectResponse(`DELETE /connections/${CONN_B} 500`);
       const snap = async (name: string) => {
-        await page.waitForTimeout(450);
+        await settle(page);
         await page.screenshot({ path: `e2e/screenshots/connections-${name}-${theme}-${info.project.name}.png`, fullPage: true });
       };
       await page.addInitScript((t) => localStorage.setItem("theme", t), theme);

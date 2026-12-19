@@ -110,8 +110,10 @@ const Body = ({ email }: { email: EmailListItem }) => {
         </Notice>
       )}
       {/*
-        Mail HTML is untrusted. `sandbox=""` removes every permission (no scripts, no forms, no popups, no same-origin),
-        so links inside a body do nothing: "Open in Gmail" is the way to follow them. The srcDoc also carries a CSP.
+        Mail HTML is untrusted. `sandbox=""` removes every permission (no scripts, no forms, no popups, no same-origin).
+        A sandboxed frame can still navigate itself, so buildSrcDoc also strips `href`, `target` and `ping` from every
+        link (checked in e2e/inbox.spec.ts): links inside a body do nothing, and "Open in Gmail" is the way to follow
+        them. The srcDoc also carries a CSP.
       */}
       <iframe
         title="Message body"

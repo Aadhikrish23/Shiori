@@ -2,6 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { mockApi, test, expect, seededState, type MockState } from "./helpers/mockApi";
 import { A, B, C, CONN_A, CONN_B, CONN_C, mail, manyMailboxes, threeMailboxes } from "./helpers/inboxData";
 import { smallTargets } from "./helpers/touch";
+import { settle } from "./helpers/settle";
 
 // The merged inbox: one list over the chosen mailboxes, the mailbox filter in the URL, row actions on the right
 // :connectionId route, the message drawer, the process modal with per-mailbox progress, and the per-mailbox run strip.
@@ -414,11 +415,18 @@ test.describe("message drawer", () => {
     expect(srcdoc).toContain("default-src 'none'");
     expect(srcdoc).not.toMatch(/<meta[^>]+refresh/i);
     expect(srcdoc).toContain("Hello");
-    await page.waitForTimeout(600);
+    await frameLoaded(page);
     expect(await page.evaluate(() => (window as unknown as { __msgs: unknown[] }).__msgs)).toEqual([]);
     // the frame stayed on the message, it did not navigate away
     expect(await frame.getAttribute("src")).toBeNull();
   });
+
+  /** Resolves once the message frame has finished loading, so every request it was going to make has been made. */
+  const frameLoaded = async (page: Page) => {
+    const handle = await dialog(page).locator("iframe").elementHandle();
+    const frame = await handle!.contentFrame();
+    await frame!.waitForLoadState("load");
+  };
 
   /** Counts every request that reaches `tracker.example` (what a sender uses to learn that a message was opened). */
   const watchTracker = async (page: Page) => {
@@ -440,7 +448,7 @@ test.describe("message drawer", () => {
     const frame = dialog(page).locator("iframe");
     await expect(frame).toBeVisible();
     expect(await frame.getAttribute("srcdoc")).toContain("img-src data:;");
-    await page.waitForTimeout(800);
+    await frameLoaded(page);
     expect(hits).toEqual([]);
     await dialog(page).getByRole("button", { name: "Show images" }).click();
     expect(await frame.getAttribute("srcdoc")).toContain("img-src data: https:;");
@@ -450,6 +458,9 @@ test.describe("message drawer", () => {
 
   for (const [name, html] of [
     ["srcset", `<img srcset="https://tracker.example/a.gif 1x, https://tracker.example/b.gif 2x">`],
+    ["a later srcset candidate (the first is relative)", `<img srcset="a.gif 1x, https://tracker.example/b.gif 2x">`],
+    ["a protocol-relative srcset candidate", `<img srcset="a.gif 1x, //tracker.example/b.gif 2x">`],
+    ["a protocol-relative src", `<img src="//tracker.example/pixel.gif">`],
     ["a picture source", `<picture><source srcset="https://tracker.example/a.gif"><img alt="x"></picture>`],
     ["a video poster", `<video poster="https://tracker.example/poster.gif"></video>`],
     ["an image input", `<input type="image" src="https://tracker.example/button.gif">`],
@@ -463,7 +474,7 @@ test.describe("message drawer", () => {
       await opener(page, "Invoice 2214 is due Friday").click();
       await expect(dialog(page).locator("iframe")).toBeVisible();
       await expect(dialog(page).getByRole("button", { name: "Show images" })).toBeVisible();
-      await page.waitForTimeout(500);
+      await frameLoaded(page);
       expect(hits).toEqual([]);
     });
   }
@@ -476,6 +487,93 @@ test.describe("message drawer", () => {
     const srcdoc = (await dialog(page).locator("iframe").getAttribute("srcdoc")) ?? "";
     expect(srcdoc).toContain("base-uri 'none'");
     expect(srcdoc).toContain("form-action 'none'");
+  });
+
+  const BLOCKED_SCRIPT = /Blocked script execution in 'about:srcdoc'/;
+
+  /** The message's document as the frame will parse it. */
+  const frameDoc = <T,>(page: Page, read: (doc: Document) => T) =>
+    dialog(page)
+      .locator("iframe")
+      .getAttribute("srcdoc")
+      .then((srcdoc) => page.evaluate(([html, fn]) => (new Function("doc", `return (${fn})(doc)`) as (d: Document) => unknown)(new DOMParser().parseFromString(html as string, "text/html")), [srcdoc ?? "", read.toString()] as const) as Promise<T>);
+
+  test("a newsletter's own body background and text colour survive; class, id and handlers on <body> do not", async ({ page, expectConsole }) => {
+    expectConsole(BLOCKED_SCRIPT); // Playwright's own probe of the sandboxed frame
+    const state = threeMailboxes();
+    state.emails[0].body =
+      `<html><body bgcolor="#102030" text="#f0e0d0" class="big" id="x" onload="alert(1)" style="font-family: Georgia, serif; padding: 24px"><p>Dark newsletter</p></body></html>`;
+    await open(page, state);
+    await opener(page, "Invoice 2214 is due Friday").click();
+    const body = dialog(page).frameLocator("iframe").locator("body");
+    await expect(body).toContainText("Dark newsletter");
+    await expect(body).toHaveCSS("background-color", "rgb(16, 32, 48)");
+    await expect(body).toHaveCSS("color", "rgb(240, 224, 208)");
+    await expect(body).toHaveCSS("padding-top", "24px");
+    await expect(body).toHaveCSS("font-family", /Georgia/);
+    const attrs = await frameDoc(page, (doc) => [...doc.body.attributes].map((a) => a.name).sort());
+    expect(attrs).toEqual(["style"]); // no class, id, onload, bgcolor or text: only the cleaned style
+  });
+
+  test("a body style with url(), expression, @import or layout-breaking properties is cleaned; the safe part stays", async ({ page, expectConsole }) => {
+    expectConsole(/violates the following Content Security Policy|Blocked script execution in 'about:srcdoc'/);
+    const hits = await watchTracker(page);
+    const state = threeMailboxes();
+    state.emails[0].body =
+      `<body style="background: url(https://tracker.example/bg.gif); color: #aa0000; width: expression(alert(1)); ` +
+      `overflow: hidden; position: fixed; behavior: url(x.htc); background-image: url('//tracker.example/b2.gif'); ` +
+      `margin: 0 auto; font-size: 18px"><p>Hello</p></body>`;
+    await open(page, state);
+    await opener(page, "Invoice 2214 is due Friday").click();
+    const body = dialog(page).frameLocator("iframe").locator("body");
+    await expect(body).toContainText("Hello");
+    await expect(body).toHaveCSS("color", "rgb(170, 0, 0)");
+    await expect(body).toHaveCSS("font-size", "18px");
+    await expect(body).toHaveCSS("overflow", "visible");
+    await expect(body).toHaveCSS("position", "static");
+    const style = (await frameDoc(page, (doc) => doc.body.getAttribute("style"))) ?? "";
+    expect(style).not.toMatch(/url|expression|import|behavior|overflow|position|tracker/i);
+    await frameLoaded(page);
+    expect(hits).toEqual([]);
+  });
+
+  test("a body with no presentation attributes keeps the reading defaults", async ({ page, expectConsole }) => {
+    expectConsole(BLOCKED_SCRIPT);
+    await open(page);
+    await opener(page, "Invoice 2214 is due Friday").click();
+    const body = dialog(page).frameLocator("iframe").locator("body");
+    await expect(body).toHaveCSS("background-color", "rgb(255, 255, 255)");
+    await expect(body).toHaveCSS("color", "rgb(20, 23, 28)");
+  });
+
+  test("a link in a message does not navigate the frame or reach the sender; the text stays and the address shows on hover", async ({ page, expectConsole }) => {
+    expectConsole(BLOCKED_SCRIPT);
+    const hits: string[] = [];
+    await page.route(/^https:\/\/tracker\.example\//, (route) => {
+      hits.push(route.request().url());
+      return route.fulfill({ status: 200, contentType: "text/html", body: "<p>LANDED</p>" });
+    });
+    const state = threeMailboxes();
+    state.emails[0].body =
+      `<p>Hello</p><a id="l" href="https://tracker.example/landing?u=1" target="_blank" ping="https://tracker.example/ping">Click me</a>` +
+      `<map name="m"><area id="ar" shape="rect" coords="0,0,10,10" href="https://tracker.example/area"></map>` +
+      `<svg width="40" height="20"><a id="sv" href="https://tracker.example/svg"><rect width="40" height="20"/></a></svg>`;
+    await open(page, state);
+    await opener(page, "Invoice 2214 is due Friday").click();
+    const frame = dialog(page).frameLocator("iframe");
+    await expect(frame.locator("#l")).toHaveText("Click me");
+    // nothing in the markup can navigate: no href, no target, no ping on any link
+    const live = await frameDoc(page, (doc) => [...doc.querySelectorAll("a, area")].filter((e) => e.hasAttribute("href") || e.hasAttribute("xlink:href") || e.hasAttribute("target") || e.hasAttribute("ping")).map((e) => e.outerHTML.slice(0, 80)));
+    expect(live).toEqual([]);
+    await expect(frame.locator("#l")).toHaveAttribute("title", "https://tracker.example/landing?u=1");
+    await frame.locator("#l").click();
+    await frame.locator("#sv").click();
+    await frameLoaded(page);
+    await expect(frame.locator("#l")).toHaveText("Click me"); // still the message, not the sender's page
+    expect(page.frames().map((f) => f.url()).filter((u) => u.includes("tracker.example"))).toEqual([]);
+    expect(hits).toEqual([]);
+    // the way out is still there
+    await expect(dialog(page).getByRole("link", { name: "Open in Gmail" })).toBeVisible();
   });
 
   test("a payload split by the strip cannot come back as a live tag (nested meta, base, link, iframe, object, embed, form)", async ({ page, expectConsole }) => {
@@ -504,7 +602,7 @@ test.describe("message drawer", () => {
     expect(live).toEqual([]);
     expect(srcdoc).not.toMatch(/<meta[^>]*refresh/i);
     expect(srcdoc).toContain("Hello");
-    await page.waitForTimeout(1000);
+    await frameLoaded(page);
     expect(hits).toEqual([]); // the frame never navigated or fetched anything from the sender
     expect(await frame.getAttribute("src")).toBeNull();
   });
@@ -743,6 +841,27 @@ test.describe("process modal", () => {
     await expect(dialog(page).getByRole("progressbar")).toHaveCount(0);
   });
 
+  test("all mailboxes with one needing a reconnect: the run starts and the skipped mailbox is named in the result", async ({ page }) => {
+    // seededState: asha is active, studio needs a reconnect. "All" leaves connectionIds out, so the server skips studio.
+    const { state } = await open(page, seededState());
+    await openModal(page);
+    await dialog(page).getByRole("button", { name: "Process all mailboxes" }).click();
+    await expect(dialog(page).getByRole("progressbar")).toHaveCount(1);
+    expect(state.bodies.find((b) => b.call === "POST /email/process-user")?.body).toEqual({});
+    const skipped = dialog(page).getByRole("status").filter({ hasText: "1 mailbox skipped: needs reconnect" });
+    await expect(skipped).toContainText(B);
+    await expect(skipped.getByRole("link", { name: "Reconnect in Settings" })).toHaveAttribute("href", "/settings");
+    await expect(dialog(page).locator('[aria-live="polite"]')).toContainText(`Processing started for 1 mailbox. Skipped, needs reconnect: ${B}`);
+  });
+
+  test("a run with nothing skipped shows no skipped notice", async ({ page }) => {
+    await open(page);
+    await openModal(page);
+    await dialog(page).getByRole("button", { name: "Process all mailboxes" }).click();
+    await expect(dialog(page).getByRole("progressbar")).toHaveCount(3);
+    await expect(dialog(page).getByText(/skipped: needs reconnect/)).toHaveCount(0);
+  });
+
   test("progress bars follow job-progress and job-complete socket events, per mailbox", async ({ page }) => {
     const { state, emit } = await open(page);
     await openModal(page);
@@ -898,7 +1017,7 @@ test.describe("layout and legacy styling", () => {
     const first = rows(page).first();
     const before = await first.evaluate((el) => getComputedStyle(el).transform);
     await first.hover();
-    await page.waitForTimeout(300);
+    await settle(page); // any hover transition has run to its end
     expect(await first.evaluate((el) => getComputedStyle(el).transform)).toBe(before);
     const bad = await page.evaluate(() =>
       [...document.querySelectorAll("body *")]
@@ -921,7 +1040,7 @@ test.describe("screenshots @shots", () => {
   for (const theme of ["light", "dark"] as const) {
     test(`inbox ${theme}`, async ({ page }, info) => {
       const snap = async (name: string, fullPage = true) => {
-        await page.waitForTimeout(450);
+        await settle(page);
         await page.screenshot({ path: `e2e/screenshots/inbox-${name}-${theme}-${info.project.name}.png`, fullPage });
       };
       await page.addInitScript((t) => { if (window === window.top) localStorage.setItem("theme", t); }, theme); // not in the sandboxed message frame

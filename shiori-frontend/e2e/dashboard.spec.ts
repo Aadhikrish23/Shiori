@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { mockApi, test, expect, seededState, type MockState } from "./helpers/mockApi";
 import { A, B, C, CONN_A, CONN_B, CONN_C, threeMailboxes } from "./helpers/inboxData";
+import { settle } from "./helpers/settle";
 
 // The dashboard: totals, waiting-to-be-processed, a per-mailbox breakdown and label counts. It follows the same
 // mailbox filter (?connectionIds=) as the inbox. Shapes come from the backend (getDashboardStats, getEmailOverview).
@@ -128,7 +129,7 @@ test.describe("screenshots @shots", () => {
       await page.addInitScript((t) => { if (window === window.top) localStorage.setItem("theme", t); }, theme);
       await open(page);
       await expect(figure(page, "Waiting to be processed")).toHaveText("60");
-      await page.waitForTimeout(450);
+      await settle(page);
       await page.screenshot({ path: `e2e/screenshots/dashboard-${theme}-${info.project.name}.png`, fullPage: true });
     });
   }

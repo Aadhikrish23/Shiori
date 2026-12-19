@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { smallTargets } from "./helpers/touch";
 import { CONN_A, CONN_B, mockApi, seededState, test, expect, type MockState } from "./helpers/mockApi";
+import { settle } from "./helpers/settle";
 
 // Labels: the list, per-mailbox switches (PUT /labels/:id/connections/:connectionId), and create, edit and delete in the
 // shared dialog. Bodies, limits and status codes are the backend's (labelConfig.controller).
@@ -325,7 +326,7 @@ test.describe("screenshots @shots", () => {
   for (const theme of ["light", "dark"] as const) {
     test(`labels ${theme}`, async ({ page }, info) => {
       const snap = async (name: string) => {
-        await page.waitForTimeout(450);
+        await settle(page);
         await page.screenshot({ path: `e2e/screenshots/labels-${name}-${theme}-${info.project.name}.png`, fullPage: true });
       };
       await page.addInitScript((t) => localStorage.setItem("theme", t), theme);

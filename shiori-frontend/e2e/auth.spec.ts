@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { ACCOUNT_ID, emptyState, mockApi, seededState, test, expect, type MockState } from "./helpers/mockApi";
+import { settle } from "./helpers/settle";
 
 // Sign in, sign up and sign out against the mocked API (shapes copied from Backend authController/authService).
 
@@ -635,7 +636,7 @@ test.describe("socket", () => {
     await watchSockets(page);
     await page.goto("/auth/login");
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    await page.waitForTimeout(500);
+    await settle(page);
     expect((await readLog(page)).opened).toBe(0);
   });
 
@@ -647,7 +648,8 @@ test.describe("socket", () => {
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect.poll(async () => (await readLog(page)).opened).toBe(1);
-    await page.waitForTimeout(500);
+    await expect.poll(async () => (await readLog(page)).sent.length).toBeGreaterThan(0); // the connect packet went out
+    await settle(page);
     expect((await readLog(page)).sent.filter((p) => p.includes("join"))).toEqual([]);
   });
 

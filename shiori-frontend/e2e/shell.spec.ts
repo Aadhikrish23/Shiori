@@ -1,24 +1,11 @@
 import { mockApi, seededState, test, expect } from "./helpers/mockApi";
+import { settle } from "./helpers/settle";
+import { smallTargets } from "./helpers/touch";
 
 // The signed-in app shell and the shared components, on the desktop and phone projects.
 
 const noOverflow = async (page: import("@playwright/test").Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-
-/**
- * Visible interactive controls whose box is shorter than 44 px (the skip link is 1 px until focused and is skipped).
- * Checkboxes and radios are not measured themselves: their 44 px label is the target.
- */
-const shortControls = (page: import("@playwright/test").Page) =>
-  page
-    .locator('button, a[href], input:not([type="checkbox"]):not([type="radio"]), select, textarea, [role="button"]')
-    .evaluateAll((els) =>
-      els
-        .map((el) => ({ el: el as HTMLElement, r: el.getBoundingClientRect() }))
-        .filter(({ r }) => r.width > 2 && r.height > 2 && getComputedStyle(els[0].ownerDocument.body).display !== "none")
-        .filter(({ r }) => r.height < 43.5)
-        .map(({ el, r }) => `${el.tagName.toLowerCase()} "${(el.innerText || el.getAttribute("aria-label") || el.id).trim().slice(0, 30)}" ${Math.round(r.height)}px`),
-    );
 
 test.describe("app shell", () => {
   test.beforeEach(async ({ page }) => {
@@ -88,7 +75,7 @@ test.describe("app shell", () => {
 
   test("every control is at least 44px tall on phones", async ({ page, isMobile }) => {
     test.skip(!isMobile, "touch target size is checked on the phone project");
-    expect(await shortControls(page)).toEqual([]);
+    expect(await smallTargets(page)).toEqual([]);
   });
 });
 
@@ -101,7 +88,7 @@ test.describe("component gallery", () => {
 
   test("every control is at least 44px tall on phones", async ({ page, isMobile }) => {
     test.skip(!isMobile, "touch target size is checked on the phone project");
-    expect(await shortControls(page)).toEqual([]);
+    expect(await smallTargets(page)).toEqual([]);
   });
 
   test("dialog opens with focus inside, traps Tab, closes on Escape and returns focus", async ({ page }) => {
@@ -244,12 +231,12 @@ test("@shots shell and gallery screenshots", async ({ page, isMobile }, testInfo
     if (isMobile) {
       await page.getByRole("button", { name: "Open navigation" }).click();
       await expect(page.getByRole("dialog", { name: "Navigation" })).toBeVisible();
-      await page.waitForTimeout(400); // let the drawer finish sliding in
+      await settle(page); // the drawer has finished sliding in
       await page.screenshot({ path: `e2e/screenshots/drawer-${theme}-${name}.png` });
     } else {
       await page.getByRole("button", { name: "Open dialog" }).click();
       await expect(page.getByRole("dialog")).toBeVisible();
-      await page.waitForTimeout(400);
+      await settle(page);
       await page.screenshot({ path: `e2e/screenshots/dialog-${theme}-${name}.png` });
     }
   }
