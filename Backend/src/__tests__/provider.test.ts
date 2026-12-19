@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { prisma } from "../db/prisma";
 import * as accountRepo from "../repositories/accountRepo";
 import * as connectionRepo from "../repositories/connectionRepo";
-import { encrypt } from "../utils/crypto";
+import { encrypt, decrypt } from "../utils/crypto";
 import { GmailProvider } from "../services/providers/gmailProvider";
 import { providerFor } from "../services/providers";
 import { ReconnectRequired } from "../services/providers/types";
@@ -196,6 +196,56 @@ test("a 401 becomes ReconnectRequired; other errors pass through untouched", asy
   assert.equal(b.reconnects(), 0);
 });
 
+test("a failing onReconnectRequired callback never masks ReconnectRequired", async () => {
+  const fake = makeFake({ failWith: Object.assign(new Error("x"), { code: 401 }) });
+  const provider = new GmailProvider(fake.gmail, async () => {
+    throw new Error("db down");
+  });
+  await assert.rejects(() => provider.countMessages(), ReconnectRequired);
+});
+
+const reconnectCases: [string, any][] = [
+  ["message-only invalid_grant", new Error("invalid_grant: Token has been expired or revoked")],
+  ["response-only invalid_grant", { response: { data: { error: "invalid_grant" } } }],
+  ["{status:401}", { status: 401 }],
+  ["{response:{status:401}}", { response: { status: 401 } }],
+  ['string code "401"', { code: "401" }],
+];
+for (const [name, failWith] of reconnectCases) {
+  test(`reconnect detection: ${name}`, async () => {
+    const { provider, reconnects } = makeProvider({ failWith });
+    await assert.rejects(() => provider.countMessages(), ReconnectRequired);
+    assert.equal(reconnects(), 1);
+  });
+}
+
+test("ensureLabel handles a 409 race using any status field, then finds the label", async () => {
+  for (const status of [{ code: 409 }, { code: "409" }, { status: 409 }, { response: { status: 409 } }]) {
+    const fake = makeFake();
+    let listed = 0;
+    fake.gmail.users.labels.list = async () => ({
+      data: { labels: listed++ === 0 ? [] : [{ id: "RACE", name: "Work" }] },
+    });
+    fake.gmail.users.labels.create = async () => {
+      throw Object.assign(new Error("exists"), status);
+    };
+    const provider = new GmailProvider(fake.gmail);
+    assert.equal(await provider.ensureLabel("work"), "RACE");
+  }
+});
+
+test("getMessage decodes base64url bodies containing - and _", async () => {
+  const text = "??>>~~ na\u00efve caf\u00e9 ??? ~~>>";
+  const encoded = Buffer.from(text).toString("base64url");
+  assert.ok(/[-_]/.test(encoded), "fixture must contain - or _");
+  const fake = makeFake();
+  fake.gmail.users.messages.get = async () => ({
+    data: { snippet: "s", payload: { headers: [], body: { data: encoded } } },
+  });
+  const m = await new GmailProvider(fake.gmail).getMessage("x");
+  assert.equal(m.body, text);
+});
+
 test("no method logs anything", async () => {
   const logged: unknown[] = [];
   const orig = { log: console.log, error: console.error, warn: console.warn, info: console.info };
@@ -258,4 +308,85 @@ test("providerFor marks the connection needs_reconnect on invalid_grant", async 
   await assert.rejects(() => provider.countMessages(), ReconnectRequired);
   const after = await connectionRepo.findById(conn.id);
   assert.equal(after!.status, "needs_reconnect");
+});
+
+// ---------- providerFor token persistence ----------
+
+const tick = () => new Promise((r) => setTimeout(r, 300));
+
+// Builds a provider through providerFor and hands back the OAuth2 client so tests can emit `tokens`.
+const withClient = async (connectionId: string) => {
+  let client: any;
+  await providerFor(connectionId, (auth) => {
+    client = auth;
+    return makeFake().gmail;
+  });
+  return client;
+};
+
+const captureLogs = () => {
+  const logged: string[] = [];
+  const orig = { log: console.log, error: console.error, warn: console.warn };
+  console.log = console.error = console.warn = (...a: unknown[]) => void logged.push(JSON.stringify(a));
+  return {
+    logged,
+    restore: () => Object.assign(console, orig),
+  };
+};
+
+test("tokens event: access token is stored encrypted; refresh token kept when absent", async () => {
+  const conn = await makeConn("tok1");
+  const client = await withClient(conn.id);
+  client.emit("tokens", { access_token: "NEW-ACCESS" });
+  await tick();
+  const row = (await connectionRepo.findById(conn.id))!;
+  assert.notEqual(row.accessToken, "NEW-ACCESS");
+  assert.ok(!row.accessToken.includes("NEW-ACCESS"));
+  assert.equal(decrypt(row.accessToken), "NEW-ACCESS");
+  assert.equal(decrypt(row.refreshToken), "refresh");
+});
+
+test("tokens event: a new refresh token replaces the old one, encrypted", async () => {
+  const conn = await makeConn("tok2");
+  const client = await withClient(conn.id);
+  client.emit("tokens", { access_token: "A2", refresh_token: "NEW-REFRESH" });
+  await tick();
+  const row = (await connectionRepo.findById(conn.id))!;
+  assert.notEqual(row.refreshToken, "NEW-REFRESH");
+  assert.equal(decrypt(row.refreshToken), "NEW-REFRESH");
+  assert.equal(decrypt(row.accessToken), "A2");
+});
+
+test("tokens event after the connection was deleted is swallowed silently", async () => {
+  const conn = await makeConn("tok3");
+  const client = await withClient(conn.id);
+  await connectionRepo.remove(conn.accountId, conn.id);
+  const logs = captureLogs();
+  try {
+    client.emit("tokens", { access_token: "SECRET-ACCESS", refresh_token: "SECRET-REFRESH" });
+    await tick();
+  } finally {
+    logs.restore();
+  }
+  assert.deepEqual(logs.logged, []);
+});
+
+test("tokens event: other persistence errors are logged without any token value", async () => {
+  const conn = await makeConn("tok4");
+  const client = await withClient(conn.id);
+  const repo = connectionRepo as any;
+  const original = repo.updateTokens;
+  repo.updateTokens = async () => {
+    throw Object.assign(new Error("db down SECRET-ACCESS"), { code: "P1001" });
+  };
+  const logs = captureLogs();
+  try {
+    client.emit("tokens", { access_token: "SECRET-ACCESS", refresh_token: "SECRET-REFRESH" });
+    await tick();
+  } finally {
+    logs.restore();
+    repo.updateTokens = original;
+  }
+  assert.equal(logs.logged.length, 1);
+  assert.ok(!logs.logged[0].includes("SECRET"));
 });

@@ -13,7 +13,7 @@ function extractBody(payload: any): string {
 
   const getBody = (part: any): string | null => {
     if (part.body?.data) {
-      return Buffer.from(part.body.data, "base64").toString("utf-8");
+      return Buffer.from(part.body.data, "base64url").toString("utf-8");
     }
     if (part.parts) {
       for (const p of part.parts) {
@@ -28,11 +28,14 @@ function extractBody(payload: any): string {
 }
 
 // Google gives up on a grant with `invalid_grant`, or answers 401 even after the client refreshed.
+// HTTP status of a Google error, wherever the client library put it (number or string).
+const statusOf = (err: any): number => Number(err?.code ?? err?.status ?? err?.response?.status);
+
 const needsReconnect = (err: any): boolean => {
   if (err instanceof ReconnectRequired) return true;
   if (err?.response?.data?.error === "invalid_grant") return true;
   if (typeof err?.message === "string" && err.message.includes("invalid_grant")) return true;
-  return [err?.code, err?.status, err?.response?.status].some((c) => Number(c) === 401);
+  return statusOf(err) === 401;
 };
 
 export class GmailProvider implements MailProvider {
@@ -49,7 +52,11 @@ export class GmailProvider implements MailProvider {
       return await fn();
     } catch (err) {
       if (needsReconnect(err)) {
-        await this.onReconnectRequired();
+        try {
+          await this.onReconnectRequired();
+        } catch {
+          // A failing callback (e.g. DB outage) must never hide ReconnectRequired.
+        }
         throw err instanceof ReconnectRequired ? err : new ReconnectRequired();
       }
       throw err;
@@ -139,7 +146,7 @@ export class GmailProvider implements MailProvider {
         return created.data.id!;
       } catch (err: any) {
         // Race: someone created it between our list and create.
-        if (err.code === 409) {
+        if (statusOf(err) === 409) {
           return (await findByName())?.id || null;
         }
         throw err;
