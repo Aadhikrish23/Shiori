@@ -2,7 +2,6 @@ import Layout from "../../../shared/ui/layout/Layout";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useEmailList } from "../hooks/useEmailList";
 import { useEmail } from "../hooks/useEmail";
-import { useSchedule } from "../hooks/useSchedule";
 import Button from "../../../shared/ui/components/Button";
 import Card from "../../../shared/ui/components/Card";
 
@@ -10,19 +9,16 @@ import EmailRow from "../components/EmailRow";
 import EmailFilters from "../components/EmailFilters";
 import Pagination from "../components/Pagination";
 import ProcessModal from "../components/ProcessModal";
-import { useScheduler } from "../hooks/useScheduler";
 import EmailDrawer from "../components/EmailDrawer";
 import { archiveall, getSingleEmail } from "../../../services/emailService";
 import SectionHeader from "../../../shared/ui/components/SectionHeader";
-import Scheduler from "../components/Scheduler";
+import { Link } from "react-router-dom";
+import Notice from "../../../shared/ui/components/Notice";
 
 const Emails = () => {
   const { emails, pagination, loading, fetchEmails, setEmails } =
     useEmailList();
   const { stats, fetchStats, job,  processBulk } = useEmail();
-  const { nextRun, remaining, refreshNextRun, formatNextRun } =
-    useScheduler();
-  const { saveSchedule, getSchedule } = useSchedule();
   const [selectedEmail, setSelectedEmail] = useState<any>(null);
 
   // =========================
@@ -39,20 +35,6 @@ const Emails = () => {
   const [openModal, setOpenModal] = useState(false);
 
   // =========================
-  // SCHEDULER STATE
-  // =========================
-  const [enabled, setEnabled] = useState(false);
-  const [mode, setMode] = useState<"interval" | "daily">("interval");
-
-  const [unit, setUnit] = useState<"minutes" | "hours">("minutes");
-  const [value, setValue] = useState(5);
-
-  const [dailyInterval, setDailyInterval] = useState(1);
-  const [time, setTime] = useState("09:00");
-
-  const [initialized, setInitialized] = useState(false);
-
-  // =========================
   // INITIAL LOAD
   // =========================
   useEffect(() => {
@@ -64,37 +46,6 @@ const Emails = () => {
   }, [filters]);
   useEffect(() => {
     fetchStats();
-  }, []);
-
-  useEffect(() => {
-    const load = async () => {
-      try {
-        const data = await getSchedule();
-        if (!data) return;
-
-        setEnabled(data.enabled);
-        setMode(data.type);
-
-        if (data.type === "interval") {
-          if (data.intervalMinutes >= 60) {
-            setUnit("hours");
-            setValue(data.intervalMinutes / 60);
-          } else {
-            setUnit("minutes");
-            setValue(data.intervalMinutes);
-          }
-        }
-
-        if (data.type === "daily") {
-          setDailyInterval(data.dailyInterval || 1);
-          setTime(data.dailyTime || "09:00");
-        }
-      } finally {
-        setInitialized(true);
-      }
-    };
-
-    load();
   }, []);
 
   useEffect(() => {
@@ -120,55 +71,12 @@ const Emails = () => {
 
       fetchEmails(filters);
       fetchStats();
-      refreshNextRun();
     }
 
     if (job?.status !== "completed") {
       setHasRefetched(false);
     }
   }, [job?.status]);
-
-  useEffect(() => {
-    if (!initialized) return;
-
-    const timeout = setTimeout(async () => {
-      try {
-        if (!enabled) {
-          await saveSchedule({ enabled: false });
-
-          // ✅ CLEAR UI STATE
-          refreshNextRun();
-          return;
-        }
-
-        let payload: any = {
-          enabled,
-          type: mode,
-        };
-
-        if (mode === "interval") {
-          payload.intervalMinutes = unit === "hours" ? value * 60 : value;
-        }
-
-        if (mode === "daily") {
-          payload.dailyInterval = dailyInterval;
-          payload.dailyTime = time;
-
-          // 🔥 IMPORTANT: also send intervalMinutes
-          payload.intervalMinutes = dailyInterval * 24 * 60;
-        }
-
-        await saveSchedule(payload);
-
-        // ✅ UPDATE UI IMMEDIATELY
-        refreshNextRun();
-      } catch (err) {
-        console.error(err);
-      }
-    }, 500);
-
-    return () => clearTimeout(timeout);
-  }, [enabled, mode, unit, value, dailyInterval, time, initialized]);
 
   const handleEmailClick = useCallback(async (email: any) => {
     setSelectedEmail({ ...email, loading: true });
@@ -252,99 +160,10 @@ const Emails = () => {
           </div>
         )} */}
 
-        {/* 🔥 AUTOMATION */}
-        <div className="bg-[var(--card)] border border-[var(--border)] p-5 rounded-xl space-y-4">
-          <h2 className="font-semibold text-lg">Automation</h2>
-
-          <div className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={enabled}
-              onChange={(e) => setEnabled(e.target.checked)}
-            />
-            <span>Enable automation</span>
-          </div>
-          <div
-            className={`p-5 rounded-xl border${
-              enabled
-                ? "bg-blue-500/10 border border-blue-500/20"
-                : "bg-[var(--card)] border-[var(--border)]"
-            }`}
-          >
-            {/* HEADER */}
-            <div className="flex justify-between items-center">
-              <div>
-                <p className="text-xs text-[var(--muted)]">Next Run</p>
-                {!enabled ? (
-                  <p className="text-sm  text-[var(--muted)]">
-                    Automation is disabled
-                  </p>
-                ) : (
-                  <p className="text-lg font-semibold text-[var(--text)]">
-                    {formatNextRun(nextRun)}
-                  </p>
-                )}
-              </div>
-
-              {/* STATUS BADGE */}
-              <div>
-                <div>
-                  {!enabled ? (
-                    <span className="text-xs px-3 py-1 rounded-full bg-gray-100 text-[var(--muted)]">
-                      Disabled
-                    </span>
-                  ) : job?.status === "active" ? (
-                    <span className="text-xs px-3 py-1 rounded-full bg-green-100 text-green-700">
-                      Running
-                    </span>
-                  ) : (
-                    <span className="text-xs px-3 py-1 rounded-full bg-gray-500/10 text-gray-300">
-                      Idle
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* COUNTDOWN */}
-            <div className="mt-4">
-              <p className="text-xs text-[var(--muted)]">Starts in</p>
-              {!enabled ? (
-                <p className="text-sm  text-[var(--muted)]">—</p>
-              ) : (
-                <p className="text-2xl font-bold text-blue-600">
-                  {remaining || "—"}
-                </p>
-              )}
-            </div>
-
-            {/* PROGRESS BAR (optional but 🔥) */}
-            {enabled && remaining && (
-              <div className="mt-4 h-2 bg-blue-100 rounded-full overflow-hidden">
-                <div className="h-full bg-blue-500 animate-pulse w-full" />
-              </div>
-            )}
-          </div>
-
-          <div
-            className={`space-y-4 ${
-              !enabled ? "opacity-50 pointer-events-none" : ""
-            }`}
-          >
-            <Scheduler
-              mode={mode}
-              setMode={setMode}
-              unit={unit}
-              setUnit={setUnit}
-              value={value}
-              setValue={setValue}
-              dailyInterval={dailyInterval}
-              setDailyInterval={setDailyInterval}
-              time={time}
-              setTime={setTime}
-            />
-          </div>
-        </div>
+        {/* Schedules belong to each mailbox now and are set in Settings (rebuilt here in the next task). */}
+        <Notice tone="info" title="Schedules are set per mailbox">
+          Choose when each mailbox is processed under <Link className="font-medium text-accent underline underline-offset-2" to="/settings">Settings, Connections</Link>.
+        </Notice>
 
         {/* 🔥 STATS */}
         <div className="grid grid-cols-3 gap-4">

@@ -39,21 +39,23 @@ const UiGallery = () => {
             <Button variant="secondary">Save schedule</Button>
             <Button variant="ghost">Cancel</Button>
             <Button variant="danger">Delete mailbox</Button>
+            <Button variant="danger-outline">Remove</Button>
             <Button loading>Processing</Button>
             <Button disabled>Unavailable</Button>
           </div>
         </Panel>
 
-        <Panel title="Connections" description="Each mailbox keeps one colour, and always shows its address.">
+        <Panel title="Connections" description="Each mailbox takes the next colour in its account's list, and always shows its address.">
           <div className="flex flex-wrap items-center gap-2">
-            {connections.map((c) => (
-              <ConnectionChip key={c.id} connection={c} />
+            {connections.map((c, i) => (
+              <ConnectionChip key={c.id} connection={c} colorIndex={i} />
             ))}
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            {connections.map((c) => (
-              <ConnectionChip key={c.id} connection={c} compact />
+            {connections.map((c, i) => (
+              <ConnectionChip key={c.id} connection={c} colorIndex={i} compact />
             ))}
+            <ConnectionChip connection={connections[0]} colorIndex={0} size="md" />
           </div>
         </Panel>
 

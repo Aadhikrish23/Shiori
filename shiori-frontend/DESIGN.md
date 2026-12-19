@@ -122,8 +122,14 @@ message came from.
 - Anatomy: provider icon (16 px lucide glyph; Gmail uses Mail, and later providers Send, Hash, Users, MessageCircle,
   MessageSquare) + the address as text. Compact variant: icon + first letter badge with the address in `title` and
   `aria-label`. The address is always in the accessible name.
-- Colour: `hue = PALETTE[hash(connectionId) % 8]`. A fixed palette of eight dot/tint pairs (light and dark variants below),
-  chosen by a stable hash of the connection id, so a connection keeps its colour across sessions and devices.
+- Colour: a fixed palette of eight ink/tint pairs (light and dark variants below). Where the account's connections are
+  known, a connection takes the slot of its position in the list sorted by creation (`connectionColorIndexes`,
+  `useConnectionColors`, passed as `ConnectionChip colorIndex`), so up to eight mailboxes are always distinct and the ninth
+  wraps to the first. The same colour on every screen and device, because the backend lists connections oldest first.
+  Removing a mailbox moves the colours of the ones created after it up by one. Where the order is not known the chip
+  falls back to `PALETTE[hash(connectionId) % 8]`, stable but able to collide.
+- Size: the default chip is 24 px (`sm`, for message rows); `size="md"` (28 px, 14 px text) is for the chip that heads a
+  connection row in Settings.
 - Never colour alone: the icon, the text of the address and a 1 px border carry identity; the tint only helps scanning.
   The eight inks are at least 5.3:1 on their tints in light and 7.3:1 in dark.
 - A connection with `status: needs_reconnect` adds a warning icon and the words "Needs reconnect" (not just an orange dot).
@@ -150,7 +156,7 @@ headings; a modal where an inline notice will do.
 
 ## Components (shared/ui)
 
-Button (primary, secondary, ghost, danger; sm/md; loading), Card/Panel (+ title slot), Badge (neutral, accent, ok, warn,
+Button (primary, secondary, ghost, danger, danger-outline for a destructive action that is offered but not the next step; sm/md; loading), Card/Panel (+ title slot), Badge (neutral, accent, ok, warn,
 danger), Field (label, hint, error, `aria-describedby`) and Input/Select, ConnectionChip, EmptyState, Dialog (portal,
 focus trap, Esc, `aria-modal`, returns focus), Spinner and Skeleton, Notice (inline) and Toast. Layout: AppShell with skip
 link, Sidebar (rail), top bar, drawer under 768 px, theme toggle (Sun/Moon, `aria-label` states the action).

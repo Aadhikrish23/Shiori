@@ -86,6 +86,11 @@ export interface MockState {
   bodies: Array<{ call: string; body: Record<string, unknown> }>;
   /** Forces an answer for a call, e.g. `{ "POST /auth/login": { status: 429, body: { message } } }` (the rate limiter). */
   forced: Record<string, { status: number; body: unknown }>;
+  /**
+   * What the stand-in Google consent screen does: null connects the mailbox, a code (`already_connected`,
+   * `address_mismatch`, ...) makes the callback redirect to `/settings?error=<code>` as the backend does.
+   */
+  connectError: string | null;
 }
 
 const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
@@ -120,6 +125,7 @@ export const emptyState = (): MockState => ({
   calls: [],
   bodies: [],
   forced: {},
+  connectError: null,
 });
 
 /** One verified account, signed in, two Gmail connections (one needs a reconnect) and a few messages. */
@@ -209,8 +215,29 @@ const origin = (route: Route) => route.request().headers()["origin"] ?? "http://
 
 const NOT_FOUND = { message: "Not found" };
 
+/** A Google consent URL like the backend's; `mock_flow` tells the stand-in consent screen what is being connected. */
+const googleUrl = (flow: "new" | string) =>
+  `https://accounts.google.com/o/oauth2/v2/auth?access_type=offline&prompt=consent&scope=${encodeURIComponent(
+    "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/userinfo.email",
+  )}&state=mock-state&mock_flow=${encodeURIComponent(flow)}`;
+
 type Ctx = { route: Route; url: URL; params: string[]; body: Record<string, unknown>; state: MockState };
 type Handler = (c: Ctx) => Promise<void> | void;
+
+const isIntBetween = (v: unknown, min: number, max: number) =>
+  typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
+
+const scheduleProblem = (b: Record<string, unknown>): string | null => {
+  if ("enabled" in b && typeof b.enabled !== "boolean") return "enabled must be true or false";
+  if ("type" in b && b.type !== "interval" && b.type !== "daily") return "type must be interval or daily";
+  if ("intervalMinutes" in b && !isIntBetween(b.intervalMinutes, 1, 10080))
+    return "intervalMinutes must be a whole number from 1 to 10080";
+  if ("dailyInterval" in b && !isIntBetween(b.dailyInterval, 1, 365))
+    return "dailyInterval must be a whole number from 1 to 365";
+  if ("dailyTime" in b && !(typeof b.dailyTime === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(b.dailyTime)))
+    return "dailyTime must look like 09:30";
+  return null;
+};
 
 const csv = (v: string | null) => (v ? v.split(",").filter(Boolean) : null);
 
@@ -395,20 +422,17 @@ const routes: Array<[string, RegExp, Handler]> = [
   [
     "GET",
     /^\/connections\/google\/start$/,
-    requireSession(({ route, state }) => {
-      const id = crypto.randomUUID();
-      state.connections.push({
-        id,
-        accountId: state.sessionAccountId!,
-        provider: "gmail",
-        address: `new-${state.connections.length + 1}@example.com`,
-        status: "active",
-        schedule: defaultSchedule(),
-        isRunning: false,
-        lastProcessedAt: null,
-      });
-      return route.fulfill({ status: 302, headers: { location: `${origin(route)}/settings?connected=${id}` } });
-    }),
+    // Backend connectionController.googleStart redirects to Google; the connection only exists after Google sends the
+    // person back (the consent screen is stood in for by the accounts.google.com route in mockApi). Chromium does not
+    // route a cross-origin 302 target, so the redirect is made by a one-line page instead; the browser still ends up
+    // requesting the Google URL as a navigation.
+    requireSession(({ route }) =>
+      route.fulfill({
+        status: 200,
+        contentType: "text/html",
+        body: `<!doctype html><script>location.replace(${JSON.stringify(googleUrl("new"))})</script>`,
+      }),
+    ),
   ],
   [
     "POST",
@@ -416,7 +440,8 @@ const routes: Array<[string, RegExp, Handler]> = [
     requireSession(({ route, params, state }) => {
       const c = ownedConnections(state).find((x) => x.id === params[0]);
       if (!c) return json(route, 404, NOT_FOUND);
-      return json(route, 200, { url: `http://localhost:3000/api/connections/google/start?connectionId=${c.id}` });
+      // Backend answers { url }: the Google consent URL, already bound to this connection through its state.
+      return json(route, 200, { url: googleUrl(c.id) });
     }),
   ],
   [
@@ -448,7 +473,17 @@ const routes: Array<[string, RegExp, Handler]> = [
     requireSession(({ route, params, body, state }) => {
       const c = ownedConnections(state).find((x) => x.id === params[0]);
       if (!c) return json(route, 404, NOT_FOUND);
-      c.schedule = { ...c.schedule, ...(body as Partial<MockSchedule>) };
+      // Same checks and wording as Backend scheduleService.validateSchedule; absent fields are fine.
+      const problem = scheduleProblem(body);
+      if (problem) return json(route, 400, { message: problem });
+      // Only the whitelisted fields are copied (connectionRepo.scheduleUpdateData).
+      const next = { ...c.schedule };
+      if ("enabled" in body) next.enabled = body.enabled as boolean;
+      if ("type" in body) next.type = body.type as MockSchedule["type"];
+      if ("intervalMinutes" in body) next.intervalMinutes = body.intervalMinutes as number;
+      if ("dailyInterval" in body) next.dailyInterval = body.dailyInterval as number;
+      if ("dailyTime" in body) next.dailyTime = body.dailyTime as string;
+      c.schedule = next;
       return json(route, 200, { message: "Schedule saved" });
     }),
   ],
@@ -667,6 +702,33 @@ export interface MockApi {
 /** Registers the API and socket mocks on `page`. Call before `page.goto`. */
 export async function mockApi(page: Page, state: MockState = emptyState()): Promise<MockApi> {
   const socket = await mockSocket(page);
+
+  // Stand-in for Google's consent screen and the backend callback behind it: connects (or reconnects) a mailbox,
+  // or fails with `state.connectError`, then sends the browser back to Settings the way the callback does.
+  await page.route(/^https:\/\/accounts\.google\.com\//, (route) => {
+    const flow = new URL(route.request().url()).searchParams.get("mock_flow") ?? "new";
+    const back = (query: string) =>
+      route.fulfill({ status: 302, headers: { location: `http://localhost:5173/settings?${query}` } });
+    if (state.connectError) return back(`error=${encodeURIComponent(state.connectError)}`);
+    if (flow === "new") {
+      const id = crypto.randomUUID();
+      state.connections.push({
+        id,
+        accountId: state.sessionAccountId!,
+        provider: "gmail",
+        address: `new-${state.connections.length + 1}@example.com`,
+        status: "active",
+        schedule: defaultSchedule(),
+        isRunning: false,
+        lastProcessedAt: null,
+      });
+      return back(`connected=${id}`);
+    }
+    const existing = ownedConnections(state).find((c) => c.id === flow);
+    if (!existing) return back("error=not_found");
+    existing.status = "active";
+    return back(`connected=${existing.id}`);
+  });
 
   await page.route("**/api/**", async (route) => {
     const request = route.request();

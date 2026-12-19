@@ -1,13 +1,14 @@
 import Layout from "../../../shared/ui/layout/Layout";
+import SectionHeader from "../../../shared/ui/components/SectionHeader";
+import ConnectionsPanel from "../../connections/pages/ConnectionsPanel";
 
-const Settings = () => {
-  return (
-    <Layout>
-      <h1 className="text-2xl font-bold">Settings</h1>
-    </Layout>
-  );
-};
+const Settings = () => (
+  <Layout>
+    <div className="space-y-8">
+      <SectionHeader as="h1" title="Settings" subtitle="Your mailboxes and when Shiori processes them." />
+      <ConnectionsPanel />
+    </div>
+  </Layout>
+);
 
 export default Settings;
-
-

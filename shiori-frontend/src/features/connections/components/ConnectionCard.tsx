@@ -1,0 +1,129 @@
+import { AlertTriangle, CheckCircle2, RefreshCw, Trash2 } from "lucide-react";
+import { useState } from "react";
+import Button from "../../../shared/ui/components/Button";
+import ConnectionChip from "../../../shared/ui/components/ConnectionChip";
+import Notice from "../../../shared/ui/components/Notice";
+import type { Connection } from "../../../services/connectionService";
+import { providerConfig } from "../providers";
+import { absoluteTime, relativeTime } from "../format";
+import { useReconnect } from "../hooks/useConnections";
+import ConnectionSchedule from "./ConnectionSchedule";
+
+interface Props {
+  connection: Connection;
+  /** Palette slot from the mailbox's position in the account's list. */
+  colorIndex: number;
+  onRemove: (connection: Connection) => void;
+  /** The server says this mailbox no longer exists (a schedule call answered 404). */
+  onGone: (connection: Connection) => void;
+}
+
+/** Only an http(s) address is ever followed; the answer comes from our own backend, but a navigation is not a place to be trusting. */
+const safeUrl = (value: unknown): string | null => {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * One mailbox as a small ledger: the chip and its actions on top, then Status, Last processed and Schedule as labelled
+ * rows. Status is always words plus an icon.
+ */
+const ConnectionCard = ({ connection, colorIndex, onRemove, onGone }: Props) => {
+  const needsReconnect = connection.status === "needs_reconnect";
+  const reconnect = useReconnect();
+  const [reconnectError, setReconnectError] = useState(false);
+  const provider = providerConfig(connection.provider);
+  const labelWord = provider?.label ?? connection.provider;
+
+  const startReconnect = () => {
+    setReconnectError(false);
+    reconnect.mutate(connection.id, {
+      onSuccess: (url) => {
+        const target = safeUrl(url);
+        if (!target) return setReconnectError(true);
+        window.location.href = target;
+      },
+      onError: () => setReconnectError(true),
+    });
+  };
+
+  // The button stays "busy" after a successful answer too: the browser is on its way to Google.
+  const opening = reconnect.isPending || (reconnect.isSuccess && !reconnectError);
+
+  return (
+    <li className="px-5 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <ConnectionChip connection={{ id: connection.id, address: connection.address, provider: connection.provider }} colorIndex={colorIndex} size="md" />
+        <div className="flex flex-wrap items-center gap-2">
+          {needsReconnect && (
+            <Button size="sm" loading={opening} onClick={startReconnect} aria-label={opening ? undefined : `Reconnect ${connection.address}`}>
+              {!opening && <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />}
+              {opening ? "Opening Google" : "Reconnect"}
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="danger-outline"
+            aria-label={`Remove ${connection.address}`}
+            onClick={() => onRemove(connection)}
+          >
+            <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
+            Remove
+          </Button>
+        </div>
+      </div>
+
+      {reconnectError && (
+        <Notice tone="danger" title="Could not start the reconnect" className="mt-3">
+          Nothing was changed. Try Reconnect again.
+        </Notice>
+      )}
+
+      <dl className="mt-3 grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 text-base">
+        <dt className="text-sm text-muted">Status</dt>
+        <dd className="min-w-0 py-1">
+          {needsReconnect ? (
+            <>
+              <span className="inline-flex items-center gap-1.5 font-medium text-warn">
+                <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
+                Needs reconnect
+              </span>
+              <span className="mt-0.5 block text-sm text-muted">
+                {labelWord} rejected the saved sign-in. Reconnect this mailbox to resume processing.
+              </span>
+            </>
+          ) : (
+            <span className="inline-flex flex-wrap items-center gap-x-1.5 text-ink">
+              <span className="inline-flex items-center gap-1.5 font-medium text-ok">
+                <CheckCircle2 size={16} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
+                Connected
+              </span>
+              {connection.isRunning && <span className="text-muted">Processing now</span>}
+            </span>
+          )}
+        </dd>
+
+        <dt className="text-sm text-muted">Last processed</dt>
+        <dd className="min-w-0 py-1 text-ink">
+          {connection.lastProcessedAt ? (
+            <time dateTime={connection.lastProcessedAt} title={absoluteTime(connection.lastProcessedAt)}>
+              {relativeTime(connection.lastProcessedAt)}
+            </time>
+          ) : (
+            <span className="text-muted">Not processed yet</span>
+          )}
+        </dd>
+
+        <dt className="text-sm text-muted">Schedule</dt>
+        <ConnectionSchedule connection={connection} onGone={() => onGone(connection)} />
+      </dl>
+    </li>
+  );
+};
+
+export default ConnectionCard;

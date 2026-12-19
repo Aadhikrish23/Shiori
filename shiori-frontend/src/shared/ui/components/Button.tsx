@@ -2,7 +2,7 @@ import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { cn } from "../cn";
 import Spinner from "./Spinner";
 
-type Variant = "primary" | "secondary" | "ghost" | "danger";
+type Variant = "primary" | "secondary" | "ghost" | "danger" | "danger-outline";
 
 interface Props extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> {
   children: ReactNode;
@@ -17,6 +17,9 @@ const variants: Record<Variant, string> = {
     "bg-accent text-accent-ink border border-transparent hover:bg-[color-mix(in_srgb,var(--accent)_86%,var(--text))]",
   secondary: "bg-surface text-ink border border-line-strong hover:bg-[color-mix(in_srgb,var(--text)_6%,var(--card))]",
   ghost: "bg-transparent text-ink border border-transparent hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)]",
+  // A destructive action that is available but not the next step (Remove in a list); the filled danger is for confirming it.
+  "danger-outline":
+    "bg-surface text-danger border border-line-strong hover:bg-[color-mix(in_srgb,var(--danger)_8%,var(--card))]",
   danger:
     "bg-danger text-danger-ink border border-transparent hover:bg-[color-mix(in_srgb,var(--danger)_86%,var(--text))]",
 };

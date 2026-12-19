@@ -83,4 +83,26 @@ test.describe("mock API contract", () => {
     expect(await call(page, "POST", `/email/${CONN_B}/ext3/archive`)).toEqual(expected);
     expect((await call(page, "GET", `/email/${CONN_A}/ext1`)).status).toBe(200);
   });
+
+  test("schedule PUT validates like the backend and only keeps whitelisted fields", async ({ page, expectResponse }) => {
+    expectResponse(`PUT /schedule/${CONN_A} 400`);
+    await mockApi(page, seededState());
+    await page.goto("/dashboard");
+    const put = (body: unknown) => call(page, "PUT", `/schedule/${CONN_A}`, body);
+    expect((await put({ intervalMinutes: 0 })).body).toEqual({ message: "intervalMinutes must be a whole number from 1 to 10080" });
+    expect((await put({ dailyInterval: 366 })).body).toEqual({ message: "dailyInterval must be a whole number from 1 to 365" });
+    expect((await put({ dailyTime: "9:30" })).body).toEqual({ message: "dailyTime must look like 09:30" });
+    expect((await put({ type: "weekly" })).body).toEqual({ message: "type must be interval or daily" });
+    expect((await put({ enabled: "yes" })).body).toEqual({ message: "enabled must be true or false" });
+    expect(await put({ enabled: false, isRunning: true })).toEqual({ status: 200, body: { message: "Schedule saved" } });
+    expect((await call(page, "GET", `/schedule/${CONN_A}`)).body).toMatchObject({ enabled: false, isRunning: false });
+  });
+
+  test("reconnect answers { url } with a Google consent URL", async ({ page }) => {
+    await mockApi(page, seededState());
+    await page.goto("/dashboard");
+    const res = await call(page, "POST", `/connections/${CONN_B}/reconnect`);
+    expect(res.status).toBe(200);
+    expect(res.body.url).toMatch(/^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\?/);
+  });
 });
