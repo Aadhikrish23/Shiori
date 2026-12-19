@@ -261,6 +261,11 @@ test("malformed ids behave like not-found instead of throwing", async () => {
   assert.equal(await connectionRepo.findOwned(account.id, "not-a-uuid"), null);
   assert.equal(await connectionRepo.findOwned("not-a-uuid", conn.id), null);
   assert.equal(await labelRepo.updateLabel(account.id, "not-a-uuid", "x", [], ""), null);
+  await msgRepo.setAction("not-a-uuid", "m", "noise"); // must not throw
+  await msgRepo.setImportant("not-a-uuid", "m", true);
+  await msgRepo.setUnarchived("not-a-uuid", "m");
+  assert.equal(await msgRepo.findByMessage("not-a-uuid", "m"), null);
+  assert.equal(await msgRepo.isProcessed("not-a-uuid", "m"), false);
   assert.deepEqual(await labelRepo.deleteLabel(account.id, "not-a-uuid"), { count: 0 });
   assert.match(account.id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 });
@@ -344,6 +349,52 @@ test("connections: duplicate check is case-insensitive against migrated raw-case
   );
   const found = await connectionRepo.findByProviderAccount("gmail", raw.toLowerCase());
   assert.equal(found!.id, migrated.id);
+});
+
+test("connections: provider account match is exact, `_` and `%` are not wildcards", async () => {
+  const a = await makeAccount("wildA");
+  const b = await makeAccount("wildB");
+  const c = await makeAccount("wildC");
+  const d = await makeAccount("wildD");
+  const mk = (accountId: string, local: string) =>
+    connectionRepo.createGmail(accountId, {
+      address: `${run}-${local}@x.com`,
+      providerAccountId: `${run}-${local}@x.com`,
+      accessToken: "a",
+      refreshToken: "r",
+    });
+  await mk(a.id, "axb");
+  await mk(b.id, "a_b"); // must not collide with axb
+  await mk(c.id, "a%b"); // must not collide with axb or a_b
+  await assert.rejects(mk(d.id, "A_B"), connectionRepo.AlreadyConnected);
+  await assert.rejects(mk(d.id, "A%B"), connectionRepo.AlreadyConnected);
+  assert.equal((await connectionRepo.listByAccount(d.id)).length, 0);
+  assert.equal(
+    (await connectionRepo.findByProviderAccount("gmail", `${run}-a_b@x.com`))!.accountId,
+    b.id,
+  );
+  assert.equal(await connectionRepo.findByProviderAccount("gmail", `${run}-a%@x.com`), null);
+});
+
+test("connections: 8 concurrent createGmail for one address, exactly one wins", async () => {
+  const accounts = await Promise.all(
+    Array.from({ length: 8 }, (_, i) => makeAccount(`race${i}`)),
+  );
+  const addr = `${run}-race@test.local`;
+  const results = await Promise.allSettled(
+    accounts.map((acc) =>
+      connectionRepo.createGmail(acc.id, {
+        address: addr,
+        providerAccountId: addr,
+        accessToken: "a",
+        refreshToken: "r",
+      }),
+    ),
+  );
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+  const rejected = results.filter((r) => r.status === "rejected") as PromiseRejectedResult[];
+  assert.equal(rejected.length, 7);
+  for (const r of rejected) assert.ok(r.reason instanceof connectionRepo.AlreadyConnected);
 });
 
 test("connections: tokens, status, deleting cascades its messages", async () => {

@@ -2,6 +2,7 @@ import { prisma } from "../db/prisma";
 import { Prisma } from "../generated/prisma/client";
 import { EmailAction, EmailType } from "../generated/prisma/enums";
 import { encrypt } from "../utils/crypto";
+import { isUuid } from "../types/ids";
 import { validIds, workspaceOfConnection } from "./workspace";
 
 // The AI service returns free text; Postgres enums reject unknown values (Mongo stored them
@@ -198,22 +199,28 @@ export const findByMessage = (connectionId: string, externalId: string) =>
     : Promise.resolve(null);
 
 export const setAction = (connectionId: string, externalId: string, action: EmailAction) =>
-  prisma.processedMessage.updateMany({
-    where: { connectionId, externalId },
-    data: { action },
-  });
+  isUuid(connectionId)
+    ? prisma.processedMessage.updateMany({
+        where: { connectionId, externalId },
+        data: { action },
+      })
+    : Promise.resolve({ count: 0 });
 
 export const setImportant = (connectionId: string, externalId: string, isImportant: boolean) =>
-  prisma.processedMessage.updateMany({
-    where: { connectionId, externalId },
-    data: { isImportant },
-  });
+  isUuid(connectionId)
+    ? prisma.processedMessage.updateMany({
+        where: { connectionId, externalId },
+        data: { isImportant },
+      })
+    : Promise.resolve({ count: 0 });
 
 export const setUnarchived = (connectionId: string, externalId: string) =>
-  prisma.processedMessage.updateMany({
-    where: { connectionId, externalId },
-    data: { isArchived: false },
-  });
+  isUuid(connectionId)
+    ? prisma.processedMessage.updateMany({
+        where: { connectionId, externalId },
+        data: { isArchived: false },
+      })
+    : Promise.resolve({ count: 0 });
 
 // Upserts: archiving can happen for an email that was never classified.
 export const saveArchived = async (

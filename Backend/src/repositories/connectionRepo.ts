@@ -32,13 +32,25 @@ export const findById = (id: string): Promise<Connection | null> =>
   isUuid(id) ? prisma.connection.findUnique({ where: { id } }) : Promise.resolve(null);
 
 // Migrated rows may hold the raw email case, so provider account ids are compared case-insensitively.
-export const findByProviderAccount = (
+// Exact lower() comparison on purpose: Prisma's `mode: "insensitive"` can compile to ILIKE, where `_` and `%`
+// in an address would act as wildcards and cause false matches.
+// Raw SQL gets no search_path from the adapter, so the schema is named explicitly (same source as db/prisma.ts).
+const schema = new URL(process.env.DATABASE_URL ?? "postgres://x").searchParams.get("schema") ?? "shiori";
+if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(schema)) throw new Error("invalid schema name in DATABASE_URL");
+const connectionsTable = Prisma.raw(`"${schema}"."connections"`);
+const providerType = Prisma.raw(`"${schema}"."Provider"`);
+
+export const findByProviderAccount = async (
   provider: Provider,
   providerAccountId: string,
-): Promise<Connection | null> =>
-  prisma.connection.findFirst({
-    where: { provider, providerAccountId: { equals: providerAccountId.trim(), mode: "insensitive" } },
-  });
+): Promise<Connection | null> => {
+  const rows = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT id::text AS id FROM ${connectionsTable}
+    WHERE provider = ${provider}::${providerType}
+      AND lower(provider_account_id) = lower(${providerAccountId.trim()})
+    LIMIT 1`;
+  return rows.length ? findById(rows[0].id) : null;
+};
 
 export const createGmail = async (
   accountId: string,
