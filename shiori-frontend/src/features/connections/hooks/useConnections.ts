@@ -43,6 +43,8 @@ export const useRemoveConnection = () => {
   return useMutation({
     mutationFn: (id: string) => removeConnection(id),
     onSuccess: (_data, id) => {
+      // A late answer for an account that has since signed out must not touch the next account's cache.
+      if (useAuthStore.getState().user?.id !== accountId) return;
       // The list is exact after a 204, so drop the row now; the refetch then confirms it.
       queryClient.setQueryData<Connection[]>(connectionKeys.list(accountId), (old) => old?.filter((c) => c.id !== id));
       queryClient.removeQueries({ queryKey: connectionKeys.schedule(accountId, id) });

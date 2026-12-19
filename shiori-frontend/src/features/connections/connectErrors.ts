@@ -7,7 +7,8 @@ export interface ConnectMessage {
   next: string;
 }
 
-const messages: Record<string, ConnectMessage> = {
+// A Map, so a code like "constructor" or "__proto__" in the address can never find an inherited property.
+const messages = new Map<string, ConnectMessage>(Object.entries({
   already_connected: {
     title: "That mailbox is already connected",
     next: "A Gmail address can belong to one Shiori account only. Connect a different address, or remove it from the account that has it first.",
@@ -40,11 +41,11 @@ const messages: Record<string, ConnectMessage> = {
     title: "That mailbox is no longer connected",
     next: "It was removed before Google finished. Add it again if you still want it.",
   },
-};
+}));
 
 const fallback: ConnectMessage = {
   title: "The connection did not finish",
   next: "Nothing was changed. Try Add Gmail mailbox again.",
 };
 
-export const connectMessage = (code: string): ConnectMessage => messages[code] ?? fallback;
+export const connectMessage = (code: string): ConnectMessage => messages.get(code) ?? fallback;

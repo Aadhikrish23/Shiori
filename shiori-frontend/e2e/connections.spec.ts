@@ -154,31 +154,70 @@ test.describe("add a Gmail mailbox", () => {
     await expect(page.getByRole("status").filter({ hasText: "connected" })).toHaveCount(0);
   });
 
-  test("?connected=<unknown id> still confirms, without an address", async ({ page }) => {
+  test("?connected=<id not in the list> (forged or stale) says nothing and is removed from the address", async ({ page }) => {
     await open(page, seededState(), "/settings?connected=cccccccc-cccc-4ccc-8ccc-cccccccccccc");
-    await expect(page.getByRole("status").filter({ hasText: "Mailbox connected" })).toBeVisible();
+    await expect(row(page, A)).toBeVisible();
     await expect(page).toHaveURL(/\/settings$/);
+    await expect(page.getByRole("status")).toHaveCount(0);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(page.getByText("connected", { exact: false }).filter({ hasText: /is connected|Mailbox connected/ })).toHaveCount(0);
   });
 
-  const cases: Array<[string, RegExp, RegExp]> = [
-    ["already_connected", /already connected/i, /different address|another/i],
-    ["address_mismatch", /different address/i, /same address/i],
-    ["email_unverified", /verif/i, /verify/i],
-    ["state", /expired|did not finish|start again/i, /Add Gmail mailbox/],
-    ["google_failed", /Google did not finish/i, /try again/i],
-    ["no_refresh_token", /lasting access/i, /permissions/i],
-    ["missing_scope", /Mail access/i, /allow access/i],
-    ["not_found", /no longer connected/i, /Add it again/i],
+  const cases: Array<[string, string, string]> = [
+    [
+      "already_connected",
+      "That mailbox is already connected",
+      "A Gmail address can belong to one Shiori account only. Connect a different address, or remove it from the account that has it first.",
+    ],
+    [
+      "address_mismatch",
+      "That is a different address",
+      "Sign in to Google with the same address as the mailbox you are reconnecting. To use another address, add it as a new mailbox.",
+    ],
+    ["email_unverified", "Google has not verified that address", "Verify the address with Google, then add the mailbox again."],
+    [
+      "state",
+      "That attempt expired",
+      "Connecting has to finish within ten minutes in the same browser. Start again with Add Gmail mailbox.",
+    ],
+    [
+      "google_failed",
+      "Google did not finish connecting the mailbox",
+      "Try again. If it keeps failing, check your connection and reload the page.",
+    ],
+    [
+      "no_refresh_token",
+      "Google did not grant lasting access",
+      "Remove Shiori under third-party access in your Google account permissions, then add the mailbox again.",
+    ],
+    [
+      "missing_scope",
+      "Mail access was not granted",
+      "Shiori needs permission to read and organize this mailbox. Add it again and allow access on Google's screen.",
+    ],
+    [
+      "not_found",
+      "That mailbox is no longer connected",
+      "It was removed before Google finished. Add it again if you still want it.",
+    ],
   ];
-  for (const [code, title, hint] of cases) {
+  for (const [code, title, next] of cases) {
     test(`?error=${code} says what happened and what to do`, async ({ page }) => {
       await open(page, seededState(), `/settings?error=${code}`);
-      const alert = page.getByRole("alert").filter({ hasText: title });
-      await expect(alert).toBeVisible();
-      await expect(alert).toContainText(hint);
+      const alert = page.getByRole("alert");
+      await expect(alert.getByText(title, { exact: true })).toBeVisible();
+      await expect(alert.getByText(next, { exact: true })).toBeVisible();
       await expect(page).toHaveURL(/\/settings$/);
       await page.reload();
       await expect(page.getByRole("alert")).toHaveCount(0);
+    });
+  }
+
+  for (const code of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+    test(`?error=${code} (an inherited property name) gets the generic message`, async ({ page }) => {
+      await open(page, seededState(), `/settings?error=${code}`);
+      await expect(page.getByRole("alert").getByText("The connection did not finish", { exact: true })).toBeVisible();
+      await expect(page.getByRole("alert").getByText("Nothing was changed. Try Add Gmail mailbox again.", { exact: true })).toBeVisible();
     });
   }
 
@@ -233,6 +272,82 @@ test.describe("reconnect", () => {
   });
 });
 
+test.describe("reconnect safety", () => {
+  for (const url of ["https://evil.example/o/oauth2/v2/auth", "http://accounts.google.com/o/oauth2/v2/auth", "javascript:alert(1)", "https://accounts.google.com.evil.example/x", ""]) {
+    test(`a returned url of ${url || "nothing"} is refused: notice, no navigation`, async ({ page }) => {
+      const { state } = await open(page);
+      state.forced[`POST /connections/${CONN_B}/reconnect`] = { status: 200, body: { url } };
+      const requested: string[] = [];
+      page.on("request", (r) => {
+        if (r.isNavigationRequest()) requested.push(r.url());
+      });
+      await page.getByRole("button", { name: `Reconnect ${B}` }).click();
+      await expect(page.getByRole("alert")).toContainText("Could not start the reconnect");
+      await expect(page).toHaveURL(/\/settings$/);
+      expect(requested).toEqual([]);
+      await expect(page.getByRole("button", { name: `Reconnect ${B}` })).toBeEnabled();
+    });
+  }
+
+  test("a restored page (back/forward cache) resets a busy Reconnect button", async ({ page }) => {
+    await open(page);
+    await page.route("https://accounts.google.com/**", (route) => route.abort("aborted")); // the trip to Google does not finish: the button stays busy
+    await page.getByRole("button", { name: `Reconnect ${B}` }).click();
+    await expect(row(page, B).getByRole("button", { name: "Opening Google" })).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    await expect(row(page, B).getByRole("button", { name: `Reconnect ${B}` })).toBeVisible();
+  });
+});
+
+test.describe("sign out while a save is in flight", () => {
+  test("the late answer does not leak into the next account", async ({ page, expectResponse }) => {
+    // The late PUT reaches the mock after the second account signed in, which does not own this connection.
+    expectResponse(`PUT /schedule/${CONN_A} 404`);
+    const state = seededState();
+    const second = "22222222-2222-4222-8222-222222222222";
+    state.accounts.push({
+      id: second,
+      email: "ben@example.com",
+      password: "another long password",
+      displayName: "Ben",
+      verified: true,
+      plan: "free",
+    });
+    state.connections.push({ ...makeConnection(5, second), address: "ben.work@example.com" });
+    await open(page, state);
+    await row(page, A).getByRole("button", { name: /^Schedule/ }).click();
+    await expect(row(page, A).getByLabel("Every", { exact: true })).toBeVisible();
+    await page.route(`**/api/schedule/${CONN_A}`, async (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      return route.fallback();
+    });
+    await row(page, A).getByLabel("Every", { exact: true }).fill("5");
+    await row(page, A).getByRole("button", { name: "Save schedule" }).click();
+    await page.getByRole("button", { name: "Sign out" }).click(); // the PUT is still on its way
+    await expect(page).toHaveURL(/\/auth\/login/);
+    await page.evaluate((needle) => {
+      const w = window as unknown as { __leak: boolean };
+      w.__leak = false;
+      new MutationObserver(() => {
+        if (document.body.innerText.includes(needle)) w.__leak = true;
+      }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    }, A);
+    await page.getByLabel("Email").fill("ben@example.com");
+    await page.getByLabel("Password", { exact: true }).fill("another long password");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await page.waitForTimeout(2500); // the late answer arrives now
+    await page.evaluate(() => {
+      history.pushState({}, "", "/settings");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await expect(row(page, "ben.work@example.com")).toBeVisible();
+    await expect(page.getByText(A)).toHaveCount(0);
+    expect(await page.evaluate(() => (window as unknown as { __leak: boolean }).__leak)).toBe(false);
+  });
+});
+
 test.describe("remove", () => {
   test("the dialog names the address and what is deleted, and Esc cancels with focus back on the button", async ({
     page,
@@ -244,9 +359,9 @@ test.describe("remove", () => {
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("heading")).toContainText(B);
-    await expect(dialog).toContainText(/stored emails, labels and results/i);
-    await expect(dialog).toContainText(/access/i);
-    await expect(dialog).toContainText(/Google/);
+    await expect(dialog).toContainText(
+      `Shiori deletes the stored emails and results for ${B} and asks Google to revoke its access. Your labels stay. Nothing is deleted in Gmail itself. This cannot be undone.`,
+    );
     await expect(dialog.getByRole("button", { name: "Remove mailbox" })).toBeVisible();
     // focus starts on the safe choice
     await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
@@ -292,7 +407,7 @@ test.describe("remove", () => {
     expect(state.calls).toContain(`DELETE /connections/${CONN_B}`);
     await expect(row(page, B)).toHaveCount(0);
     await expect(row(page, A)).toBeVisible();
-    await expect(page.getByRole("status").filter({ hasText: B })).toContainText(/removed/i);
+    await expect(page.getByRole("status").filter({ hasText: B })).toContainText(`${B} was removed`);
     await expect(page.getByRole("heading", { level: 2, name: "Connections" })).toBeFocused();
     expect(await page.evaluate(() => (window as unknown as { __kept?: boolean }).__kept)).toBe(true); // no reload
   });
@@ -304,20 +419,66 @@ test.describe("remove", () => {
     await expect(page.getByRole("heading", { name: "Connect your first mailbox" })).toBeVisible();
   });
 
-  test("a failed delete keeps the dialog open with a notice, and a retry works", async ({ page, expectResponse }) => {
+  test("a failed delete that did not happen keeps the dialog open, says it could not confirm, and a retry works", async ({
+    page,
+    expectResponse,
+  }) => {
     expectResponse(`DELETE /connections/${CONN_B} 500`);
     const { state } = await open(page);
     state.forced[`DELETE /connections/${CONN_B}`] = { status: 500, body: { message: "Internal error" } };
     await removeButton(page, B).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: "Remove mailbox" }).click();
-    await expect(dialog.getByRole("alert")).toContainText(/Could not remove/i);
+    await expect(dialog.getByRole("alert")).toContainText("We could not confirm the removal. Reload to check, then try again.");
+    await expect(dialog.getByRole("alert")).not.toContainText("Nothing was deleted");
     await expect(dialog).toBeVisible();
     await expect(row(page, B)).toBeVisible();
+    expect(state.calls.filter((c) => c === "GET /connections").length).toBeGreaterThanOrEqual(2); // it asked the server
     delete state.forced[`DELETE /connections/${CONN_B}`];
     await dialog.getByRole("button", { name: "Remove mailbox" }).click();
     await expect(dialog).toHaveCount(0);
     await expect(row(page, B)).toHaveCount(0);
+  });
+
+  test("a delete whose answer was an error but which did happen closes the dialog with the removed notice", async ({
+    page,
+    expectResponse,
+  }) => {
+    expectResponse(`DELETE /connections/${CONN_B} 500`);
+    const { state } = await open(page);
+    state.forced[`DELETE /connections/${CONN_B}`] = { status: 500, body: { message: "Internal error" } };
+    await expect(row(page, B)).toBeVisible();
+    await removeButton(page, B).click();
+    state.connections = state.connections.filter((c) => c.id !== CONN_B); // the server did delete it, the answer was lost
+    await page.getByRole("dialog").getByRole("button", { name: "Remove mailbox" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(row(page, B)).toHaveCount(0);
+    await expect(page.getByRole("status").filter({ hasText: `${B} was removed` })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "Connections" })).toBeFocused();
+  });
+
+  test("Esc, the scrim and Close are ignored while the delete is in flight, and a double click sends one DELETE", async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    await page.route(`**/api/connections/${CONN_B}`, async (route) => {
+      if (route.request().method() !== "DELETE") return route.fallback();
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      return route.fallback();
+    });
+    await removeButton(page, B).click();
+    const dialog = page.getByRole("dialog");
+    const confirm = dialog.getByRole("button", { name: "Remove mailbox" });
+    await confirm.dblclick();
+    await expect(dialog.getByRole("button", { name: "Removing mailbox" })).toHaveAttribute("aria-busy", "true");
+    await page.keyboard.press("Escape");
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await page.mouse.click(5, 5); // the scrim
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await expect(dialog).toHaveCount(0); // closes by itself once the delete is answered
+    await expect(row(page, B)).toHaveCount(0);
+    expect(state.calls.filter((c) => c.startsWith("DELETE"))).toEqual([`DELETE /connections/${CONN_B}`]);
   });
 
   test("a connection that is already gone (404) leaves the list correct", async ({ page, expectResponse }) => {
@@ -344,13 +505,14 @@ test.describe("remove", () => {
       }
       throw new Error(`Tab never reached ${name}`);
     };
-    await page.locator("main").focus();
+    const startFromSignOut = () => page.getByRole("button", { name: "Sign out" }).focus(); // a real control just before <main>
+    await startFromSignOut();
     await tabTo("Add Gmail mailbox");
     await page.keyboard.press("Enter");
     await expect(row(page, "new-2@example.com")).toBeVisible();
     expect(state.calls).toContain("GET /connections/google/start");
 
-    await page.locator("main").focus();
+    await startFromSignOut();
     await tabTo("Remove new-2@example.com");
     await page.keyboard.press("Enter");
     await expect(page.getByRole("dialog")).toBeVisible();
@@ -513,9 +675,50 @@ test.describe("schedule", () => {
     const save = r.getByRole("button", { name: /Sav(e|ing) schedule/ });
     await save.click();
     await expect(save).toHaveAttribute("aria-busy", "true");
-    await expect(r.getByLabel("Every", { exact: true })).toBeDisabled();
+    const every = r.getByLabel("Every", { exact: true });
+    await expect(every).toHaveAttribute("readonly", "");
+    await expect(r.getByLabel("Unit")).toBeDisabled(); // aria-disabled while saving
     await expect(r.getByText("Schedule saved")).toBeVisible();
-    await expect(r.getByLabel("Every", { exact: true })).toBeEnabled();
+    await expect(every).not.toHaveAttribute("readonly", "");
+  });
+
+  test("Enter in Every saves and keeps the focus there", async ({ page }) => {
+    const { state } = await open(page);
+    const { r } = await disclose(page, A);
+    await page.route(`**/api/schedule/${CONN_A}`, async (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      return route.fallback();
+    });
+    const every = r.getByLabel("Every", { exact: true });
+    await every.fill("2");
+    await page.keyboard.press("Enter");
+    await expect(r.getByText("Schedule saved")).toBeVisible();
+    await expect(every).toBeFocused();
+    expect(putBodies(state, CONN_A)).toHaveLength(1);
+  });
+
+  test("fresh server data replaces an untouched draft but never one being edited", async ({ page }) => {
+    const { state } = await open(page);
+    const { r, toggle } = await disclose(page, A);
+    const every = r.getByLabel("Every", { exact: true });
+    await expect(every).toHaveValue("1");
+    // another tab changed it: close and reopen the editor (a refetch on open), untouched draft follows the server
+    await toggle.click();
+    state.connections.find((c) => c.id === CONN_A)!.schedule.intervalMinutes = 30;
+    await toggle.click();
+    await expect(every).toHaveValue("30");
+    await expect(r.getByLabel("Unit")).toHaveValue("minutes");
+  });
+
+  test("the aria-controls of the schedule button only points at something that exists", async ({ page }) => {
+    await open(page);
+    const toggle = row(page, A).getByRole("button", { name: /^Schedule/ });
+    await expect(toggle).not.toHaveAttribute("aria-controls", /.+/);
+    await toggle.click();
+    const id = await toggle.getAttribute("aria-controls");
+    expect(id).toBeTruthy();
+    await expect(page.locator(`[id="${id}"]`)).toHaveCount(1);
   });
 });
 
@@ -605,7 +808,8 @@ test.describe("layout", () => {
 
 test.describe("screenshots @shots", () => {
   for (const theme of ["light", "dark"] as const) {
-    test(`connections ${theme}`, async ({ page }, info) => {
+    test(`connections ${theme}`, async ({ page, expectResponse }, info) => {
+      expectResponse(`DELETE /connections/${CONN_B} 500`);
       const snap = async (name: string) => {
         await page.waitForTimeout(450);
         await page.screenshot({ path: `e2e/screenshots/connections-${name}-${theme}-${info.project.name}.png`, fullPage: true });
@@ -626,7 +830,14 @@ test.describe("screenshots @shots", () => {
 
       await removeButton(page, B).click();
       await snap("remove");
-      await page.keyboard.press("Escape");
+      state.forced[`DELETE /connections/${CONN_B}`] = { status: 500, body: { message: "Internal error" } };
+      await page.getByRole("dialog").getByRole("button", { name: "Remove mailbox" }).click();
+      await expect(page.getByRole("dialog").getByRole("alert")).toBeVisible();
+      await snap("remove-failed");
+      delete state.forced[`DELETE /connections/${CONN_B}`];
+      await page.getByRole("dialog").getByRole("button", { name: "Remove mailbox" }).click();
+      await expect(page.getByRole("status").filter({ hasText: "was removed" })).toBeVisible();
+      await snap("removed");
 
       await page.goto("/settings?error=already_connected");
       await expect(page.getByRole("alert")).toBeVisible();

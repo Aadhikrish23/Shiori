@@ -21,6 +21,8 @@ export const useSaveSchedule = (connectionId: string) => {
   return useMutation({
     mutationFn: (update: ScheduleUpdate) => saveSchedule(connectionId, update),
     onSuccess: (_data, update) => {
+      // A late answer for an account that has since signed out must not touch the next account's cache.
+      if (useAuthStore.getState().user?.id !== accountId) return;
       queryClient.setQueryData<ScheduleView>(connectionKeys.schedule(accountId, connectionId), (old) =>
         old ? { ...old, ...update } : old,
       );

@@ -1,5 +1,5 @@
 import { AlertTriangle, CheckCircle2, RefreshCw, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Button from "../../../shared/ui/components/Button";
 import ConnectionChip from "../../../shared/ui/components/ConnectionChip";
 import Notice from "../../../shared/ui/components/Notice";
@@ -18,12 +18,12 @@ interface Props {
   onGone: (connection: Connection) => void;
 }
 
-/** Only an http(s) address is ever followed; the answer comes from our own backend, but a navigation is not a place to be trusting. */
-const safeUrl = (value: unknown): string | null => {
+/** The only place a reconnect may send the browser: Google's own consent screen over https. Anything else is refused. */
+const googleConsentUrl = (value: unknown): string | null => {
   if (typeof value !== "string") return null;
   try {
     const url = new URL(value);
-    return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : null;
+    return url.protocol === "https:" && url.hostname === "accounts.google.com" ? url.toString() : null;
   } catch {
     return null;
   }
@@ -40,11 +40,22 @@ const ConnectionCard = ({ connection, colorIndex, onRemove, onGone }: Props) => 
   const provider = providerConfig(connection.provider);
   const labelWord = provider?.label ?? connection.provider;
 
+  // Coming back with the browser's Back button can restore this page from the back/forward cache with the button
+  // still busy; a restored page is a fresh start.
+  const resetReconnect = reconnect.reset;
+  useEffect(() => {
+    const onShow = (event: PageTransitionEvent) => {
+      if (event.persisted) resetReconnect();
+    };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, [resetReconnect]);
+
   const startReconnect = () => {
     setReconnectError(false);
     reconnect.mutate(connection.id, {
       onSuccess: (url) => {
-        const target = safeUrl(url);
+        const target = googleConsentUrl(url);
         if (!target) return setReconnectError(true);
         window.location.href = target;
       },

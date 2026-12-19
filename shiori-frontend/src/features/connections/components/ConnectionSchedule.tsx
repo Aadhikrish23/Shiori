@@ -23,7 +23,7 @@ const ConnectionSchedule = ({ connection, onGone }: Props) => {
         <button
           type="button"
           aria-expanded={open}
-          aria-controls={regionId}
+          aria-controls={open ? regionId : undefined}
           onClick={() => setOpen((v) => !v)}
           className="-my-1 inline-flex min-h-11 items-center gap-1.5 rounded-control py-1 pr-2 text-left text-base text-ink hover:text-accent md:min-h-8"
         >

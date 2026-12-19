@@ -28,8 +28,8 @@ const flashContent = (flash: Flash, connections: Connection[] | undefined) => {
   if (flash.kind === "removed") {
     return {
       tone: "ok" as const,
-      title: `Removed ${flash.address}`,
-      body: "Its stored emails, labels and results are deleted, and Shiori's access at Google is revoked.",
+      title: `${flash.address} was removed`,
+      body: "Its stored emails and results are deleted from Shiori. Your labels stay.",
     };
   }
   if (flash.kind === "gone") {
@@ -39,10 +39,12 @@ const flashContent = (flash: Flash, connections: Connection[] | undefined) => {
       body: "It was removed somewhere else. The list now shows what is left.",
     };
   }
+  // ?connected=<id> is only believed when the id is one of this account's mailboxes: a made-up or stale id says nothing.
   const connected = connections?.find((c) => c.id === flash.id);
+  if (!connected) return null;
   return {
     tone: "ok" as const,
-    title: connected ? `${connected.address} is connected` : "Mailbox connected",
+    title: `${connected.address} is connected`,
     body: "Run processing from Emails, or set a schedule below.",
   };
 };
@@ -87,32 +89,38 @@ const ConnectionsPanel = () => {
     }
   }, [target]);
 
-  const confirmRemove = () => {
-    if (!target) return;
-    const { id, address } = target;
+  const removing = useRef(false);
+  const [busy, setBusy] = useState(false);
+
+  const confirmRemove = async () => {
+    if (!target || removing.current) return; // a second click while the first is in flight sends nothing
+    removing.current = true;
+    setBusy(true);
     setRemoveError(null);
-    removal.mutate(id, {
-      onSuccess: () => {
-        focusHeadingOnClose.current = true;
-        setFlash({ kind: "removed", address });
-        setTarget(null);
-      },
-      onError: (err) => {
-        if (apiStatus(err) === 404) {
-          // Already gone (removed elsewhere): the list is the truth, so refresh it and say so.
-          focusHeadingOnClose.current = true;
-          void refetch();
-          setFlash({ kind: "gone" });
-          setTarget(null);
-          return;
-        }
-        setRemoveError(
-          apiStatus(err) === 0
-            ? "Shiori could not be reached. Nothing was deleted. Check your connection and try again."
-            : "Nothing was deleted. Try again.",
-        );
-      },
-    });
+    const { id, address } = target;
+    const close = (next: Flash) => {
+      focusHeadingOnClose.current = true;
+      setFlash(next);
+      setTarget(null);
+    };
+    try {
+      await removal.mutateAsync(id);
+      close({ kind: "removed", address });
+    } catch (err) {
+      if (apiStatus(err) === 404) {
+        // Already gone (removed elsewhere): the list is the truth, so refresh it and say so.
+        void refetch();
+        close({ kind: "gone" });
+        return;
+      }
+      // The answer was lost or an error: the mailbox may be gone anyway. Ask the server before saying anything.
+      const latest = await refetch();
+      if (latest.data && !latest.data.some((c) => c.id === id)) close({ kind: "removed", address });
+      else setRemoveError("We could not confirm the removal. Reload to check, then try again.");
+    } finally {
+      removing.current = false;
+      setBusy(false);
+    }
   };
 
   const cancelRemove = () => {
@@ -122,7 +130,7 @@ const ConnectionsPanel = () => {
 
   const content = flash ? flashContent(flash, data) : null;
   // A connected notice names the address, so it waits for the list instead of flashing a nameless version.
-  const showFlash = content && !(flash?.kind === "connected" && isPending);
+  const showFlash = !!content;
   const hasConnections = !!data && data.length > 0;
 
   return (
@@ -206,10 +214,10 @@ const ConnectionsPanel = () => {
 
       <RemoveConnectionDialog
         connection={target}
-        busy={removal.isPending}
+        busy={busy}
         error={removeError}
         onCancel={cancelRemove}
-        onConfirm={confirmRemove}
+        onConfirm={() => void confirmRemove()}
       />
     </section>
   );

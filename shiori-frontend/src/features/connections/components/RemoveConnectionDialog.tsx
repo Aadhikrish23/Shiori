@@ -22,7 +22,7 @@ const RemoveConnectionDialog = ({ connection, busy, error, onCancel, onConfirm }
     title={connection ? `Remove ${connection.address}?` : "Remove mailbox?"}
     description={
       connection
-        ? `Shiori deletes the stored emails, labels and results for ${connection.address} and revokes its access at Google. Nothing is deleted in Gmail itself. This cannot be undone.`
+        ? `Shiori deletes the stored emails and results for ${connection.address} and asks Google to revoke its access. Your labels stay. Nothing is deleted in Gmail itself. This cannot be undone.`
         : undefined
     }
     footer={
@@ -37,7 +37,7 @@ const RemoveConnectionDialog = ({ connection, busy, error, onCancel, onConfirm }
     }
   >
     {error && (
-      <Notice tone="danger" title="Could not remove this mailbox">
+      <Notice tone="danger" title="Removal not confirmed">
         {error}
       </Notice>
     )}

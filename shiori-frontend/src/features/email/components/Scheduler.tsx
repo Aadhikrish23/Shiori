@@ -54,13 +54,22 @@ interface FormProps {
 
 const ScheduleForm = ({ connectionId, schedule, onGone }: FormProps) => {
   const [draft, setDraft] = useState<Draft>(() => toDraft(schedule));
+  // Fresh data from the server (a refetch, or this form's own save) replaces the draft unless the person has edited it.
+  const [seen, setSeen] = useState(schedule);
+  if (seen !== schedule) {
+    setSeen(schedule);
+    if (JSON.stringify(draft) === JSON.stringify(toDraft(seen))) setDraft(toDraft(schedule));
+  }
   const [tried, setTried] = useState(false);
   const [saved, setSaved] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const save = useSaveSchedule(connectionId);
   const uid = useId();
 
+  // While saving the controls ignore input but keep focus (a disabled control would drop it, e.g. Enter in "Every").
+  const saving = save.isPending;
   const edit = (patch: Partial<Draft>) => {
+    if (saving) return;
     setDraft((d) => ({ ...d, ...patch }));
     setSaved(false);
     setFailure(null);
@@ -91,11 +100,12 @@ const ScheduleForm = ({ connectionId, schedule, onGone }: FormProps) => {
 
   return (
     <form onSubmit={submit} noValidate className="flex flex-col gap-4">
-      <fieldset disabled={save.isPending} className="flex min-w-0 flex-col gap-4 border-0 p-0">
+      <fieldset className="flex min-w-0 flex-col gap-4 border-0 p-0">
         <label className="flex min-h-11 cursor-pointer items-center gap-3 text-base text-ink md:min-h-9">
           <input
             type="checkbox"
             checked={draft.enabled}
+            aria-disabled={saving || undefined}
             onChange={(e) => edit({ enabled: e.target.checked })}
             className="size-[18px] shrink-0 accent-[var(--accent)]"
           />
@@ -113,6 +123,7 @@ const ScheduleForm = ({ connectionId, schedule, onGone }: FormProps) => {
               autoComplete="off"
               value={draft.amount}
               disabled={off}
+              readOnly={saving}
               aria-invalid={showAmountError ? true : undefined}
               aria-describedby={showAmountError ? `${uid}-amount-error` : undefined}
               onChange={(e) => edit({ amount: e.target.value })}
@@ -122,7 +133,7 @@ const ScheduleForm = ({ connectionId, schedule, onGone }: FormProps) => {
             <label htmlFor={`${uid}-unit`} className="text-base font-medium text-ink">
               Unit
             </label>
-            <Select id={`${uid}-unit`} value={draft.unit} disabled={off} onChange={(e) => edit({ unit: e.target.value as Unit })}>
+            <Select id={`${uid}-unit`} value={draft.unit} disabled={off} aria-disabled={saving || undefined} onChange={(e) => edit({ unit: e.target.value as Unit })}>
               <option value="minutes">minutes</option>
               <option value="hours">hours</option>
               <option value="days">days</option>
@@ -138,6 +149,7 @@ const ScheduleForm = ({ connectionId, schedule, onGone }: FormProps) => {
                 type="time"
                 value={draft.time}
                 disabled={off}
+                readOnly={saving}
                 aria-invalid={showTimeError ? true : undefined}
                 aria-describedby={showTimeError ? `${uid}-time-error` : undefined}
                 onChange={(e) => edit({ time: e.target.value })}
@@ -196,7 +208,15 @@ const Scheduler = ({ connectionId, onGone }: Props) => {
   }
   if (isError) {
     return apiStatus(error) === 404 ? (
-      <Notice tone="warn" title="This mailbox is no longer connected">
+      <Notice
+        tone="warn"
+        title="This mailbox is no longer connected"
+        action={
+          <Button size="sm" variant="secondary" onClick={() => onGone?.()}>
+            Reload list
+          </Button>
+        }
+      >
         Reload the list to see what is left.
       </Notice>
     ) : (
