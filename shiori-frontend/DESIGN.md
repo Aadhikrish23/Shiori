@@ -102,6 +102,11 @@ Focus ring: 2 px `--accent` outline with 2 px offset (5.3-5.8:1 on bg and rail l
 - `prefers-reduced-motion: reduce` removes all transitions and animations (a global rule in `index.css`); the skeleton stays
   as a static tint and the spinner stops (an e2e test checks both).
 - Theme switching has no animated transition.
+- Checked, not just stated: `e2e/motion.spec.ts` walks every screen (signed out, dashboard, messages with drawer and process
+  modal, labels with dialog, settings with schedule and remove dialog, gallery with toasts, the phone drawer) and fails on
+  any transition outside 120-220 ms, on any property but colour, opacity and transform, on a different easing, on a
+  looping animation other than the spinner and skeleton; under `prefers-reduced-motion` it fails on anything longer than
+  0.01 ms. `e2e/a11y.spec.ts` checks text contrast (AA), one h1 and a focus ring on every Tab stop, in both themes.
 
 ## Voice (copy)
 
