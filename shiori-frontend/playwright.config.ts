@@ -6,6 +6,9 @@ export default defineConfig({
   testDir: "./e2e",
   outputDir: "./test-results",
   fullyParallel: true,
+  // Eight real Chromes plus the dev server saturate a CPU: a page that takes 2 s alone takes 6 s then, and the 5 s default
+  // made specs fail on speed, not on behaviour (every one of them passed alone). A passing assertion still returns at once.
+  expect: { timeout: 10_000 },
   reporter: [["list"], ["html", { open: "never", outputFolder: "playwright-report" }]],
   use: {
     baseURL: "http://localhost:5173",

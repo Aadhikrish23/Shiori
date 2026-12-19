@@ -870,6 +870,9 @@ test.describe("mailbox strip", () => {
     // three hours from now on the scheduler's clock, whatever time the test runs at
     const at = new Date(Date.now() + (330 + 180) * 60_000);
     state.connections[2].schedule.dailyTime = `${String(at.getUTCHours()).padStart(2, "0")}:${String(at.getUTCMinutes()).padStart(2, "0")}`;
+    // It already ran earlier today, so a slot that has passed on today's date (the three hours cross the scheduler's
+    // midnight in the evening) means tomorrow's, not "overdue". Without this the spec only held before 21:00.
+    state.connections[2].schedule.lastScheduledRunAt = new Date(Date.now() - 5 * 3_600_000).toISOString();
     await open(page, state);
     await expect(item(page, C)).toContainText(/Next run in (2|3) hours/);
   });
@@ -1284,6 +1287,7 @@ test.describe("phone first screen and the one-pattern controls", () => {
     const { emit } = await open(page);
     await page.getByRole("button", { name: "Process mailboxes" }).click();
     await dialog(page).getByRole("button", { name: "Process all mailboxes" }).click();
+    await expect(dialog(page).getByRole("progressbar")).toHaveCount(3); // the jobs exist before an event can be about one
     emit("job-complete", { accountId: "x", connectionId: CONN_A });
     const clear = dialog(page).getByRole("button", { name: "Clear finished" });
     await expect(clear).toBeVisible();

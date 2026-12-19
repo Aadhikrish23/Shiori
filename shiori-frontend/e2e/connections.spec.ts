@@ -688,9 +688,12 @@ test.describe("schedule", () => {
   test("the button is disabled and busy while saving", async ({ page }) => {
     await open(page);
     const { r } = await disclose(page, A);
+    // The save is held until the test lets it go, so "while saving" lasts exactly as long as the assertions need.
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
     await page.route(`**/api/schedule/${CONN_A}`, async (route) => {
       if (route.request().method() !== "PUT") return route.fallback();
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      await released;
       return route.fallback();
     });
     const save = r.getByRole("button", { name: /Sav(e|ing) schedule/ });
@@ -699,6 +702,7 @@ test.describe("schedule", () => {
     const every = r.getByLabel("Every", { exact: true });
     await expect(every).toHaveAttribute("readonly", "");
     await expect(r.getByLabel("Unit")).toBeDisabled(); // aria-disabled while saving
+    release();
     await expect(r.getByText("Schedule saved")).toBeVisible();
     await expect(every).not.toHaveAttribute("readonly", "");
   });

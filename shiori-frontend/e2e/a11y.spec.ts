@@ -151,7 +151,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     test("signed-in screens: contrast, one h1, focus rings", async ({ page }) => {
-      test.slow();
+      test.setTimeout(240_000); // every signed-in screen, dialogs and drawers included, scanned twice: 2 minutes on a busy machine
       const found: Low[] = [];
       const dialog = page.getByRole("dialog");
       const visit = async (where: string, rings = true) => {
