@@ -267,11 +267,6 @@
   animation: shiori-pulse 1.6s ease-in-out infinite;
 }
 
-/* Kept for existing pages that still use them; both now only fade a short distance. */
-.animate-fadeIn {
-  animation: shiori-rise 160ms var(--ease-out-soft) both;
-}
-
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -287,65 +282,4 @@
     animation: none;
     opacity: 0.7;
   }
-}
-
-/* ---------- message body (rendered mail HTML) ---------- */
-
-.email-body {
-  max-width: 100%;
-  overflow-x: auto;
-}
-
-.email-body img {
-  max-width: 100% !important;
-  height: auto !important;
-}
-
-.email-body table {
-  width: 100% !important;
-}
-
-.email-body * {
-  word-break: break-word;
-}
-
-/* ---------- native select used by the current email filters ---------- */
-
-.filter-select {
-  background: var(--card);
-  border: 1px solid var(--border-strong);
-  color: var(--text);
-  padding: 8px 12px;
-  border-radius: var(--radius-control);
-  font-size: 14px;
-  min-width: 140px;
-  transition: border-color 120ms var(--ease-out-soft);
-}
-
-.filter-select:hover {
-  border-color: var(--text);
-}
-
-/* ---------- react-clock (time picker) ---------- */
-
-.react-clock {
-  background: transparent;
-  border: none;
-}
-
-.react-clock__face {
-  border: 1px solid var(--border);
-  background: var(--card);
-}
-
-.react-clock__mark__body {
-  background-color: var(--muted);
-}
-
-.react-clock__hand__body {
-  background-color: var(--accent);
-}
-
-.react-clock__second-hand {
-  display: none;
 }

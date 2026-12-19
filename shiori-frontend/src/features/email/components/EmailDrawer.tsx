@@ -1,199 +1,190 @@
-import { X } from "lucide-react";
-import { motion } from "framer-motion";
-import {
-  archiveEmail,
-  markImportant,
-  unarchiveEmail,
-  unmarkImportant,
-} from "../../../services/emailService";
-import { useEffect, useState } from "react";
+import { Archive, ArchiveRestore, ExternalLink, Star } from "lucide-react";
+import { useState } from "react";
+import Badge from "../../../shared/ui/components/Badge";
 import Button from "../../../shared/ui/components/Button";
+import { buttonClasses } from "../../../shared/ui/buttonClasses";
+import ConnectionChip from "../../../shared/ui/components/ConnectionChip";
+import Dialog from "../../../shared/ui/components/Dialog";
+import LinkButton from "../../../shared/ui/components/LinkButton";
+import Notice from "../../../shared/ui/components/Notice";
+import Skeleton from "../../../shared/ui/components/Skeleton";
+import type { EmailAction, EmailListItem } from "../../../services/emailService";
+import { apiStatus } from "../../connections/apiError";
+import { useEmailDetail } from "../hooks/useEmailDetail";
+import { useMessageActions } from "../hooks/useMessageActions";
+import type { ActionFailure, MessageAction } from "../hooks/useMessageActions";
+import { buildSrcDoc, hasRemoteImages, looksLikeHtml } from "../lib/messageHtml";
+import ActionNotice from "./ActionNotice";
+
+const ACTION_LABEL: Record<EmailAction, string> = {
+  needs_action: "Needs action",
+  waiting: "Waiting",
+  info: "Info",
+  noise: "Noise",
+};
 
 interface Props {
-  email: any;
-  open: boolean;
+  email: EmailListItem | null;
+  colorIndex: number;
   onClose: () => void;
-  onUpdate: (updated: any) => void;
+  /** The message changed on the server (starred, archived ...): the list behind the drawer follows. */
+  onUpdate: (updated: EmailListItem) => void;
 }
 
-const EmailDrawer = ({ email, open, onClose, onUpdate }: Props) => {
-  const [loading, setLoading] = useState(false);
-  useEffect(() => {
-    if (open) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "auto";
-    }
+/** The preview that came with the list row: shown while the full body loads, and when it cannot be loaded. */
+const Preview = ({ text }: { text: string }) =>
+  text ? <p className="whitespace-pre-wrap break-words rounded-control border border-line bg-rail p-3 text-base text-muted">{text}</p> : null;
 
-    return () => {
-      document.body.style.overflow = "auto";
-    };
-  }, [open]);
-  if (!open || !email) return null;
-  const handleArchive = async () => {
-    setLoading(true);
-    await archiveEmail(email.messageId);
-    onUpdate({ ...email, isArchived: true, isImportant: false });
-    setLoading(false);
-  };
+const Body = ({ email }: { email: EmailListItem }) => {
+  const detail = useEmailDetail(email.connectionId, email.externalId);
+  const [showImages, setShowImages] = useState(false);
 
-  const handleUnarchive = async () => {
-    setLoading(true);
-    await unarchiveEmail(email.messageId);
-    onUpdate({ ...email, isArchived: false });
-    setLoading(false);
-  };
+  if (detail.isPending) {
+    return (
+      <div className="flex flex-col gap-3">
+        <span role="status" className="sr-only">
+          Loading message
+        </span>
+        <Preview text={email.snippet} />
+        <Skeleton className="h-4 w-3/4" />
+        <Skeleton className="h-4 w-1/2" />
+        <Skeleton className="h-4 w-full" />
+      </div>
+    );
+  }
 
-  const handleImportant = async () => {
-    setLoading(true);
-    await markImportant(email.messageId);
-    onUpdate({ ...email, isImportant: true, isArchived: false });
-    setLoading(false);
-  };
+  if (detail.isError) {
+    const needsReconnect = apiStatus(detail.error) === 409;
+    return (
+      <div className="flex flex-col gap-3">
+        {needsReconnect ? (
+          <Notice
+            tone="warn"
+            urgent
+            title={`${email.connection.address} needs to be reconnected`}
+            action={
+              <LinkButton to="/settings" size="sm" variant="secondary">
+                Reconnect in Settings
+              </LinkButton>
+            }
+          >
+            Gmail rejected the saved sign-in, so the full message cannot be loaded. This is the preview.
+          </Notice>
+        ) : (
+          <Notice
+            tone="danger"
+            title="Could not load the full message"
+            action={
+              <Button size="sm" variant="secondary" onClick={() => void detail.refetch()}>
+                Try again
+              </Button>
+            }
+          >
+            This is the preview. Check your connection and try again.
+          </Notice>
+        )}
+        <Preview text={email.snippet} />
+      </div>
+    );
+  }
 
-  const handleUnimportant = async () => {
-    setLoading(true);
-    await unmarkImportant(email.messageId);
-    onUpdate({ ...email, isImportant: false });
-    setLoading(false);
-  };
-  const isHTML =
-    email.body &&
-    (email.body.includes("<html") ||
-      email.body.includes("<div") ||
-      email.body.includes("<table"));
-
-  const safeBody = isHTML
-    ? email.body
-    : (email.body || email.snippet || "").replace(/\n/g, "<br>");
+  const body = detail.data.body || detail.data.snippet || email.snippet;
+  if (!looksLikeHtml(body)) {
+    // Plain text goes in as a React text node: it is escaped, so tags in it stay visible words.
+    return <div className="whitespace-pre-wrap break-words rounded-control border border-line bg-rail p-4 text-base text-ink">{body}</div>;
+  }
 
   return (
-    <div className="fixed inset-0 z-50 ">
-      {/* BACKDROP */}
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        className="
-    absolute inset-0 
-    bg-black/50 backdrop-blur-md
-    pointer-events-auto
-  "
-        onClick={onClose}
+    <div className="flex flex-col gap-3">
+      {hasRemoteImages(body) && !showImages && (
+        <Notice
+          tone="info"
+          title="Pictures from other sites are not loaded"
+          action={
+            <Button size="sm" variant="secondary" onClick={() => setShowImages(true)}>
+              Show images
+            </Button>
+          }
+        >
+          Senders can see when a picture is loaded.
+        </Notice>
+      )}
+      {/*
+        Mail HTML is untrusted. `sandbox=""` removes every permission (no scripts, no forms, no popups, no same-origin),
+        so links inside a body do nothing: "Open in Gmail" is the way to follow them. The srcDoc also carries a CSP.
+      */}
+      <iframe
+        title="Message body"
+        sandbox=""
+        referrerPolicy="no-referrer"
+        srcDoc={buildSrcDoc(body, showImages)}
+        className="h-[60vh] w-full rounded-control border border-line bg-white"
       />
+    </div>
+  );
+};
 
-      {/* DRAWER */}
-      <motion.div
-        initial={{ x: 520 }}
-        animate={{ x: 0 }}
-        exit={{ x: 520 }}
-        transition={{
-          type: "spring",
-          stiffness: 260,
-          damping: 25,
-        }}
-        className="
-  absolute right-0 top-0
-  h-full w-200 max-w-full
-  bg-[var(--card)]
-  border-l border-[var(--border)]
-  shadow-2xl
-  p-6 overflow-y-auto
-"
-      >
-        {/* HEADER */}
-        <div className="flex justify-between items-start mb-5 gap-4">
-          {/* LEFT */}
-          <div className="flex-1">
-            <h2 className="text-lg font-semibold text-[var(--text)] leading-snug">
-              {email.subject || "(No Subject)"}
-            </h2>
-            <p className="text-sm text-[var(--muted)] mt-1">{email.from}</p>
+/**
+ * One message in a side panel (a Dialog: focus trapped, Esc closes, focus returns to the row's subject). Shows its
+ * mailbox chip, star and archive with their own errors, and the body from GET /email/:connectionId/:id.
+ */
+const EmailDrawer = ({ email, colorIndex, onClose, onUpdate }: Props) => {
+  const { perform, isBusy } = useMessageActions();
+  const [failure, setFailure] = useState<ActionFailure | null>(null);
+
+  const run = async (action: MessageAction) => {
+    if (!email) return;
+    setFailure(null);
+    const result = await perform(email, action);
+    if (!result) return;
+    if (result.ok) onUpdate(result.item);
+    else setFailure(result.failure);
+  };
+
+  const subject = email?.subject || "(No subject)";
+  const busy = email ? isBusy(email) : false;
+
+  return (
+    <Dialog open={!!email} onClose={onClose} title={subject} variant="side">
+      {email && (
+        <div className="flex flex-col gap-4 p-5 pt-3">
+          <div className="min-w-0">
+            <p className="break-words text-base text-muted">{email.from}</p>
+            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5">
+              <ConnectionChip connection={email.connection} colorIndex={colorIndex} />
+              <Badge>{email.category}</Badge>
+              <Badge tone={email.action === "needs_action" ? "warn" : "neutral"}>{ACTION_LABEL[email.action] ?? email.action}</Badge>
+              {email.isArchived && <Badge tone="accent">Archived</Badge>}
+              <span className="text-xs text-muted">{Math.round(email.confidence * 100)}% sure</span>
+            </div>
           </div>
 
-          {/* RIGHT */}
-          <div className="flex items-center gap-2">
-            <a
-              href={`https://mail.google.com/mail/u/0/#all/${email.messageId}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-xs px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white transition"
-            >
-              Gmail
-            </a>
-
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={email.isArchived ? handleUnarchive : handleArchive}
-              disabled={loading}
-            >
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="secondary" loading={busy} onClick={() => void run(email.isImportant ? "unstar" : "star")}>
+              <Star size={16} strokeWidth={1.75} aria-hidden="true" className={email.isImportant ? "fill-current text-accent" : undefined} />
+              {email.isImportant ? "Unstar" : "Star"}
+            </Button>
+            <Button size="sm" variant="secondary" loading={busy} onClick={() => void run(email.isArchived ? "unarchive" : "archive")}>
+              {email.isArchived ? <ArchiveRestore size={16} strokeWidth={1.75} aria-hidden="true" /> : <Archive size={16} strokeWidth={1.75} aria-hidden="true" />}
               {email.isArchived ? "Unarchive" : "Archive"}
             </Button>
-
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={email.isImportant ? handleUnimportant : handleImportant}
-              disabled={loading}
+            <a
+              href={`https://mail.google.com/mail/?authuser=${encodeURIComponent(email.connection.address)}#all/${encodeURIComponent(email.externalId)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={buttonClasses("ghost", "sm")}
             >
-              {email.isImportant ? "Unmark" : "Important"}
-            </Button>
-
-            <button
-              onClick={onClose}
-              className="ml-2 text-[var(--muted)] hover:text-[var(--text)]"
-            >
-              <X size={18} />
-            </button>
+              <ExternalLink size={16} strokeWidth={1.75} aria-hidden="true" />
+              Open in Gmail
+            </a>
           </div>
+
+          {failure && <ActionNotice failure={failure} onDismiss={() => setFailure(null)} />}
+
+          <Body key={`${email.connectionId}/${email.externalId}`} email={email} />
         </div>
-
-        {/* META */}
-        <div className="flex gap-2 text-xs mb-4 flex-wrap">
-          <span className="px-2 py-1 rounded-full bg-blue-500/10 text-blue-400">
-            {email.category}
-          </span>
-
-          <span
-            className={`px-2 py-1 rounded-full ${
-              email.action === "needs_action"
-                ? "bg-red-500/10 text-red-400"
-                : "bg-gray-500/10 text-gray-300"
-            }`}
-          >
-            {email.action}
-          </span>
-
-          <span className="px-2 py-1 rounded-full bg-gray-500/10 text-gray-300">
-            {(email.confidence * 100).toFixed(0)}%
-          </span>
-        </div>
-
-        {/* CONTENT */}
-        <div className="text-sm text-[var(--text)] leading-relaxed">
-          {email.loading ? (
-            <div className="space-y-3 animate-pulse">
-              <div className="h-4 bg-white/10 rounded w-3/4"></div>
-              <div className="h-4 bg-white/10 rounded w-1/2"></div>
-              <div className="h-4 bg-white/10 rounded w-full"></div>
-              <div className="h-4 bg-white/10 rounded w-2/3"></div>
-            </div>
-          ) : isHTML ? (
-            <div className="email-body">
-              <iframe
-                srcDoc={safeBody}
-                className="w-full h-[80vh] border-none rounded-lg"
-              />
-            </div>
-          ) : (
-            <div className="whitespace-pre-wrap break-words text-[var(--muted)] text-sm leading-relaxed bg-white/5 p-4 rounded-xl border border-[var(--border)] font-mono">
-              {email.body || email.snippet}
-            </div>
-          )}
-        </div>
-      </motion.div>
-    </div>
+      )}
+    </Dialog>
   );
 };
 

@@ -1,40 +1,111 @@
 import { create } from "zustand";
+import type { JobStatus } from "../services/emailService";
 
-interface Stats {
-  totalProcessed: number;
-  processedToday: number;
-  lastProcessedAt: string | null;
-  lastManualRunAt?: string | null;
+/**
+ * Where one mailbox's processing run stands, keyed by connection id (one job per connection).
+ * It is fed by the process routes (started), by GET /email/job-status (on load and while a run is live) and by the
+ * socket events `job-progress` and `job-complete`, which all carry `connectionId`.
+ */
+export type JobPhase = "waiting" | "active" | "completed" | "failed";
+
+export interface JobState {
+  phase: JobPhase;
+  /** From the last `job-progress` event: "fetching" then "processing". */
+  stage?: "fetching" | "processing";
+  fetched?: number;
+  processed?: number;
+  /** The server's own 0 to 100 (job-status), used until an event brings the counts. */
+  reported?: number;
+}
+
+export interface ProgressEvent {
+  stage?: string;
+  fetched?: number;
+  processed?: number;
 }
 
 interface Store {
-  stats: Stats | null;
-  dashboard: any;
-  loading: boolean;
+  jobs: Record<string, JobState>;
 
-  job: any;
-
-  setStats: (stats: Stats) => void;
-  setDashboard: (data: any) => void;
-  setLoading: (val: boolean) => void;
-
-  setJob: (job: any) => void;
+  /** The process routes accepted these mailboxes: each is queued. */
+  startJobs: (connectionIds: string[]) => void;
+  applyProgress: (connectionId: string, event: ProgressEvent) => void;
+  /** `job-complete`; `failed` when it carried `error: true`. */
+  finishJob: (connectionId: string, failed: boolean) => void;
+  /** Takes the server's word for the jobs that are queued or running, and notices the ones that ended meanwhile. */
+  syncJobs: (list: JobStatus[]) => void;
+  clearJob: (connectionId: string) => void;
+  clearFinished: () => void;
 }
 
+/** BullMQ states in which a job has not finished. */
+const LIVE_STATES = ["waiting", "active", "delayed", "prioritized", "waiting-children"];
+
+export const isLive = (job: JobState | undefined) => job?.phase === "waiting" || job?.phase === "active";
+
 export const useEmailStore = create<Store>((set) => ({
-  stats: null,
-  dashboard: null,
-  loading: false,
+  jobs: {},
 
-  job: null,
+  startJobs: (connectionIds) =>
+    set((state) => {
+      const jobs = { ...state.jobs };
+      // A worker can be faster than the HTTP answer: counts that already arrived over the socket are not thrown away.
+      for (const id of connectionIds) if (!isLive(jobs[id])) jobs[id] = { phase: "waiting" };
+      return { jobs };
+    }),
 
-  // 🔥 FIXED: supports functional updates
-  setJob: (job) =>
+  applyProgress: (connectionId, event) =>
+    set((state) => {
+      const stage = event.stage === "fetching" || event.stage === "processing" ? event.stage : undefined;
+      const previous = state.jobs[connectionId];
+      return {
+        jobs: {
+          ...state.jobs,
+          [connectionId]: {
+            ...previous,
+            phase: "active",
+            stage: stage ?? previous?.stage,
+            fetched: event.fetched ?? previous?.fetched,
+            processed: event.processed ?? previous?.processed,
+          },
+        },
+      };
+    }),
+
+  finishJob: (connectionId, failed) =>
     set((state) => ({
-      job: typeof job === "function" ? job(state.job) : job,
+      jobs: { ...state.jobs, [connectionId]: { ...state.jobs[connectionId], phase: failed ? "failed" : "completed" } },
     })),
 
-  setStats: (stats) => set({ stats }),
-  setDashboard: (data) => set({ dashboard: data }),
-  setLoading: (val) => set({ loading: val }),
+  syncJobs: (list) =>
+    set((state) => {
+      const jobs = { ...state.jobs };
+      for (const item of list) {
+        const known = jobs[item.connectionId];
+        if (LIVE_STATES.includes(item.status)) {
+          const active = item.status === "active";
+          jobs[item.connectionId] = {
+            ...known,
+            // Counts from the socket stay. A job the socket already showed running is not moved back to queued by a
+            // job-status answer that was computed a moment earlier.
+            phase: active || known?.phase === "active" ? "active" : "waiting",
+            reported: item.progress > 0 ? item.progress : known?.reported,
+          };
+        } else if (isLive(known)) {
+          if (item.status === "idle") delete jobs[item.connectionId];
+          else jobs[item.connectionId] = { ...known, phase: item.status === "failed" ? "failed" : "completed" };
+        }
+      }
+      return { jobs };
+    }),
+
+  clearJob: (connectionId) =>
+    set((state) => {
+      const jobs = { ...state.jobs };
+      delete jobs[connectionId];
+      return { jobs };
+    }),
+
+  clearFinished: () =>
+    set((state) => ({ jobs: Object.fromEntries(Object.entries(state.jobs).filter(([, job]) => isLive(job))) })),
 }));

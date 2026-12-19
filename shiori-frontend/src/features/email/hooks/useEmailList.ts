@@ -1,47 +1,30 @@
-import { useState, useRef } from "react";
-import { getEmailList } from "../../../services/emailService";
+import { useQuery } from "@tanstack/react-query";
+import { getEmailList, getStats } from "../../../services/emailService";
+import type { ListParams } from "../../../services/emailService";
+import { useAuthStore } from "../../../store/authStore";
+import { messageKeys } from "../queryKeys";
 
-export const useEmailList = () => {
-  const [emails, setEmails] = useState<any[]>([]);
-  const [pagination, setPagination] = useState<any>(null);
-  const [loading, setLoading] = useState(false);
+/**
+ * One page of the merged list over the chosen mailboxes (`params.connectionIds`; none means all). `enabled` waits for
+ * the mailbox list, so a made-up id from the URL is never sent. The key carries the account id.
+ */
+export const useEmailList = (params: ListParams, enabled: boolean) => {
+  const accountId = useAuthStore((s) => s.user?.id);
+  return useQuery({
+    queryKey: messageKeys.list(accountId, params),
+    queryFn: () => getEmailList(params),
+    enabled: !!accountId && enabled,
+    retry: false, // the page offers "Load messages again"
+  });
+};
 
-  const isFetching = useRef(false);
-
-  const fetchEmails = async (params: any = {}) => {
-    if (isFetching.current) return;
-
-    try {
-      isFetching.current = true;
-      setLoading(true);
-
-       const query = { ...params };
-
-      if (params.action === "archived") {
-        query.isArchived = true;
-        delete query.action;
-      }
-
-      if (params.action === "important") {
-        query.isImportant = true;
-        delete query.action;
-      }
-
-      const data = await getEmailList(query);
-
-      setEmails(data.data);
-      setPagination(data.pagination);
-    } finally {
-      isFetching.current = false;
-      setLoading(false);
-    }
-  };
-
-  return {
-    emails,
-    pagination,
-    loading,
-    fetchEmails,
-    setEmails,
-  };
+/** Totals over the chosen mailboxes. */
+export const useEmailStats = (connectionIds: string[] | undefined, enabled: boolean) => {
+  const accountId = useAuthStore((s) => s.user?.id);
+  return useQuery({
+    queryKey: messageKeys.stats(accountId, connectionIds),
+    queryFn: () => getStats(connectionIds),
+    enabled: !!accountId && enabled,
+    retry: false,
+  });
 };

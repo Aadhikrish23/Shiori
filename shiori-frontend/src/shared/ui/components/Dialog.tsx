@@ -154,7 +154,7 @@ const Dialog = ({ open, onClose, title, description, children, footer, variant =
             {description}
           </p>
         )}
-        <div className={cn("min-h-0 flex-1 overflow-y-auto", drawer ? "" : "px-5 py-4")}>{children}</div>
+        <div className={cn("min-h-0 flex-1 overflow-y-auto", variant === "center" && "px-5 py-4")}>{children}</div>
         {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3">{footer}</div>}
       </div>
     </div>,

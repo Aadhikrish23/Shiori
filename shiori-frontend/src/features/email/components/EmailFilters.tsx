@@ -1,77 +1,58 @@
-import Button from "../../../shared/ui/components/Button";
+import { Select } from "../../../shared/ui/components/Field";
 import { useLabels } from "../../labels/hooks/useLabels";
+import type { ActionFilter, EmailFilters as Filters } from "../hooks/useEmailFilters";
+import type { EmailType } from "../../../services/emailService";
 
 interface Props {
-  filters: any;
-  setFilters: (f: any) => void;
-  onBulkArchive: () => void;
+  filters: Filters;
+  onChange: (patch: Partial<Filters>) => void;
 }
 
-const EmailFilters = ({ filters, setFilters, onBulkArchive }: Props) => {
-  const { data: configs = [] } = useLabels();
+const sr = "sr-only";
+
+/** Label, action and type filters. They live in the URL (useEmailFilters); each has a hidden but real label. */
+const EmailFilters = ({ filters, onChange }: Props) => {
+  const { data: labels = [] } = useLabels();
+  // A label from the URL that no longer exists still has to show as chosen, or the select would lie about the list.
+  const names = labels.some((l) => l.name === filters.label) || !filters.label ? labels.map((l) => l.name) : [...labels.map((l) => l.name), filters.label];
 
   return (
-    <div className="flex items-center justify-between mb-5 flex-wrap gap-4">
-      
-      {/* LEFT: FILTERS */}
-      <div className="flex items-center gap-3 flex-wrap">
-        
-        {/* LABEL */}
-        <select
-          className="filter-select"
-          value={filters.label || ""}
-          onChange={(e) =>
-            setFilters({ ...filters, label: e.target.value, page: 1 })
-          }
-        >
-          <option value="">All Labels</option>
-          {configs.map((label) => (
-            <option key={label.id} value={label.name}>
-              {label.name.charAt(0).toUpperCase() + label.name.slice(1)}
-            </option>
-          ))}
-        </select>
+    <div className="grid w-full grid-cols-1 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+      <label htmlFor="filter-label" className={sr}>
+        Label
+      </label>
+      <Select id="filter-label" className="sm:w-44" value={filters.label} onChange={(e) => onChange({ label: e.target.value })}>
+        <option value="">All labels</option>
+        {names.map((name) => (
+          <option key={name} value={name}>
+            {name.charAt(0).toUpperCase() + name.slice(1)}
+          </option>
+        ))}
+      </Select>
 
-        {/* ACTION */}
-        <select
-          className="filter-select"
-          value={filters.action || ""}
-          onChange={(e) =>
-            setFilters({ ...filters, action: e.target.value, page: 1 })
-          }
-        >
-          <option value="">All Actions</option>
-          <option value="needs_action">Needs Action</option>
-          <option value="info">Info</option>
-          <option value="waiting">Waiting</option>
-          <option value="noise">Noise</option>
-          <option value="archived">Archived</option>
-          <option value="important">Important</option>
-        </select>
+      <label htmlFor="filter-action" className={sr}>
+        Action
+      </label>
+      <Select id="filter-action" className="sm:w-44" value={filters.action} onChange={(e) => onChange({ action: e.target.value as ActionFilter })}>
+        <option value="">All actions</option>
+        <option value="needs_action">Needs action</option>
+        <option value="info">Info</option>
+        <option value="waiting">Waiting</option>
+        <option value="noise">Noise</option>
+        <option value="archived">Archived</option>
+        <option value="important">Important</option>
+      </Select>
 
-        {/* TYPE */}
-        <select
-          className="filter-select"
-          value={filters.type || ""}
-          onChange={(e) =>
-            setFilters({ ...filters, type: e.target.value, page: 1 })
-          }
-        >
-          <option value="">All Types</option>
-          <option value="primary">Primary</option>
-          <option value="alert">Alert</option>
-          <option value="update">Update</option>
-          <option value="promotion">Promotion</option>
-        </select>
-
-      </div>
-
-      {/* RIGHT: ACTION */}
-      <div className="flex items-center gap-2">
-        <Button variant="danger" onClick={onBulkArchive}>
-          Archive Noise
-        </Button>
-      </div>
+      <label htmlFor="filter-type" className={sr}>
+        Type
+      </label>
+      <Select id="filter-type" className="sm:w-44" value={filters.type} onChange={(e) => onChange({ type: e.target.value as EmailType | "" })}>
+        <option value="">All types</option>
+        <option value="primary">Primary</option>
+        <option value="alert">Alert</option>
+        <option value="update">Update</option>
+        <option value="promotion">Promotion</option>
+      </Select>
     </div>
   );
 };
