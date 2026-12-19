@@ -596,7 +596,7 @@ test.describe("message drawer", () => {
   const inspectSrcdoc = async (page: Page) => {
     const srcdoc = (await dialog(page).locator("iframe").getAttribute("srcdoc")) ?? "";
     return page.evaluate((html) => {
-      const active = "script, iframe, frame, frameset, object, embed, applet, form, base, link, noscript, meta[http-equiv=refresh]";
+      const active = "script, iframe, frame, frameset, object, embed, applet, form, base, link, noscript, meta[http-equiv=refresh], set, animate, animateTransform, animateMotion";
       const live: string[] = [];
       const walk = (root: Document | DocumentFragment | Element) => {
         for (const el of root.querySelectorAll("*")) {
@@ -678,6 +678,46 @@ test.describe("message drawer", () => {
     await dialog(page).frameLocator("iframe").locator("#sv").click();
     await frameLoaded(page);
     expect(hits).toEqual([]);
+  });
+
+  test("SVG animation elements are removed, so nothing can put an href back on an svg link", async ({ page, expectConsole }) => {
+    expectConsole(BLOCKED_SCRIPT);
+    const hits = await watchTracker(page);
+    const state = threeMailboxes();
+    state.emails[0].body =
+      `<p>Hello</p><svg width="80" height="20"><a id="sv"><set attributeName="href" to="https://tracker.example/x"/><rect width="40" height="20"/></a>` +
+      `<a id="sv2"><animate attributeName="xlink:href" values="https://tracker.example/y;https://tracker.example/z" dur="1s"/><rect x="40" width="40" height="20"/></a>` +
+      `<a id="sv3"><animateTransform attributeName="transform" type="rotate" to="90"/><animateMotion path="M0,0 L1,1"/><rect width="1" height="1"/></a></svg>`;
+    await open(page, state);
+    await opener(page, "Invoice 2214 is due Friday").click();
+    await expect(dialog(page).frameLocator("iframe").locator("#sv")).toBeAttached();
+    expect((await inspectSrcdoc(page)).live).toEqual([]);
+    const smil = await frameDoc(page, (doc) => doc.querySelectorAll("set, animate, animateTransform, animateMotion").length);
+    expect(smil).toBe(0);
+    // give an animation (if one survived) its second to run, then look at the links in the live frame
+    await frameLoaded(page);
+    const linked = await frameDoc(page, (doc) => [...doc.querySelectorAll("a")].filter((a) => a.hasAttribute("href") || a.hasAttribute("xlink:href")).length);
+    expect(linked).toBe(0);
+    expect(hits).toEqual([]);
+  });
+
+  test("a body the cleaner cannot settle is shown as escaped text, never as markup", async ({ page }) => {
+    await mockApi(page);
+    await page.goto("/auth/login");
+    const result = await page.evaluate(async () => {
+      const path = "/src/features/email/lib/messageHtml.ts";
+      const mod = (await import(/* @vite-ignore */ path)) as { stripActiveElements: (body: string, clean?: (html: string) => string) => string };
+      const body = `<b onclick="x()">hi</b> & <script>bad()</script>`;
+      let calls = 0;
+      const neverSettles = (html: string) => { calls++; return `${html}<i>`; }; // every pass changes the text
+      const out = mod.stripActiveElements(body, neverSettles);
+      const parsed = new DOMParser().parseFromString(out, "text/html");
+      return { out, calls, elements: [...parsed.body.querySelectorAll("*")].map((e) => e.tagName.toLowerCase()), text: parsed.body.textContent };
+    });
+    expect(result.calls).toBe(7); // the first pass and the cap of six more
+    expect(result.out).toBe("<pre>&lt;b onclick=\"x()\"&gt;hi&lt;/b&gt; &amp; &lt;script&gt;bad()&lt;/script&gt;</pre>");
+    expect(result.elements).toEqual(["pre"]);
+    expect(result.text).toBe(`<b onclick="x()">hi</b> & <script>bad()</script>`);
   });
 
   for (const [name, attrs, background, color] of [
@@ -865,17 +905,28 @@ test.describe("mailbox strip", () => {
     await expect(item(page, B).getByRole("link", { name: `Reconnect ${B}` })).toHaveAttribute("href", "/settings");
   });
 
-  test("a daily schedule shows when it runs next (the backend reads dailyTime on a UTC+05:30 clock)", async ({ page }) => {
-    const state = threeMailboxes();
-    // three hours from now on the scheduler's clock, whatever time the test runs at
-    const at = new Date(Date.now() + (330 + 180) * 60_000);
-    state.connections[2].schedule.dailyTime = `${String(at.getUTCHours()).padStart(2, "0")}:${String(at.getUTCMinutes()).padStart(2, "0")}`;
-    // It already ran earlier today, so a slot that has passed on today's date (the three hours cross the scheduler's
-    // midnight in the evening) means tomorrow's, not "overdue". Without this the spec only held before 21:00.
-    state.connections[2].schedule.lastScheduledRunAt = new Date(Date.now() - 5 * 3_600_000).toISOString();
-    await open(page, state);
-    await expect(item(page, C)).toContainText(/Next run in (2|3) hours/);
-  });
+  // Backend/src/cron/scheduler.ts shouldRun, daily branch: the slot is Date.UTC(<UTC date of now>, hour, minute) minus 330 min,
+  // and "already ran" needs lastRun >= slot AND the same UTC date as now. The clock is pinned, so each case is one instant and
+  // the expected text is what that function returns, not something that depends on when the suite runs.
+  const dailyCases: Array<{ name: string; now: string; dailyTime: string; lastRun: string | null; expected: string }> = [
+    { name: "slot later today", now: "2026-12-19T10:00:00Z", dailyTime: "17:30", lastRun: null, expected: "Next run in 2 hours" }, // slot 12:00 UTC
+    { name: "slot passed and it ran today", now: "2026-12-19T10:00:00Z", dailyTime: "09:00", lastRun: "2026-12-19T05:00:00Z", expected: "Next run in 17 hours" }, // slot 03:30, next 03:30 tomorrow
+    { name: "slot passed and it never ran", now: "2026-12-19T10:00:00Z", dailyTime: "09:00", lastRun: null, expected: "Next run due now" },
+    // Known backend quirk, mirrored on purpose: 03:00 on the scheduler's clock is 21:30 UTC of the PREVIOUS day, so from
+    // 21:30 to 24:00 UTC the slot is already behind us on the UTC date and a mailbox that has not run is due at once.
+    { name: "evening UTC, a time before 05:30 that has not run", now: "2026-12-19T20:00:00Z", dailyTime: "03:00", lastRun: null, expected: "Next run due now" },
+    { name: "evening UTC, a time before 05:30 that ran earlier the same UTC day", now: "2026-12-19T20:00:00Z", dailyTime: "03:30", lastRun: "2026-12-19T19:00:00Z", expected: "Next run in 2 hours" }, // slot 22:00 UTC the day before, next 22:00 today
+    { name: "evening UTC, last run on the previous UTC day does not count", now: "2026-12-19T20:00:00Z", dailyTime: "03:30", lastRun: "2026-12-18T23:00:00Z", expected: "Next run due now" },
+  ];
+  for (const c of dailyCases) {
+    test(`a daily schedule, ${c.name}: ${c.expected}`, async ({ page }) => {
+      const state = threeMailboxes();
+      state.connections[2].schedule = { ...state.connections[2].schedule, enabled: true, type: "daily", dailyTime: c.dailyTime, lastScheduledRunAt: c.lastRun };
+      await page.clock.setFixedTime(new Date(c.now));
+      await open(page, state);
+      await expect(item(page, C)).toContainText(c.expected);
+    });
+  }
 });
 
 test.describe("process modal", () => {
@@ -1229,6 +1280,28 @@ test.describe("phone first screen and the one-pattern controls", () => {
     await expect(filters).toContainText("1 on");
     await filters.click();
     await expect(page.getByLabel("Type")).toBeHidden();
+  });
+
+  test("the closed Mailboxes toggle still says when a mailbox needs a reconnect, in words", async ({ page }, info) => {
+    test.skip(info.project.name !== "chrome-phone", "the toggles exist under 640 px");
+    const state = threeMailboxes();
+    state.connections[1].status = "needs_reconnect";
+    await open(page, state, "/emails", { collapsed: true });
+    const toggle = page.getByRole("button", { name: /^Mailboxes\b/ });
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(toggle).toContainText("1 needs reconnect");
+    await expect(toggle.locator("svg.lucide-triangle-alert")).toBeVisible(); // an icon too, not colour alone
+    expect(await noOverflow(page)).toBeLessThanOrEqual(0);
+    const small = await smallTargets(page, "main");
+    expect(small).toEqual([]);
+    await settle(page);
+    await page.screenshot({ path: `e2e/screenshots/inbox-toggle-warning-${info.project.name}.png`, fullPage: false });
+  });
+
+  test("with nothing to reconnect the toggle has no warning", async ({ page }, info) => {
+    test.skip(info.project.name !== "chrome-phone", "the toggles exist under 640 px");
+    await open(page, threeMailboxes(), "/emails", { collapsed: true });
+    await expect(page.getByRole("button", { name: /^Mailboxes\b/ })).not.toContainText("needs reconnect");
   });
 
   test("from 640 px nothing is hidden and there are no toggles", async ({ page }, info) => {
