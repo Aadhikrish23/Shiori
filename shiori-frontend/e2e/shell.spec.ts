@@ -217,6 +217,7 @@ test.describe("component gallery", () => {
 });
 
 test("@shots shell and gallery screenshots", async ({ page, isMobile }, testInfo) => {
+  test.slow(); // several pages and screenshots in one test
   await mockApi(page, seededState());
   const name = testInfo.project.name;
   for (const theme of ["light", "dark"] as const) {

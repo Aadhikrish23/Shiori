@@ -673,6 +673,7 @@ test.describe("@shots auth screenshots", () => {
   };
 
   test("login, errors and banners", async ({ page, expectResponse }, testInfo) => {
+    test.slow(); // several pages and screenshots in one test
     expectResponse("POST /auth/login 401");
     const project = testInfo.project.name;
     await mockApi(page, signedOut());
@@ -697,6 +698,7 @@ test.describe("@shots auth screenshots", () => {
   });
 
   test("register and check your email", async ({ page }, testInfo) => {
+    test.slow(); // several pages and screenshots in one test
     const project = testInfo.project.name;
     await mockApi(page, emptyState());
     await page.goto("/auth/register");

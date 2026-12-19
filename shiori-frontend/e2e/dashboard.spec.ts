@@ -126,6 +126,7 @@ test.describe("dashboard", () => {
 test.describe("screenshots @shots", () => {
   for (const theme of ["light", "dark"] as const) {
     test(`dashboard ${theme}`, async ({ page }, info) => {
+      test.slow(); // several pages and screenshots in one test
       await page.addInitScript((t) => { if (window === window.top) localStorage.setItem("theme", t); }, theme);
       await open(page);
       await expect(figure(page, "Waiting to be processed")).toHaveText("60");

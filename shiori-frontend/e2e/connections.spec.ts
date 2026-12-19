@@ -825,6 +825,7 @@ test.describe("layout", () => {
 test.describe("screenshots @shots", () => {
   for (const theme of ["light", "dark"] as const) {
     test(`connections ${theme}`, async ({ page, expectResponse }, info) => {
+      test.slow(); // several pages and screenshots in one test
       expectResponse(`DELETE /connections/${CONN_B} 500`);
       const snap = async (name: string) => {
         await settle(page);

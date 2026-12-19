@@ -73,6 +73,7 @@ test.describe("system theme", () => {
 });
 
 test("@shots login page screenshots", async ({ page }, testInfo) => {
+  test.slow(); // several pages and screenshots in one test
   await mockApi(page);
   await page.goto("/auth/login");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();

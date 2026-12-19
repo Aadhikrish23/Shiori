@@ -1039,6 +1039,7 @@ test.describe("layout and legacy styling", () => {
 test.describe("screenshots @shots", () => {
   for (const theme of ["light", "dark"] as const) {
     test(`inbox ${theme}`, async ({ page }, info) => {
+      test.slow(); // several pages and screenshots in one test
       const snap = async (name: string, fullPage = true) => {
         await settle(page);
         await page.screenshot({ path: `e2e/screenshots/inbox-${name}-${theme}-${info.project.name}.png`, fullPage });

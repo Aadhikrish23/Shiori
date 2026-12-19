@@ -325,6 +325,7 @@ test.describe("layout", () => {
 test.describe("screenshots @shots", () => {
   for (const theme of ["light", "dark"] as const) {
     test(`labels ${theme}`, async ({ page }, info) => {
+      test.slow(); // several pages and screenshots in one test
       const snap = async (name: string) => {
         await settle(page);
         await page.screenshot({ path: `e2e/screenshots/labels-${name}-${theme}-${info.project.name}.png`, fullPage: true });
