@@ -116,15 +116,8 @@ const sameNonce = (given: string, expected: string) => {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 };
 
-// A grant we are not going to keep is handed back to Google; failure is ignored and logged by name only.
-const discardGrant = async (refreshToken: string) => {
-  try {
-    await client.revoke(refreshToken);
-  } catch (e) {
-    console.error("Discarding rejected grant failed:", (e as Error)?.name);
-  }
-};
-
+// A rejected grant is deliberately NOT revoked: Google ties a grant to user + client, so revoking it
+// could also kill another Shiori connection of the same Google user. Only DELETE revokes.
 // `expected` is the session's connectState, already removed from the session by the caller.
 // Nothing is exchanged with Google until the state checks out.
 export const completeGoogleConnect = async (
@@ -150,7 +143,6 @@ export const completeGoogleConnect = async (
   if (!result.refreshToken) return { error: "no_refresh_token" };
   if (!result.grantedScopes?.includes(GMAIL_SCOPE)) return { error: "missing_scope" };
   if (result.emailVerified !== true || typeof result.email !== "string" || !result.email.trim()) {
-    await discardGrant(result.refreshToken);
     return { error: "email_unverified" };
   }
   const email = result.email.trim().toLowerCase();
@@ -161,8 +153,7 @@ export const completeGoogleConnect = async (
     const existing = await connectionRepo.findOwned(accountId, expected.reconnectId);
     if (!existing) return { error: "not_found" };
     if (existing.address.toLowerCase() !== email) {
-      await discardGrant(result.refreshToken);
-      return { error: "address_mismatch" };
+        return { error: "address_mismatch" };
     }
     await connectionRepo.updateTokens(existing.id, accessToken, refreshToken);
     await connectionRepo.markActive(existing.id);
@@ -179,8 +170,7 @@ export const completeGoogleConnect = async (
     return { connectionId: created.id };
   } catch (e) {
     if (e instanceof AlreadyConnected) {
-      await discardGrant(result.refreshToken);
-      return { error: "already_connected" };
+        return { error: "already_connected" };
     }
     throw e;
   }

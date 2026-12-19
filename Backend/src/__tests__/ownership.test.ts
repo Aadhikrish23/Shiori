@@ -562,35 +562,24 @@ test("reconnect: the connection deleted mid-flow -> not_found and no connection 
   assert.deepEqual(await connectionRepo.listByAccount(accountId), []);
 });
 
-test("a rejected fresh grant is revoked at Google (already_connected, address_mismatch, email_unverified)", async () => {
+test("a rejected fresh grant is never revoked (already_connected, address_mismatch, email_unverified)", async () => {
   const a = await signedIn("rv-a");
   const b = await signedIn("rv-b");
   const mb = uniqueEmail("rv-mb");
   const id = connectionIdFrom((await connect(a.c, grant(mb))).location);
 
-  // already_connected: the NEW refresh token is revoked, not the stored one; a failing revoke changes nothing.
-  stub.revokeFails = true;
   const dupe = await connect(b.c, grant(mb, { refreshToken: "dupe-refresh" }));
   assert.equal(dupe.location, settings("error=already_connected"));
-  assert.deepEqual(stub.revoked, ["dupe-refresh"]);
-  stub.revokeFails = false;
-  assert.equal(decrypt((await connectionRepo.findOwned(a.accountId, id))!.refreshToken), `refresh-${mb}`);
 
-  // address_mismatch
   const { json } = await a.c.post(`/api/connections/${id}/reconnect`);
   const state = new URL(json.url).searchParams.get("state")!;
   stub.next = grant(uniqueEmail("rv-other"), { refreshToken: "mismatch-refresh" });
   const mm = await a.c.get(`/api/connections/google/callback?code=c1&state=${state}`);
   assert.equal(mm.location, settings("error=address_mismatch"));
-  assert.deepEqual(stub.revoked, ["dupe-refresh", "mismatch-refresh"]);
 
-  // email_unverified
   const un = await connect(b.c, grant(uniqueEmail("rv-un"), { refreshToken: "unverified-refresh", emailVerified: false }));
   assert.equal(un.location, settings("error=email_unverified"));
-  assert.deepEqual(stub.revoked, ["dupe-refresh", "mismatch-refresh", "unverified-refresh"]);
 
-  // a successful connect revokes nothing
-  const before = stub.revoked.length;
-  await connect(b.c, grant(uniqueEmail("rv-ok")));
-  assert.equal(stub.revoked.length, before);
+  assert.deepEqual(stub.revoked, [], "no revoke call on any rejection path");
+  assert.equal(decrypt((await connectionRepo.findOwned(a.accountId, id))!.refreshToken), `refresh-${mb}`);
 });
