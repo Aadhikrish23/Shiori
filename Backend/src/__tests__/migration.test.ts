@@ -175,6 +175,33 @@ test("migration: data section moves one profile into account + identity + connec
         const r = await one(`select count(*)::int as n from ${table}`);
         assert.equal(r[0].n, n, `${table} count unchanged after re-run`);
       }
+
+      // The auth migration adds the two columns and backfills emails (idempotent).
+      const authSql = readMigration("_auth_pending_hash_and_email");
+      const wsId = idents[0].workspace_id;
+      await c.query(
+        `insert into accounts (id, workspace_id) values ('22222222-2222-4222-8222-222222222222', $1)`,
+        [wsId],
+      );
+      await c.query(
+        `insert into login_identities (id, workspace_id, account_id, kind, subject)
+         values (gen_random_uuid(), $1, '22222222-2222-4222-8222-222222222222', 'password', 'Pw@Example.com'),
+                (gen_random_uuid(), $1, '22222222-2222-4222-8222-222222222222', 'google', '1234567890')`,
+        [wsId],
+      );
+      await c.query(authSql);
+      await c.query(authSql);
+      const byKind = Object.fromEntries(
+        (await one(`select kind, subject, email from login_identities order by subject`)).map((r) => [r.subject, r.email]),
+      );
+      assert.equal(byKind["old@gmail.com"], "old@gmail.com", "google row keyed by email is backfilled");
+      assert.equal(byKind["Pw@Example.com"], "pw@example.com", "password email is lowercased");
+      assert.equal(byKind["1234567890"], null, "a sub is not an address");
+      const tokenCols = await one(
+        `select column_name from information_schema.columns
+          where table_schema = current_schema() and table_name = 'verification_tokens'`,
+      );
+      assert.ok(tokenCols.some((r) => r.column_name === "pending_password_hash"));
     } finally {
       await c.end();
     }

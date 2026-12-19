@@ -14,6 +14,10 @@ export const setMailTransport = (transport: MailTransport | null) => {
 export const sendMail: MailTransport = async (to, subject, text) => {
   if (override) return override(to, subject, text);
   if (!config.smtpHost) {
+    // The console fallback prints links with live tokens: never outside development.
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("SMTP_HOST is not set: refusing to print mail to the console in production");
+    }
     console.log(`[mail] to=${to}\n[mail] subject=${subject}\n${text}\n`);
     return;
   }

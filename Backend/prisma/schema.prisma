@@ -81,7 +81,8 @@ model LoginIdentity {
   account         Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
   kind            LoginKind
   subject         String
-  passwordHash    String?   @map("password_hash") // scrypt$N$r$p$salt$hash, password kind only
+  email           String? // lowercased; a Google identity is keyed by `sub`, so the address lives here
+  passwordHash    String?   @map("password_hash") // scrypt$N$r$p$salt$hash; set when the email is verified
   emailVerifiedAt DateTime? @map("email_verified_at")
   createdAt       DateTime  @default(now()) @map("created_at")
 
@@ -98,6 +99,8 @@ model VerificationToken {
   identityId  String        @map("identity_id") @db.Uuid
   identity    LoginIdentity @relation(fields: [identityId], references: [id], onDelete: Cascade)
   tokenHash   String        @map("token_hash")
+  // The password submitted with this sign-up, applied only when this very token is consumed.
+  pendingPasswordHash String? @map("pending_password_hash")
   expiresAt   DateTime      @map("expires_at")
   usedAt      DateTime?     @map("used_at")
   createdAt   DateTime      @default(now()) @map("created_at")

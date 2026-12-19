@@ -50,15 +50,16 @@ export const createApp = (options: CreateAppOptions = {}) => {
   });
   app.use(sessionMiddleware);
 
-  const makeLimiter = () =>
+  const makeLimiter = (skipSuccessfulRequests: boolean) =>
     rateLimit({
+      skipSuccessfulRequests,
       windowMs: typeof rateLimitOption === "object" ? rateLimitOption.windowMs : 15 * 60 * 1000,
       limit: typeof rateLimitOption === "object" ? rateLimitOption.limit : 10,
       standardHeaders: "draft-7",
       legacyHeaders: false,
       message: { message: "Too many attempts. Try again in a few minutes." },
     });
-  const limiters = rateLimitOption ? { login: makeLimiter(), register: makeLimiter() } : undefined;
+  const limiters = rateLimitOption ? { login: makeLimiter(true), register: makeLimiter(false) } : undefined;
 
   app.use("/api/auth", createAuthRoutes({ limiters }));
 

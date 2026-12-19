@@ -108,7 +108,9 @@ export const googleCallback = async (req: Request, res: Response) => {
   try {
     const code = typeof req.query.code === "string" ? req.query.code : "";
     const state = typeof req.query.state === "string" ? req.query.state : "";
+    // One-time on every path: a state that has been presented is gone, valid or not.
     const expected = req.session?.googleState;
+    if (req.session) delete req.session.googleState;
     if (!code || !expected || state.length !== expected.length ||
         !crypto.timingSafeEqual(Buffer.from(state), Buffer.from(expected))) {
       return fail();

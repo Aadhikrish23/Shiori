@@ -1,4 +1,4 @@
-import { test, after, beforeEach } from "node:test";
+import { test, after, beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
@@ -8,8 +8,9 @@ import { config } from "../config";
 import * as identityRepo from "../repositories/identityRepo";
 import * as accountRepo from "../repositories/accountRepo";
 import { createApp } from "../app";
+import * as passwordModule from "../services/passwordService";
 import { hashPassword, verifyPassword } from "../services/passwordService";
-import { setMailTransport } from "../services/mailer";
+import { sendMail, setMailTransport } from "../services/mailer";
 import {
   AuthError,
   loginWithGoogle,
@@ -25,6 +26,7 @@ import {
 const run = `t${Date.now()}`;
 const PASSWORD = "correct horse battery";
 const servers: Server[] = [];
+const originalLoginRedirect = config.googleLoginRedirectUri;
 
 type Mail = { to: string; subject: string; text: string };
 let outbox: Mail[] = [];
@@ -42,6 +44,9 @@ const lastToken = () => {
 };
 
 after(async () => {
+  config.googleLoginRedirectUri = originalLoginRedirect;
+  setMailTransport(null);
+  setGoogleLoginClient(null);
   for (const s of servers) s.close();
   await prisma.account.deleteMany({
     where: { identities: { some: { subject: { startsWith: run } } } },
@@ -127,12 +132,19 @@ test("password: scrypt format, round trip, tampered hash rejected", async () => 
 
 // ---------- services ----------
 
-test("register: min length 10, existing email gives same outcome", async () => {
+test("register: weak password is rejected without mail; new and existing email resolve the same way", async () => {
   await assert.rejects(
     registerWithPassword({ email: uniqueEmail("short"), password: "123456789" }),
     (e: any) => e instanceof AuthError && e.code === "weak",
   );
   assert.equal(outbox.length, 0);
+
+  const email = uniqueEmail("same-outcome");
+  assert.equal(await registerWithPassword({ email, password: PASSWORD }), undefined);
+  assert.equal(await registerWithPassword({ email, password: PASSWORD }), undefined);
+  const verifiedEmail = uniqueEmail("same-outcome-v");
+  await registerAndVerify(verifiedEmail);
+  assert.equal(await registerWithPassword({ email: verifiedEmail, password: PASSWORD }), undefined);
 });
 
 test("register then login before verify -> unverified; verify then login -> ok", async () => {
@@ -151,32 +163,36 @@ test("register then login before verify -> unverified; verify then login -> ok",
   assert.equal(account.displayName, "Flow");
 });
 
-test("login: wrong password and unknown email are the same error, similar duration", async () => {
+test("login: wrong password and unknown email are the same error and both run exactly one verify", async () => {
   const email = uniqueEmail("same");
   await registerAndVerify(email);
 
-  const time = async (e: string, p: string) => {
-    const t0 = process.hrtime.bigint();
+  const spy = mock.method(passwordModule, "verifyPassword");
+  const attempt = async (e: string, p: string) => {
+    spy.mock.resetCalls();
     let err: any;
     try {
       await loginWithPassword(e, p);
     } catch (x) {
       err = x;
     }
-    return { err, ms: Number(process.hrtime.bigint() - t0) / 1e6 };
+    return { err, calls: spy.mock.calls.map((c) => c.arguments) };
   };
-  // warm up so the first scrypt call's startup does not skew the comparison
-  await time(email, "warm up wrong");
-  const wrong = await time(email, "definitely wrong");
-  const unknown = await time(uniqueEmail("ghost"), "definitely wrong");
+  try {
+    const wrong = await attempt(email, "definitely wrong");
+    const unknown = await attempt(uniqueEmail("ghost"), "definitely wrong");
+    const malformed = await attempt("not-an-email", "definitely wrong");
 
-  for (const r of [wrong, unknown]) {
-    assert.ok(r.err instanceof AuthError && r.err.code === "invalid");
+    for (const r of [wrong, unknown, malformed]) {
+      assert.ok(r.err instanceof AuthError && r.err.code === "invalid");
+      assert.equal(r.calls.length, 1, "a real scrypt verify ran");
+      assert.match(String(r.calls[0][1]), /^scrypt\$\d+\$\d+\$\d+\$/, "against a well-formed hash");
+    }
+    assert.equal(wrong.err.message, unknown.err.message);
+    assert.equal(wrong.err.message, malformed.err.message);
+  } finally {
+    spy.mock.restore();
   }
-  assert.equal(wrong.err.message, unknown.err.message);
-  assert.ok(unknown.ms > 5, `unknown email ran a real hash (${unknown.ms}ms)`);
-  const ratio = Math.max(wrong.ms, unknown.ms) / Math.min(wrong.ms, unknown.ms);
-  assert.ok(ratio < 4, `durations similar (${wrong.ms}ms vs ${unknown.ms}ms)`);
 });
 
 test("register: same email in another case does not create a second account", async () => {
@@ -530,4 +546,224 @@ test("rate limit: the 11th login attempt from one IP returns 429; disabled in ot
   // /register shares the same per-IP budget rules (its own counter)
   const reg = await c.post("/api/auth/register", { email: uniqueEmail("rl2"), password: PASSWORD });
   assert.equal(reg.status, 201);
+});
+
+// ---------- pre-registration takeover ----------
+
+const identityOf = async (email: string) => (await identityRepo.findPasswordByEmail(email))!;
+const tokenAt = (i: number) => {
+  const m = outbox[i]?.text.match(/token=([0-9a-f]+)/);
+  assert.ok(m, `mail #${i} carries a link`);
+  return m![1];
+};
+const loginCode = async (email: string, pw: string) => {
+  try {
+    await loginWithPassword(email, pw);
+    return "ok";
+  } catch (e) {
+    return (e as AuthError).code;
+  }
+};
+
+test("takeover: the attacker's password never survives the owner's verification", async () => {
+  const email = uniqueEmail("hijack");
+  await registerWithPassword({ email, password: "attacker password A" }); // attacker pre-registers
+  await registerWithPassword({ email, password: "victim password B!!" }); // the owner signs up
+  assert.equal(outbox.length, 2);
+
+  // nothing is applied to the identity until a token is consumed
+  assert.equal((await identityOf(email)).passwordHash, null);
+  assert.equal((await identityOf(email)).emailVerifiedAt, null);
+
+  assert.equal(await verifyEmail(tokenAt(1)), true); // the link in the owner's own mail
+  const after = await identityOf(email);
+  assert.ok(after.passwordHash && after.emailVerifiedAt, "password and verification set together");
+  assert.equal(await loginCode(email, "attacker password A"), "invalid");
+  assert.equal(await loginCode(email, "victim password B!!"), "ok");
+
+  // the attacker's older link is still a valid token, but it can no longer replace anything
+  assert.equal(await verifyEmail(tokenAt(0)), true);
+  assert.equal(await loginCode(email, "attacker password A"), "invalid");
+  assert.equal(await loginCode(email, "victim password B!!"), "ok");
+});
+
+test("takeover: opening the attacker's own link verifies with the attacker's password (documented)", async () => {
+  // This only works if the mailbox owner opens the link from the attacker's sign-up: nothing the
+  // server can tell apart. It is the same trust as any email-link verification.
+  const email = uniqueEmail("hijack-own");
+  await registerWithPassword({ email, password: "attacker password A" });
+  await registerWithPassword({ email, password: "victim password B!!" });
+  assert.equal(await verifyEmail(tokenAt(0)), true);
+  assert.equal(await loginCode(email, "attacker password A"), "ok");
+  assert.equal(await loginCode(email, "victim password B!!"), "invalid");
+});
+
+test("register: re-registering an unverified email with the same password works twice over", async () => {
+  const email = uniqueEmail("again");
+  await registerWithPassword({ email, password: PASSWORD });
+  await registerWithPassword({ email, password: PASSWORD });
+  assert.equal(outbox.length, 2);
+  assert.notEqual(tokenAt(0), tokenAt(1));
+  assert.equal(await prisma.verificationToken.count({ where: { identityId: (await identityOf(email)).id } }), 2);
+  assert.equal(await loginCode(email, PASSWORD), "unverified");
+  assert.equal(await verifyEmail(tokenAt(0)), true, "the earlier token stayed valid");
+  assert.equal(await loginCode(email, PASSWORD), "ok");
+});
+
+test("login before verification: 403 only for a password that matches a live pending token", async () => {
+  const email = uniqueEmail("pending");
+  await registerWithPassword({ email, password: PASSWORD });
+  assert.equal(await loginCode(email, PASSWORD), "unverified");
+  assert.equal(await loginCode(email, "some other password"), "invalid");
+
+  // once the token is expired nothing is left to match: same 401 as an unknown email
+  await prisma.verificationToken.updateMany({
+    where: { identityId: (await identityOf(email)).id },
+    data: { expiresAt: new Date(Date.now() - 1000) },
+  });
+  assert.equal(await loginCode(email, PASSWORD), "invalid");
+});
+
+// ---------- email on identities ----------
+
+test("google: a new Google user and a migrated one both get their email in /auth/me", async () => {
+  config.googleLoginRedirectUri = "http://localhost:3000/api/auth/google/callback";
+  const { client } = await startApp();
+  const flow = async (profile: Parameters<typeof stubGoogle>[0]) => {
+    stubGoogle(profile);
+    const c = client();
+    const r = await c.get("/api/auth/google");
+    const state = new URL(r.res.headers.get("location")!).searchParams.get("state")!;
+    const cb = await c.get(`/api/auth/google/callback?code=abc&state=${state}`);
+    assert.equal(cb.res.headers.get("location"), `${config.frontendUrl}/dashboard`);
+    return (await c.get("/api/auth/me")).json.user;
+  };
+
+  const newSub = `${run}-gsub-mail-new`;
+  const newEmail = `${run}-mail-new@test.local`;
+  const fresh = await flow({ sub: newSub, email: newEmail.toUpperCase().replace("@TEST.LOCAL", "@Test.Local"), emailVerified: true, name: "New G" });
+  assert.equal(fresh.email, newEmail);
+  assert.equal(fresh.displayName, "New G");
+  assert.equal((await identityRepo.findByKindSubject("google", newSub))!.email, newEmail);
+
+  // migrated: subject == email before the first login
+  const migratedEmail = `${run}-mail-migrated@test.local`;
+  const account = await accountRepo.create({ displayName: `${run}-mail-migrated` });
+  await prisma.loginIdentity.create({
+    data: { workspaceId: account.workspaceId, accountId: account.id, kind: "google", subject: migratedEmail, email: migratedEmail, emailVerifiedAt: new Date() },
+  });
+  const migrated = await flow({ sub: `${run}-gsub-mail-migrated`, email: migratedEmail, emailVerified: true });
+  assert.equal(migrated.id, account.id);
+  assert.equal(migrated.email, migratedEmail, "the email survives the re-key to the sub");
+  assert.equal((await identityRepo.findByKindSubject("google", `${run}-gsub-mail-migrated`))!.email, migratedEmail);
+});
+
+test("password login returns the lowercased email from the identity", async () => {
+  const email = uniqueEmail("pwmail");
+  await registerAndVerify(email.toUpperCase());
+  assert.equal((await identityOf(email)).email, email);
+});
+
+// ---------- Google state is one-time ----------
+
+test("google state: a failed callback burns the state; replaying it is refused before the exchange", async () => {
+  config.googleLoginRedirectUri = "http://localhost:3000/api/auth/google/callback";
+  const { client } = await startApp();
+  const sub = `${run}-gsub-replay`;
+  const c = client();
+  const r = await c.get("/api/auth/google");
+  const state = new URL(r.res.headers.get("location")!).searchParams.get("state")!;
+
+  stubGoogle({ sub, email: `${sub}@test.local`, emailVerified: false });
+  const first = await c.get(`/api/auth/google/callback?code=abc&state=${state}`);
+  assert.match(first.res.headers.get("location")!, /error=google/);
+
+  const calls = stubGoogle({ sub, email: `${sub}@test.local`, emailVerified: true });
+  const replay = await c.get(`/api/auth/google/callback?code=abc&state=${state}`);
+  assert.match(replay.res.headers.get("location")!, /error=google/);
+  assert.equal(calls.length, 0);
+  assert.equal((await c.get("/api/auth/me")).status, 401);
+  assert.equal(await identityRepo.findByKindSubject("google", sub), null);
+});
+
+// ---------- mail ----------
+
+test("mailer: console fallback in development, refused in production, SMTP not implemented", async () => {
+  setMailTransport(null);
+  const originalEnv = process.env.NODE_ENV;
+  const originalHost = config.smtpHost;
+  const log = mock.method(console, "log", () => {});
+  try {
+    config.smtpHost = undefined;
+    process.env.NODE_ENV = "development";
+    await sendMail("a@b.c", "subj", "link http://x/verify?token=abc");
+    assert.equal(log.mock.calls.length, 1);
+    assert.match(String(log.mock.calls[0].arguments[0]), /token=abc/);
+
+    log.mock.resetCalls();
+    process.env.NODE_ENV = "production";
+    await assert.rejects(sendMail("a@b.c", "subj", "link http://x/verify?token=abc"), /SMTP_HOST/);
+    assert.equal(log.mock.calls.length, 0, "nothing printed in production");
+
+    config.smtpHost = "smtp.example";
+    await assert.rejects(sendMail("a@b.c", "subj", "t"), /not implemented/);
+  } finally {
+    log.mock.restore();
+    config.smtpHost = originalHost;
+    if (originalEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalEnv;
+  }
+});
+
+test("register: a failing mailer neither fails nor slows the response, and the link is not logged", async () => {
+  const err = mock.method(console, "error", () => {});
+  setMailTransport(async () => {
+    throw new Error("smtp down");
+  });
+  try {
+    const { client } = await startApp();
+    const r = await client().post("/api/auth/register", { email: uniqueEmail("mailfail"), password: PASSWORD });
+    assert.equal(r.status, 201);
+    await new Promise((resolve) => setImmediate(resolve));
+    const logged = err.mock.calls.map((c) => c.arguments.join(" ")).join("\n");
+    assert.match(logged, /Verification mail failed: smtp down/);
+    assert.doesNotMatch(logged, /token=|verify\?/);
+  } finally {
+    err.mock.restore();
+  }
+});
+
+// ---------- password parameter caps ----------
+
+test("password: new hashes use N=32768; absurd stored parameters are refused fast", async () => {
+  assert.equal((await hashPassword("a long enough password")).split("$")[1], "32768");
+  const salt = Buffer.alloc(16, 1).toString("base64");
+  const key = Buffer.alloc(64, 2).toString("base64");
+  for (const params of ["262144$8$1", "16384$32$1", "16384$8$8", "16384$8$0", "12345$8$1"]) {
+    const t0 = Date.now();
+    assert.equal(await verifyPassword("x", `scrypt$${params}$${salt}$${key}`), false, params);
+    assert.ok(Date.now() - t0 < 1000, `${params} refused without hashing`);
+  }
+});
+
+// ---------- rate limit details ----------
+
+test("rate limit: /auth/register has its own counter; successful logins do not use up the login budget", async () => {
+  const { client } = await startApp({ rateLimit: { limit: 3, windowMs: 60_000 } });
+  const c = client();
+  for (let i = 0; i < 3; i++) {
+    assert.equal((await c.post("/api/auth/register", { email: uniqueEmail("rlreg"), password: PASSWORD })).status, 201);
+  }
+  const blocked = await c.post("/api/auth/register", { email: uniqueEmail("rlreg"), password: PASSWORD });
+  assert.equal(blocked.status, 429);
+
+  const email = uniqueEmail("rlok");
+  await registerAndVerify(email);
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await c.post("/api/auth/login", { email, password: PASSWORD })).status, 200, `login ${i + 1}`);
+  }
+  for (let i = 0; i < 3; i++) {
+    assert.equal((await c.post("/api/auth/login", { email, password: "wrong password!!" })).status, 401);
+  }
+  assert.equal((await c.post("/api/auth/login", { email, password: "wrong password!!" })).status, 429);
 });

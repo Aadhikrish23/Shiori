@@ -37,18 +37,27 @@ const normalizeEmail = (email: unknown): string => {
 // A throwaway hash, built on first use, that unknown-email logins verify against so they cost
 // the same as a wrong password.
 let dummyHash: Promise<string> | null = null;
-const getDummyHash = () => (dummyHash ??= hashPassword("shiori-dummy-password"));
+const getDummyHash = () => {
+  dummyHash ??= hashPassword("shiori-dummy-password").catch((e) => {
+    dummyHash = null; // do not cache a failure: the next call retries
+    throw e;
+  });
+  return dummyHash;
+};
 
 // ---------- password ----------
 
-const sendVerification = async (identityId: string, email: string) => {
-  const token = await identityRepo.createVerificationToken(identityId);
+// The token carries the password submitted with it: it only becomes the identity's password when this
+// very token is consumed. Mail is fire-and-forget so a mail failure (or its latency) cannot tell a
+// caller whether the address already existed; failures are logged without the link.
+const sendVerification = async (identityId: string, email: string, pendingHash: string) => {
+  const token = await identityRepo.createVerificationToken(identityId, pendingHash);
   const link = `${config.backendUrl}/api/auth/verify?token=${token}`;
-  await sendMail(
+  sendMail(
     email,
     "Confirm your Shiori email",
     `Open this link to confirm your email address (valid for 24 hours):\n\n${link}\n\nIf you did not sign up, ignore this message.`,
-  );
+  ).catch((e) => console.error("Verification mail failed:", (e as Error)?.message));
 };
 
 // Succeeds the same way whether or not the email is already registered, so the caller learns nothing.
@@ -75,26 +84,27 @@ export const registerWithPassword = async (input: {
 
   const existing = await identityRepo.findPasswordByEmail(email);
   if (existing) {
-    // Only an unverified one gets a new link; the stored password is never replaced here.
-    if (!existing.emailVerifiedAt) await sendVerification(existing.id, email);
+    // A verified address is left alone. An unverified one gets a new token holding THIS submission's
+    // hash; older tokens keep their own hashes, and the identity itself still has no password.
+    if (!existing.emailVerifiedAt) await sendVerification(existing.id, email, hash);
     return;
   }
 
   const account = await accountRepo.create({ displayName });
   let identity;
   try {
-    identity = await identityRepo.createPassword(account.id, email, hash);
+    identity = await identityRepo.createPassword(account.id, email);
   } catch (e) {
     await accountRepo.remove(account.id);
     if (identityRepo.isUniqueViolation(e)) {
       // Lost a race with a concurrent sign-up for the same email: behave as if it already existed.
       const winner = await identityRepo.findPasswordByEmail(email);
-      if (winner && !winner.emailVerifiedAt) await sendVerification(winner.id, email);
+      if (winner && !winner.emailVerifiedAt) await sendVerification(winner.id, email, hash);
       return;
     }
     throw e;
   }
-  await sendVerification(identity.id, email);
+  await sendVerification(identity.id, email, hash);
 };
 
 export const loginWithPassword = async (
@@ -110,13 +120,29 @@ export const loginWithPassword = async (
   const pw = typeof password === "string" && password.length <= MAX_PASSWORD_LENGTH ? password : "";
 
   const identity = normalized ? await identityRepo.findPasswordByEmail(normalized) : null;
-  // Always run one scrypt verify, against a dummy hash when there is no such identity.
-  const stored = identity?.passwordHash ?? (await getDummyHash());
-  const ok = await verifyPassword(pw, stored);
-  if (!identity || !identity.passwordHash || !ok) {
+
+  // Who can sign in, and as what: a verified identity checks its own hash; an unverified one checks the
+  // hashes waiting on its live verification tokens. With nothing to check, a dummy hash is verified so
+  // an unknown email costs the same as a wrong password.
+  const verified = !!identity?.emailVerifiedAt && !!identity.passwordHash;
+  let candidates: string[] = [];
+  if (identity && verified) candidates = [identity.passwordHash!];
+  else if (identity) candidates = await identityRepo.listPendingPasswordHashes(identity.id);
+  const hasReal = candidates.length > 0;
+  if (!hasReal) candidates = [await getDummyHash()];
+
+  let matched = false;
+  for (const hash of candidates) {
+    if (await verifyPassword(pw, hash)) {
+      matched = true;
+      break;
+    }
+  }
+  // A match against the dummy never counts.
+  if (!identity || !hasReal || !matched) {
     throw new AuthError("invalid", "Incorrect email or password.");
   }
-  if (!identity.emailVerifiedAt) {
+  if (!verified) {
     throw new AuthError("unverified", "Confirm your email first. Check your inbox for the link.");
   }
   const account = await accountRepo.findById(identity.accountId);
@@ -125,10 +151,7 @@ export const loginWithPassword = async (
 };
 
 export const verifyEmail = async (rawToken: string): Promise<boolean> => {
-  const identityId = await identityRepo.consumeVerificationToken(rawToken);
-  if (!identityId) return false;
-  await identityRepo.markVerified(identityId);
-  return true;
+  return identityRepo.verifyWithToken(rawToken);
 };
 
 // ---------- Google sign-in ----------
@@ -196,13 +219,14 @@ export const loginWithGoogle = async (code: string): Promise<Account> => {
   if (!identity) {
     const migrated = await identityRepo.findByKindSubject("google", email);
     if (migrated) {
-      identity = await identityRepo.rekeyGoogleSubject(migrated.id, profile.sub);
+      identity = await identityRepo.rekeyGoogleSubject(migrated.id, profile.sub, email);
     }
   }
 
   if (identity) {
     const account = await accountRepo.findById(identity.accountId);
     if (!account) throw new AuthError("invalid");
+    if (!identity.email) await identityRepo.setEmail(identity.id, email);
     return account;
   }
 
@@ -233,17 +257,17 @@ export type AccountView = {
   plan: "free" | "premium";
 };
 
-// The login email: the password identity's address, or a Google identity still keyed by email.
+// The login email: the password identity's address, else the Google identity's.
 export const getAccountView = async (accountId: string): Promise<AccountView | null> => {
   const account = await accountRepo.findById(accountId);
   if (!account) return null;
   const identities = await identityRepo.listByAccount(account.id);
   const pw = identities.find((i) => i.kind === "password");
-  const emailish = identities.find((i) => i.kind === "google" && i.subject.includes("@"));
+  const google = identities.find((i) => i.kind === "google");
   return {
     id: account.id,
     workspaceId: account.workspaceId,
-    email: pw?.subject ?? emailish?.subject ?? null,
+    email: pw?.email ?? google?.email ?? null,
     displayName: account.displayName,
     plan: account.plan as "free" | "premium",
   };

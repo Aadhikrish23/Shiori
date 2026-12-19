@@ -2,15 +2,15 @@ import crypto from "crypto";
 
 // Stored as `scrypt$N$r$p$salt$hash` (salt and hash base64) so the cost can be raised later
 // without invalidating old hashes: verification reads the parameters from the stored string.
-const N = 16384;
+const N = 32768;
 const R = 8;
 const P = 1;
 const KEY_LEN = 64;
 const SALT_LEN = 16;
 // Refuse absurd parameters from a corrupted or hostile row instead of burning CPU and memory.
-const MAX_N = 1 << 20;
-const MAX_R = 32;
-const MAX_P = 16;
+const MAX_N = 1 << 17;
+const MAX_R = 16;
+const MAX_P = 4;
 
 const scrypt = (plain: string, salt: Buffer, n: number, r: number, p: number, keyLen: number) =>
   new Promise<Buffer>((resolve, reject) => {
