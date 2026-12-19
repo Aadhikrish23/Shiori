@@ -71,3 +71,20 @@ export const threeMailboxes = (): MockState => {
 };
 
 export { CONN_A, CONN_B, CONN_C };
+
+/** `count` connected mailboxes: the three of `threeMailboxes`, then `box4@example.com` and on (no schedule, no mail). */
+export const manyMailboxes = (count: number): MockState => {
+  const state = threeMailboxes();
+  for (let i = 4; i <= count; i++)
+    state.connections.push({
+      id: `dddddddd-dddd-4ddd-8ddd-${String(i).padStart(12, "0")}`,
+      accountId: ACCOUNT_ID,
+      provider: "gmail",
+      address: `box${i}@example.com`,
+      status: "active",
+      schedule: defaultSchedule({ enabled: false }),
+      isRunning: false,
+      lastProcessedAt: null,
+    });
+  return state;
+};

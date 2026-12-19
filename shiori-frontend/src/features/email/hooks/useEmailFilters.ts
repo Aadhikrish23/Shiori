@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useUrlParams } from "./useUrlParams";
 import type { EmailAction, EmailType, ListParams } from "../../../services/emailService";
 
 /** "archived" and "important" are flags on a message, not actions: they share the Action select but are sent as flags. */
@@ -29,39 +29,42 @@ export const toListParams = (f: EmailFilters, connectionIds: string[] | undefine
   isImportant: f.action === "important" ? true : undefined,
 });
 
-/** The message filters, kept in the URL next to `connectionIds`. Unknown values in the URL are dropped, not sent. */
-export const useEmailFilters = () => {
-  const [params, setParams] = useSearchParams();
+/** The filters as the URL says them. Unknown values are dropped, not sent. */
+const readFilters = (params: URLSearchParams): EmailFilters => {
   const action = params.get("action") as ActionFilter;
   const type = params.get("type") as EmailType;
   const page = Number.parseInt(params.get("page") ?? "", 10);
+  return {
+    label: params.get("label") ?? "",
+    action: ACTIONS.includes(action) ? action : "",
+    type: TYPES.includes(type) ? type : "",
+    page: Number.isInteger(page) && page > 1 ? page : 1,
+  };
+};
 
-  const filters: EmailFilters = useMemo(
-    () => ({
-      label: params.get("label") ?? "",
-      action: ACTIONS.includes(action) ? action : "",
-      type: TYPES.includes(type) ? type : "",
-      page: Number.isInteger(page) && page > 1 ? page : 1,
-    }),
-    [params, action, type, page],
-  );
+/** The message filters, kept in the URL next to `connectionIds`. */
+export const useEmailFilters = () => {
+  const { params, change } = useUrlParams();
+  const filters = useMemo(() => readFilters(params), [params]);
 
-  /** Changes filters; any change but the page itself goes back to page 1. */
+  /**
+   * Changes filters; any change but the page itself goes back to page 1. The new URL is built from the URL as it is
+   * when this change is applied (useUrlParams), never from the filters of the render that made the call: two changes
+   * in a row, before React has rendered in between, both stay.
+   */
   const update = useCallback(
     (patch: Partial<EmailFilters>) => {
-      setParams((prev) => {
-        const next = new URLSearchParams(prev);
-        const merged = { ...filters, ...patch, page: patch.page ?? 1 };
+      change((next) => {
+        const merged = { ...readFilters(next), ...patch, page: patch.page ?? 1 };
         for (const key of ["label", "action", "type"] as const) {
           if (merged[key]) next.set(key, merged[key]);
           else next.delete(key);
         }
         if (merged.page > 1) next.set("page", String(merged.page));
         else next.delete("page");
-        return next;
       });
     },
-    [filters, setParams],
+    [change],
   );
 
   const clear = useCallback(() => update({ label: "", action: "", type: "" }), [update]);

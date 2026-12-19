@@ -26,7 +26,7 @@ const ConnectionFilter = ({ selection, className }: Props) => {
 
   const allChosen = selection.selected.length === 0;
   const toggle = (id: string, on: boolean) =>
-    selection.select(on ? [...selection.selected, id] : selection.selected.filter((x) => x !== id));
+    selection.select((ticked) => (on ? [...ticked, id] : ticked.filter((x) => x !== id)));
 
   return (
     <fieldset className={cn("m-0 min-w-0 border-0 p-0", className)}>

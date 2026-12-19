@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { mockApi, test, expect, seededState, type MockState } from "./helpers/mockApi";
-import { A, B, C, CONN_A, CONN_B, CONN_C, mail, threeMailboxes } from "./helpers/inboxData";
+import { A, B, C, CONN_A, CONN_B, CONN_C, mail, manyMailboxes, threeMailboxes } from "./helpers/inboxData";
 import { smallTargets } from "./helpers/touch";
 
 // The merged inbox: one list over the chosen mailboxes, the mailbox filter in the URL, row actions on the right
@@ -87,7 +87,8 @@ test.describe("merged list", () => {
     await open(page);
     const totals = page.getByRole("group", { name: "Totals" });
     await expect(totals).toContainText("6 processed");
-    await mailboxBox(page, A).check();
+    await mailboxBox(page, A).click();
+    await expect(mailboxBox(page, A)).toBeChecked();
     await expect(totals).toContainText("2 processed");
   });
 });
@@ -98,7 +99,8 @@ test.describe("mailbox filter", () => {
     await expect(mailboxFilter(page).getByRole("checkbox", { name: "All mailboxes" })).toBeChecked();
     expect(lastList(state)).not.toContain("connectionIds");
 
-    await mailboxBox(page, B).check();
+    await mailboxBox(page, B).click();
+    await expect(mailboxBox(page, B)).toBeChecked();
     await expect(rows(page)).toHaveCount(2);
     await expect(rows(page).first()).toContainText(B);
     await expect(mailboxFilter(page).getByRole("checkbox", { name: "All mailboxes" })).not.toBeChecked();
@@ -108,17 +110,22 @@ test.describe("mailbox filter", () => {
 
   test("two mailboxes: a comma-separated list; going back to All clears it", async ({ page }) => {
     const { state } = await open(page);
-    await mailboxBox(page, A).check();
-    await mailboxBox(page, C).check();
+    await mailboxBox(page, A).click();
+    await expect(mailboxBox(page, A)).toBeChecked();
+    await mailboxBox(page, C).click();
+    await expect(mailboxBox(page, C)).toBeChecked();
     await expect(rows(page)).toHaveCount(4);
     expect(urlIds(page)).toBe(`${CONN_A},${CONN_C}`);
     expect(lastList(state)).toContain(`connectionIds=${CONN_A},${CONN_C}`);
-    await mailboxFilter(page).getByRole("checkbox", { name: "All mailboxes" }).check();
+    await mailboxFilter(page).getByRole("checkbox", { name: "All mailboxes" }).click();
+    await expect(mailboxFilter(page).getByRole("checkbox", { name: "All mailboxes" })).toBeChecked();
     await expect(rows(page)).toHaveCount(6);
     expect(urlIds(page)).toBeNull();
     // unchecking the last chosen mailbox is also "All"
-    await mailboxBox(page, A).check();
-    await mailboxBox(page, A).uncheck();
+    await mailboxBox(page, A).click();
+    await expect(mailboxBox(page, A)).toBeChecked();
+    await mailboxBox(page, A).click();
+    await expect(mailboxBox(page, A)).not.toBeChecked();
     expect(urlIds(page)).toBeNull();
     await expect(mailboxFilter(page).getByRole("checkbox", { name: "All mailboxes" })).toBeChecked();
   });
@@ -128,6 +135,16 @@ test.describe("mailbox filter", () => {
     for (const address of [A, B, C]) await mailboxBox(page, address).click();
     expect(urlIds(page)).toBeNull();
     await expect(mailboxFilter(page).getByRole("checkbox", { name: "All mailboxes" })).toBeChecked();
+  });
+
+  test("two mailbox boxes ticked in the same moment are both kept (nothing is read from a stale render)", async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => {
+      const boxes = [...document.querySelectorAll<HTMLInputElement>("fieldset input[type=checkbox]")]; // All, A, B, C
+      boxes[1].click();
+      boxes[2].click();
+    });
+    await expect.poll(() => urlIds(page)).toBe(`${CONN_A},${CONN_B}`);
   });
 
   test("the choice and the other filters survive a reload", async ({ page }) => {
@@ -180,6 +197,21 @@ test.describe("filters and pages", () => {
     await page.getByLabel("Label").selectOption("Finance");
     await expect(rows(page)).toHaveCount(2);
     expect(lastList(state)).toContain("label=Finance");
+  });
+
+  test("two filter changes in the same moment both apply (nothing is read from a stale render)", async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => {
+      const set = (id: string, value: string) => {
+        const el = document.getElementById(id) as HTMLSelectElement;
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(el, value);
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      };
+      set("filter-action", "needs_action");
+      set("filter-type", "primary");
+    });
+    await expect.poll(() => new URL(page.url()).search).toContain("action=needs_action");
+    expect(new URL(page.url()).searchParams.get("type")).toBe("primary");
   });
 
   test("Archived and Important are flags, not actions", async ({ page }) => {
@@ -388,8 +420,19 @@ test.describe("message drawer", () => {
     expect(await frame.getAttribute("src")).toBeNull();
   });
 
-  test("remote images stay blocked until asked for", async ({ page, expectConsole }) => {
+  /** Counts every request that reaches `tracker.example` (what a sender uses to learn that a message was opened). */
+  const watchTracker = async (page: Page) => {
+    const hits: string[] = [];
+    await page.route(/^https:\/\/tracker\.example\//, (route) => {
+      hits.push(route.request().url());
+      return route.fulfill({ status: 200, contentType: "image/gif", body: Buffer.from("R0lGODlhAQABAAAAACw=", "base64") });
+    });
+    return hits;
+  };
+
+  test("remote images stay blocked until asked for: no request reaches the tracker before Show images", async ({ page, expectConsole }) => {
     expectConsole(/violates the following Content Security Policy|Blocked script execution in 'about:srcdoc'/);
+    const hits = await watchTracker(page);
     const state = threeMailboxes();
     state.emails[0].body = `<p>Photo</p><img src="https://tracker.example/pixel.gif">`;
     await open(page, state);
@@ -397,9 +440,73 @@ test.describe("message drawer", () => {
     const frame = dialog(page).locator("iframe");
     await expect(frame).toBeVisible();
     expect(await frame.getAttribute("srcdoc")).toContain("img-src data:;");
+    await page.waitForTimeout(800);
+    expect(hits).toEqual([]);
     await dialog(page).getByRole("button", { name: "Show images" }).click();
     expect(await frame.getAttribute("srcdoc")).toContain("img-src data: https:;");
+    await expect.poll(() => hits.length).toBeGreaterThan(0);
     await expect(dialog(page).getByRole("button", { name: "Show images" })).toHaveCount(0);
+  });
+
+  for (const [name, html] of [
+    ["srcset", `<img srcset="https://tracker.example/a.gif 1x, https://tracker.example/b.gif 2x">`],
+    ["a picture source", `<picture><source srcset="https://tracker.example/a.gif"><img alt="x"></picture>`],
+    ["a video poster", `<video poster="https://tracker.example/poster.gif"></video>`],
+    ["an image input", `<input type="image" src="https://tracker.example/button.gif">`],
+  ] as const) {
+    test(`Show images is offered for ${name}, and nothing loads before it`, async ({ page, expectConsole }) => {
+      expectConsole(/violates the following Content Security Policy|Blocked script execution in 'about:srcdoc'/);
+      const hits = await watchTracker(page);
+      const state = threeMailboxes();
+      state.emails[0].body = `<p>Hello</p>${html}`;
+      await open(page, state);
+      await opener(page, "Invoice 2214 is due Friday").click();
+      await expect(dialog(page).locator("iframe")).toBeVisible();
+      await expect(dialog(page).getByRole("button", { name: "Show images" })).toBeVisible();
+      await page.waitForTimeout(500);
+      expect(hits).toEqual([]);
+    });
+  }
+
+  test("the frame's policy also refuses a changed base and form posts", async ({ page }) => {
+    const state = threeMailboxes();
+    state.emails[0].body = "<p>Hello</p>";
+    await open(page, state);
+    await opener(page, "Invoice 2214 is due Friday").click();
+    const srcdoc = (await dialog(page).locator("iframe").getAttribute("srcdoc")) ?? "";
+    expect(srcdoc).toContain("base-uri 'none'");
+    expect(srcdoc).toContain("form-action 'none'");
+  });
+
+  test("a payload split by the strip cannot come back as a live tag (nested meta, base, link, iframe, object, embed, form)", async ({ page, expectConsole }) => {
+    expectConsole(/violates the following Content Security Policy|Blocked script execution in 'about:srcdoc'/);
+    const hits = await watchTracker(page);
+    const state = threeMailboxes();
+    state.emails[0].body =
+      `<p>Hello</p>` +
+      `<me<meta>ta http-equiv="refresh" content="0;url=https://tracker.example/refresh">` +
+      `<ba<base>se href="https://tracker.example/base/">` +
+      `<li<link>nk rel="stylesheet" href="https://tracker.example/style.css">` +
+      `<ifr<iframe>ame src="https://tracker.example/frame"></iframe>` +
+      `<obj<object>ect data="https://tracker.example/object"></object>` +
+      `<emb<embed>ed src="https://tracker.example/embed">` +
+      `<fo<form>rm action="https://tracker.example/form"><input type="submit"></form>`;
+    await open(page, state);
+    await opener(page, "Invoice 2214 is due Friday").click();
+    const frame = dialog(page).locator("iframe");
+    await expect(frame).toBeVisible();
+    const srcdoc = (await frame.getAttribute("srcdoc")) ?? "";
+    // parse what the frame will parse: none of these may exist as elements (the CSP meta is the one allowed meta)
+    const live = await page.evaluate(
+      (html) => [...new DOMParser().parseFromString(html, "text/html").querySelectorAll("meta[http-equiv=refresh], base, link, iframe, object, embed, form")].map((e) => e.outerHTML.slice(0, 80)),
+      srcdoc,
+    );
+    expect(live).toEqual([]);
+    expect(srcdoc).not.toMatch(/<meta[^>]*refresh/i);
+    expect(srcdoc).toContain("Hello");
+    await page.waitForTimeout(1000);
+    expect(hits).toEqual([]); // the frame never navigated or fetched anything from the sender
+    expect(await frame.getAttribute("src")).toBeNull();
   });
 
   test("a plain text body is shown as text, never as markup", async ({ page }) => {
@@ -550,8 +657,35 @@ test.describe("process modal", () => {
     await openModal(page);
     await dialog(page).getByRole("button", { name: "Process all mailboxes" }).click();
     await expect(dialog(page).getByRole("progressbar")).toHaveCount(3);
+    // every mailbox chosen: no connectionIds, so the server takes all of the account's mailboxes
+    expect(state.bodies.find((b) => b.call === "POST /email/process-user")?.body).toEqual({});
+    expect(state.jobs.map((j) => j.connectionId).sort()).toEqual([CONN_A, CONN_B, CONN_C].sort());
+  });
+
+  test("with every mailbox chosen, connectionIds is left out (the server's own set, not capped at 20)", async ({ page }) => {
+    const { state } = await open(page, manyMailboxes(21));
+    await openModal(page);
+    await dialog(page).getByRole("button", { name: "Process all mailboxes" }).click();
+    await expect(dialog(page).getByRole("progressbar")).toHaveCount(21);
+    expect(state.bodies.find((b) => b.call === "POST /email/process-user")?.body).toEqual({});
+  });
+
+  test("a subset of more than 20 cannot be submitted and says why; 20 can", async ({ page }) => {
+    const { state } = await open(page, manyMailboxes(22));
+    await openModal(page);
+    const submit = dialog(page).getByRole("button", { name: /^Process/ });
+    await boxes(page).getByRole("checkbox", { name: /box22@example\.com/ }).uncheck();
+    await expect(submit).toHaveText("Process 21 mailboxes");
+    await expect(submit).toBeDisabled();
+    await expect(dialog(page).getByText("At most 20 mailboxes can be processed at a time.")).toBeVisible();
+    await boxes(page).getByRole("checkbox", { name: /box21@example\.com/ }).uncheck();
+    await expect(submit).toHaveText("Process 20 mailboxes");
+    await expect(submit).toBeEnabled();
+    await expect(dialog(page).getByText("At most 20 mailboxes can be processed at a time.")).toHaveCount(0);
+    await submit.click();
+    await expect(dialog(page).getByRole("progressbar")).toHaveCount(20);
     const ids = (state.bodies.find((b) => b.call === "POST /email/process-user")?.body as { connectionIds: string[] }).connectionIds;
-    expect([...ids].sort()).toEqual([CONN_A, CONN_B, CONN_C].sort());
+    expect(ids).toHaveLength(20);
   });
 
   test("a date range sends process-custom with the range and the reprocess flag", async ({ page }) => {
@@ -570,7 +704,7 @@ test.describe("process modal", () => {
     await expect(dialog(page).getByRole("progressbar")).toHaveCount(3);
     const body = state.bodies.find((b) => b.call === "POST /email/process-custom")!.body as Record<string, unknown>;
     expect(body.includeProcessed).toBe(true);
-    expect(body.connectionIds).toHaveLength(3);
+    expect(body.connectionIds).toBeUndefined(); // every mailbox chosen
     expect(new Date(String(body.startDate)).getTime()).toBeLessThan(new Date(String(body.endDate)).getTime());
     expect(state.calls).not.toContain("POST /email/process-user");
   });

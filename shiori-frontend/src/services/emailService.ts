@@ -149,17 +149,20 @@ export interface StartedJobs {
 }
 
 /** `connectionIds` are at most 20; the backend refuses more with a 400. */
-export const processEmails = async (connectionIds: string[]): Promise<StartedJobs> => {
-  const res = await API.post<StartedJobs>("/email/process-user", { connectionIds });
+/**
+ * `connectionIds` left out means every mailbox of the account (the backend caps a named list at 20 but not this).
+ */
+export const processEmails = async (connectionIds?: string[]): Promise<StartedJobs> => {
+  const res = await API.post<StartedJobs>("/email/process-user", connectionIds ? { connectionIds } : {});
   return res.data;
 };
 
-export const processCustom = async (data: { startDate: string; endDate: string; includeProcessed: boolean; connectionIds: string[] }): Promise<StartedJobs> => {
+export const processCustom = async (data: { startDate: string; endDate: string; includeProcessed: boolean; connectionIds?: string[] }): Promise<StartedJobs> => {
   const res = await API.post<StartedJobs>("/email/process-custom", data);
   return res.data;
 };
 
-export const processBulk = async (data: { includeProcessed: boolean; connectionIds: string[] }): Promise<StartedJobs> => {
+export const processBulk = async (data: { includeProcessed: boolean; connectionIds?: string[] }): Promise<StartedJobs> => {
   const res = await API.post<StartedJobs>("/email/process-bulk", data);
   return res.data;
 };

@@ -9,7 +9,7 @@ import { queryClient } from "./services/queryClient";
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter unstable_useTransitions={false}>
+      <BrowserRouter>
         <Providers>
           <AppRouter />
         </Providers>

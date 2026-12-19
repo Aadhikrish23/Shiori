@@ -60,6 +60,9 @@ const todayLocal = () => {
 const dayStart = (day: string) => new Date(`${day}T00:00:00`).toISOString();
 const dayEnd = (day: string) => new Date(`${day}T23:59:59.999`).toISOString();
 
+/** The backend refuses a named list of more than 20 mailboxes (400 "At most 20 connections at a time"). */
+const MAX_NAMED = 20;
+
 const checkbox = "size-4 shrink-0 accent-[var(--accent)]";
 const row = "flex min-h-11 cursor-pointer items-center gap-3 rounded-control px-2 md:min-h-9 hover:bg-[color-mix(in_srgb,var(--text)_5%,transparent)]";
 
@@ -120,14 +123,21 @@ const ProcessModal = ({ open, onClose, connections, colors }: Props) => {
   // "last before first" belongs to the range as a whole; say it under "To", and keep the first field's own message.
   const rangeValid = mode !== "range" || (!!from && !!to && from <= to && to <= today && from <= today);
 
+  const everyActive = connections.filter((c) => c.status === "active").length;
+  // "all" only when nothing is left out: not for mailboxes that are busy (they are not part of this run).
+  const sendAll = allPicked && picked.length === everyActive;
+  const tooMany = !sendAll && picked.length > MAX_NAMED;
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (submitting || picked.length === 0) return;
+    if (submitting || picked.length === 0 || tooMany) return;
     setTried(true);
     if (!rangeValid) return;
     setSubmitting(true);
     setError(null);
-    const connectionIds = picked.map((c) => c.id);
+    // Every mailbox chosen: leave connectionIds out, so the server takes the account's whole set (a named list is
+    // capped at 20, the whole set is not). Otherwise name them.
+    const connectionIds = sendAll ? undefined : picked.map((c) => c.id);
     try {
       let result: StartedJobs;
       if (mode === "range") result = await processCustom({ startDate: dayStart(from), endDate: dayEnd(to), includeProcessed: again, connectionIds });
@@ -153,9 +163,7 @@ const ProcessModal = ({ open, onClose, connections, colors }: Props) => {
       return next;
     });
 
-  // "all" only when nothing is left out: not for mailboxes that are busy (they are not part of this run).
-  const everyActive = connections.filter((c) => c.status === "active").length;
-  const label = allPicked && picked.length === everyActive ? "Process all mailboxes" : `Process ${picked.length} ${picked.length === 1 ? "mailbox" : "mailboxes"}`;
+  const label = sendAll ? "Process all mailboxes" : `Process ${picked.length} ${picked.length === 1 ? "mailbox" : "mailboxes"}`;
   const hasJobs = connections.some((c) => jobs[c.id]);
 
   return (
@@ -171,7 +179,7 @@ const ProcessModal = ({ open, onClose, connections, colors }: Props) => {
             Close
           </Button>
           {selectable.length > 0 && (
-            <Button type="submit" form={formId} loading={submitting} disabled={picked.length === 0}>
+            <Button type="submit" form={formId} loading={submitting} disabled={picked.length === 0 || tooMany} aria-describedby={tooMany ? `${formId}-cap` : undefined}>
               {submitting ? "Starting" : label}
             </Button>
           )}
@@ -240,6 +248,12 @@ const ProcessModal = ({ open, onClose, connections, colors }: Props) => {
               />
               <span className="text-base font-medium text-ink">All mailboxes</span>
             </label>
+            {tooMany && (
+              <p id={`${formId}-cap`} className="px-2 pb-1 text-sm text-danger">
+                At most {MAX_NAMED} mailboxes can be processed at a time. You have chosen {picked.length}: untick{" "}
+                {picked.length - MAX_NAMED === 1 ? "one" : picked.length - MAX_NAMED}, or choose All mailboxes.
+              </p>
+            )}
             <ul className="mt-0.5 flex flex-col">
               {connections.map((c) => {
                 const needsReconnect = c.status === "needs_reconnect";
