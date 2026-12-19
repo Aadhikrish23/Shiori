@@ -1,4 +1,5 @@
 import { test as base, expect, type Page, type Route } from "@playwright/test";
+import { mockSocket } from "./socketMock";
 
 /**
  * In-memory implementation of the Phase 1 API contract (Backend, /api) so UI tests need no backend,
@@ -81,6 +82,10 @@ export interface MockState {
   jobs: MockJob[];
   /** Verbs of API calls seen, e.g. "POST /auth/login". Tests assert on this. */
   calls: string[];
+  /** Bodies of the requests seen, in order, keyed like `calls`. Tests assert on what the page sent. */
+  bodies: Array<{ call: string; body: Record<string, unknown> }>;
+  /** Forces an answer for a call, e.g. `{ "POST /auth/login": { status: 429, body: { message } } }` (the rate limiter). */
+  forced: Record<string, { status: number; body: unknown }>;
 }
 
 const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
@@ -113,6 +118,8 @@ export const emptyState = (): MockState => ({
   labels: [],
   jobs: [],
   calls: [],
+  bodies: [],
+  forced: {},
 });
 
 /** One verified account, signed in, two Gmail connections (one needs a reconnect) and a few messages. */
@@ -210,11 +217,27 @@ const csv = (v: string | null) => (v ? v.split(",").filter(Boolean) : null);
 const ownedConnections = (state: MockState) =>
   state.connections.filter((c) => c.accountId === state.sessionAccountId);
 
-const chosen = (state: MockState, url: URL) => {
-  const ids = csv(url.searchParams.get("connectionIds"));
+/**
+ * The connections a request applies to (as Backend connectionScope.resolveOwnedConnections): all of the
+ * account's when `connectionIds` is absent, otherwise exactly those named. One id the account does not own
+ * (or one that does not exist) fails the whole request, with no partial result: `null` means "answer 404".
+ */
+const resolveChosen = (state: MockState, raw: string[] | null) => {
   const mine = ownedConnections(state);
-  return ids ? mine.filter((c) => ids.includes(c.id)) : mine;
+  if (!raw) return mine;
+  const picked: MockConnection[] = [];
+  for (const id of raw) {
+    const c = mine.find((x) => x.id === id.toLowerCase());
+    if (!c) return null;
+    if (!picked.includes(c)) picked.push(c);
+  }
+  return picked;
 };
+
+const chosen = (state: MockState, url: URL) => resolveChosen(state, csv(url.searchParams.get("connectionIds")));
+
+/** Message routes answer 409 for a mailbox whose Google grant is gone (Backend emailController, ReconnectRequired). */
+const RECONNECT_BODY = { message: "Reconnect required", code: "needs_reconnect" };
 
 const emailView = (state: MockState, e: MockEmail) => {
   const c = state.connections.find((x) => x.id === e.connectionId)!;
@@ -247,7 +270,7 @@ const startOfToday = () => {
 const requireSession =
   (fn: Handler): Handler =>
   (c) => {
-    if (!c.state.sessionAccountId) return json(c.route, 401, { message: "Not signed in" });
+    if (!c.state.sessionAccountId) return json(c.route, 401, { message: "Unauthorized" });
     return fn(c);
   };
 
@@ -268,36 +291,64 @@ const routes: Array<[string, RegExp, Handler]> = [
     "POST",
     /^\/auth\/register$/,
     ({ route, body, state }) => {
-      const email = String(body.email ?? "").trim().toLowerCase();
-      const password = String(body.password ?? "");
-      if (!email.includes("@") || password.length < 8)
-        return json(route, 400, { message: "Enter a valid email and a password of at least 8 characters" });
-      if (state.accounts.some((a) => a.email === email))
-        return json(route, 409, { message: "An account with this email already exists" });
-      state.accounts.push({
-        id: crypto.randomUUID(),
-        email,
-        password,
-        displayName: String(body.displayName ?? ""),
-        verified: false,
-        plan: "free",
-      });
-      return json(route, 201, { message: "Check your email for a verification link" });
+      // Same checks and wording as Backend authService.registerWithPassword (minimum 10, maximum 256).
+      const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+      if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+        return json(route, 400, { message: "Enter a valid email address." });
+      const password = typeof body.password === "string" ? body.password : "";
+      if (password.length < 10) return json(route, 400, { message: "Password must be at least 10 characters." });
+      if (password.length > 256) return json(route, 400, { message: "Password is too long." });
+      const existing = state.accounts.find((a) => a.email === email);
+      // Never reveals whether the address is taken: a verified one is left alone, an unverified one takes this
+      // submission's password (the backend holds it with the new verification token). Both answer the same 201.
+      if (!existing) {
+        state.accounts.push({
+          id: crypto.randomUUID(),
+          email,
+          password,
+          displayName: typeof body.displayName === "string" ? body.displayName.trim() : "",
+          verified: false,
+          plan: "free",
+        });
+      } else if (!existing.verified) {
+        existing.password = password;
+      }
+      return json(route, 201, { message: "Check your inbox for a link to confirm your email address." });
     },
   ],
   [
     "POST",
     /^\/auth\/login$/,
     ({ route, body, state }) => {
-      const email = String(body.email ?? "").trim().toLowerCase();
+      const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
       const a = state.accounts.find((x) => x.email === email);
-      if (!a || a.password !== body.password)
-        return json(route, 401, { message: "Email or password is incorrect" });
+      // Unknown email and wrong password answer identically; "unverified" only follows a matching password.
+      if (!a || a.password !== body.password) return json(route, 401, { message: "Incorrect email or password." });
       if (!a.verified)
-        return json(route, 403, { message: "Verify your email before signing in", code: "unverified" });
+        return json(route, 403, {
+          message: "Confirm your email first. Check your inbox for the link.",
+          code: "unverified",
+        });
       state.sessionAccountId = a.id;
       return json(route, 200, {
         user: { id: a.id, email: a.email, displayName: a.displayName, plan: a.plan },
+      });
+    },
+  ],
+  [
+    "GET",
+    /^\/auth\/verify$/,
+    ({ route, url, state }) => {
+      // Backend authController.verify: always a redirect to the sign in page, ?verified=1 or ?verified=0.
+      // The mock accepts the token "valid:<email>" for an unverified account; anything else is "invalid or expired".
+      const token = url.searchParams.get("token") ?? "";
+      const account = token.startsWith("valid:")
+        ? state.accounts.find((a) => a.email === token.slice(6) && !a.verified)
+        : undefined;
+      if (account) account.verified = true;
+      return route.fulfill({
+        status: 302,
+        headers: { location: `${origin(route)}/auth/login?verified=${account ? 1 : 0}` },
       });
     },
   ],
@@ -406,7 +457,9 @@ const routes: Array<[string, RegExp, Handler]> = [
     "POST",
     /^\/email\/process-(user|custom|bulk)$/,
     requireSession(({ route, body, state }) => {
-      const ids = (body.connectionIds as string[] | undefined) ?? ownedConnections(state).filter((c) => c.status === "active").map((c) => c.id);
+      const picked = resolveChosen(state, (body.connectionIds as string[] | undefined) ?? null);
+      if (!picked) return json(route, 404, NOT_FOUND);
+      const ids = picked.filter((c) => c.status === "active").map((c) => c.id);
       const jobs = ids.map((connectionId) => ({ connectionId, status: "waiting", progress: 0 }));
       state.jobs.push(...jobs);
       return json(route, 200, { message: "Job added", jobs, skipped: [] });
@@ -429,7 +482,9 @@ const routes: Array<[string, RegExp, Handler]> = [
     "POST",
     /^\/email\/archiveall$/,
     requireSession(({ route, body, state }) => {
-      const ids = (body.connectionIds as string[] | undefined) ?? ownedConnections(state).map((c) => c.id);
+      const picked = resolveChosen(state, (body.connectionIds as string[] | undefined) ?? null);
+      if (!picked) return json(route, 404, NOT_FOUND);
+      const ids = picked.filter((c) => c.status === "active").map((c) => c.id);
       let archived = 0;
       for (const e of state.emails)
         if (ids.includes(e.connectionId) && e.action === "noise" && !e.isArchived) {
@@ -444,7 +499,9 @@ const routes: Array<[string, RegExp, Handler]> = [
     "GET",
     /^\/email\/stats$/,
     requireSession(({ route, url, state }) => {
-      const ids = chosen(state, url).map((c) => c.id);
+      const picked = chosen(state, url);
+      if (!picked) return json(route, 404, NOT_FOUND);
+      const ids = picked.map((c) => c.id);
       const mine = state.emails.filter((e) => ids.includes(e.connectionId));
       const latest = mine.map((e) => e.processedAt).sort().pop() ?? null;
       return json(route, 200, {
@@ -462,7 +519,9 @@ const routes: Array<[string, RegExp, Handler]> = [
     "GET",
     /^\/email\/dashboard$/,
     requireSession(({ route, url, state }) => {
-      const ids = chosen(state, url).map((c) => c.id);
+      const picked = chosen(state, url);
+      if (!picked) return json(route, 404, NOT_FOUND);
+      const ids = picked.map((c) => c.id);
       const mine = state.emails.filter((e) => ids.includes(e.connectionId));
       const byCat = new Map<string, number>();
       for (const e of mine) byCat.set(e.category, (byCat.get(e.category) ?? 0) + 1);
@@ -480,6 +539,7 @@ const routes: Array<[string, RegExp, Handler]> = [
     /^\/email\/overview$/,
     requireSession(({ route, url, state }) => {
       const conns = chosen(state, url);
+      if (!conns) return json(route, 404, NOT_FOUND);
       const processed = state.emails.filter((e) => conns.some((c) => c.id === e.connectionId)).length;
       return json(route, 200, {
         totalEmailsFetched: processed + 20 * conns.length,
@@ -494,9 +554,11 @@ const routes: Array<[string, RegExp, Handler]> = [
     /^\/email\/list$/,
     requireSession(({ route, url, state }) => {
       const q = url.searchParams;
-      const ids = chosen(state, url).map((c) => c.id);
-      const page = Math.max(1, Number(q.get("page") ?? 1));
-      const limit = Math.min(100, Math.max(1, Number(q.get("limit") ?? 20)));
+      const picked = chosen(state, url);
+      if (!picked) return json(route, 404, NOT_FOUND);
+      const ids = picked.map((c) => c.id);
+      const page = Math.max(1, Number(q.get("page")) || 1);
+      const limit = Math.min(50, Math.max(1, Number(q.get("limit")) || 20)); // the server caps at 50
       let rows = state.emails.filter((e) => ids.includes(e.connectionId));
       if (q.get("action")) rows = rows.filter((e) => e.action === q.get("action"));
       if (q.get("type")) rows = rows.filter((e) => e.type === q.get("type"));
@@ -518,6 +580,7 @@ const routes: Array<[string, RegExp, Handler]> = [
       const c = ownedConnections(state).find((x) => x.id === params[0]);
       const e = c && state.emails.find((x) => x.connectionId === c.id && (x.externalId === params[1] || x.id === params[1]));
       if (!e) return json(route, 404, NOT_FOUND);
+      if (c.status === "needs_reconnect") return json(route, 409, RECONNECT_BODY);
       return json(route, 200, {
         messageId: e.externalId,
         connectionId: e.connectionId,
@@ -535,6 +598,7 @@ const routes: Array<[string, RegExp, Handler]> = [
       const c = ownedConnections(state).find((x) => x.id === params[0]);
       const e = c && state.emails.find((x) => x.connectionId === c.id && (x.externalId === params[1] || x.id === params[1]));
       if (!e) return json(route, 404, NOT_FOUND);
+      if (c.status === "needs_reconnect") return json(route, 409, RECONNECT_BODY);
       if (params[2] === "mark-important") Object.assign(e, { isImportant: true, action: "needs_action" });
       if (params[2] === "unmark-important") Object.assign(e, { isImportant: false, action: "info" });
       if (params[2] === "archive") Object.assign(e, { isArchived: true, action: "noise" });
@@ -594,19 +658,6 @@ const routes: Array<[string, RegExp, Handler]> = [
   ],
 ];
 
-/** Engine.IO v4 / Socket.IO handshake over a fully mocked WebSocket, so the app's socket connects and stays quiet. */
-const mockSocket = async (page: Page, sockets: Array<(event: string, payload: unknown) => void>) => {
-  await page.routeWebSocket(/\/socket\.io\//, (ws) => {
-    ws.send("0" + JSON.stringify({ sid: "mock-engine", upgrades: [], pingInterval: 3_600_000, pingTimeout: 3_600_000, maxPayload: 1_000_000 }));
-    ws.onMessage((message) => {
-      const text = String(message);
-      if (text.startsWith("40")) ws.send('40{"sid":"mock-socket"}');
-      else if (text === "2") ws.send("3");
-    });
-    sockets.push((event, payload) => ws.send(`42${JSON.stringify([event, payload])}`));
-  });
-};
-
 export interface MockApi {
   state: MockState;
   /** Push a Socket.IO event to the page, e.g. emit("job-progress", { connectionId, progress: 40 }). */
@@ -615,8 +666,7 @@ export interface MockApi {
 
 /** Registers the API and socket mocks on `page`. Call before `page.goto`. */
 export async function mockApi(page: Page, state: MockState = emptyState()): Promise<MockApi> {
-  const sockets: Array<(event: string, payload: unknown) => void> = [];
-  await mockSocket(page, sockets);
+  const socket = await mockSocket(page);
 
   await page.route("**/api/**", async (route) => {
     const request = route.request();
@@ -643,6 +693,9 @@ export async function mockApi(page: Page, state: MockState = emptyState()): Prom
     } catch {
       body = {};
     }
+    state.bodies.push({ call: `${method} ${path}`, body });
+    const forced = state.forced[`${method} ${path}`];
+    if (forced) return json(route, forced.status, forced.body);
     for (const [m, re, handler] of routes) {
       if (m !== method) continue;
       const match = re.exec(path);
@@ -651,7 +704,7 @@ export async function mockApi(page: Page, state: MockState = emptyState()): Prom
     return json(route, 404, { message: `No mock for ${method} ${path}` });
   });
 
-  return { state, emit: (event, payload) => sockets.forEach((send) => send(event, payload)) };
+  return { state, emit: socket.emit };
 }
 
 /**

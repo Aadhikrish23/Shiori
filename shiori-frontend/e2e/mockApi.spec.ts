@@ -1,0 +1,86 @@
+import { mockApi, seededState, CONN_A, CONN_B, test, expect } from "./helpers/mockApi";
+import type { Page } from "@playwright/test";
+
+// The mock must keep answering like the Backend, or every UI test built on it proves nothing.
+// These pin the behaviours the backend source defines (messages and status codes copied from it).
+
+const call = (page: Page, method: string, path: string, body?: unknown) =>
+  page.evaluate(
+    async ([m, p, b]) => {
+      const res = await fetch(`http://localhost:3000/api${p as string}`, {
+        method: m as string,
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: b === undefined ? undefined : JSON.stringify(b),
+      });
+      const text = await res.text();
+      return { status: res.status, body: text ? JSON.parse(text) : null };
+    },
+    [method, path, body] as const,
+  );
+
+test.describe("mock API contract", () => {
+  test("unauthenticated routes answer 401 { message: 'Unauthorized' }", async ({ page, expectResponse }) => {
+    expectResponse("GET /connections 401");
+    await mockApi(page);
+    await page.goto("/auth/login");
+    expect(await call(page, "GET", "/connections")).toEqual({ status: 401, body: { message: "Unauthorized" } });
+  });
+
+  test("register treats a new and an existing address the same", async ({ page }) => {
+    await mockApi(page, seededState({ sessionAccountId: null }));
+    await page.goto("/auth/login");
+    const fresh = await call(page, "POST", "/auth/register", { email: "new@example.com", password: "long enough password" });
+    const taken = await call(page, "POST", "/auth/register", { email: "asha@example.com", password: "long enough password" });
+    expect(fresh).toEqual(taken);
+    expect(fresh.status).toBe(201);
+    expect(fresh.body).toEqual({ message: "Check your inbox for a link to confirm your email address." });
+  });
+
+  test("register 400 texts match the backend", async ({ page, expectResponse }) => {
+    expectResponse("POST /auth/register 400");
+    await mockApi(page);
+    await page.goto("/auth/login");
+    expect((await call(page, "POST", "/auth/register", { email: "nope", password: "long enough password" })).body).toEqual({
+      message: "Enter a valid email address.",
+    });
+    expect((await call(page, "POST", "/auth/register", { email: "a@b.co", password: "short" })).body).toEqual({
+      message: "Password must be at least 10 characters.",
+    });
+    expect((await call(page, "POST", "/auth/register", { email: "a@b.co", password: "x".repeat(257) })).body).toEqual({
+      message: "Password is too long.",
+    });
+  });
+
+  test("a connection id the account does not own is a 404 for the whole request", async ({ page, expectResponse }) => {
+    expectResponse("GET /email/list 404");
+    expectResponse("GET /email/stats 404");
+    await mockApi(page, seededState());
+    await page.goto("/dashboard");
+    const foreign = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    expect(await call(page, "GET", `/email/list?connectionIds=${CONN_A},${foreign}`)).toEqual({
+      status: 404,
+      body: { message: "Not found" },
+    });
+    expect((await call(page, "GET", `/email/stats?connectionIds=${foreign}`)).status).toBe(404);
+    expect((await call(page, "GET", `/email/list?connectionIds=${CONN_A}`)).status).toBe(200);
+  });
+
+  test("list limit is capped at 50", async ({ page }) => {
+    await mockApi(page, seededState());
+    await page.goto("/dashboard");
+    const res = await call(page, "GET", "/email/list?limit=500");
+    expect(res.body.pagination.limit).toBe(50);
+  });
+
+  test("messages of a needs_reconnect connection answer 409 with a code", async ({ page, expectResponse }) => {
+    expectResponse(`GET /email/${CONN_B}/ext3 409`);
+    expectResponse(`POST /email/${CONN_B}/ext3/archive 409`);
+    await mockApi(page, seededState());
+    await page.goto("/dashboard");
+    const expected = { status: 409, body: { message: "Reconnect required", code: "needs_reconnect" } };
+    expect(await call(page, "GET", `/email/${CONN_B}/ext3`)).toEqual(expected);
+    expect(await call(page, "POST", `/email/${CONN_B}/ext3/archive`)).toEqual(expected);
+    expect((await call(page, "GET", `/email/${CONN_A}/ext1`)).status).toBe(200);
+  });
+});

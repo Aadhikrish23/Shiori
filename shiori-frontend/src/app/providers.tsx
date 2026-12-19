@@ -19,12 +19,17 @@ const Providers = ({ children }: { children: React.ReactNode }) => {
     initSocketListeners();
   }, []);
 
+  // The socket is for signed-in people only. The server puts each connection in its account's room from the
+  // session cookie, so the client sends nothing to join; signing out closes it.
+  const signedIn = !!user;
   useEffect(() => {
-    if (user?.id) {
-      socket.emit("join", user.id.toString()); // 🔥 ensure string
-    }
-  }, [user]);
-  // ✅ APPLY THEME
+    if (!signedIn) return;
+    socket.connect();
+    return () => {
+      socket.disconnect();
+    };
+  }, [signedIn]);
+
   useEffect(() => {
     document.documentElement.classList.remove("light", "dark");
     document.documentElement.classList.add(theme);

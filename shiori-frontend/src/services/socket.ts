@@ -4,6 +4,8 @@ import { useEmailStore } from "../store/emailStore";
 export const socket = io(import.meta.env.VITE_SOCKET_URL, {
   withCredentials: true,
   transports: ["websocket"],
+  // Connected by Providers once someone is signed in (the server reads the session cookie on connect).
+  autoConnect: false,
 });
 
 export const initSocketListeners = () => {
@@ -14,19 +16,17 @@ export const initSocketListeners = () => {
   socket.off("job-failed");
 
   socket.on("connect", () => {
-    console.log("🟢 Socket connected:", socket.id);
+    console.log("Socket connected:", socket.id);
   });
 
   socket.on("connect_error", (err) => {
-    console.log("❌ Socket error:", err.message);
+    console.log("Socket error:", err.message);
   });
 
   socket.on("job-progress", (data) => {
-    console.log("🔥 WS EVENT:", data);
-
     useEmailStore.setState((state) => ({
       job: {
-        ...(state.job || {}), // 🔥 important fix
+        ...(state.job || {}),
         status: "active",
         ...data,
       },

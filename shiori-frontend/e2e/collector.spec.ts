@@ -1,4 +1,4 @@
-import { mockApi, test, expect } from "./helpers/mockApi";
+import { mockApi, seededState, test, expect } from "./helpers/mockApi";
 import { mockSocket } from "./helpers/socketMock";
 
 // The `consoleErrors` fixture (auto) must really fail a test. `test.fail` passes only when the inner test fails,
@@ -46,7 +46,8 @@ test.describe("console-error collector", () => {
 
 test.describe("socket mock", () => {
   test("connects and stays open without console errors", async ({ page }) => {
-    await mockApi(page);
+    // The app opens its socket only for a signed-in user.
+    await mockApi(page, seededState());
     await mockSocket(page); // registered last, so it handles the connection
     // Playwright does not report fully mocked sockets as "websocket" events, so watch them from inside the page.
     await page.addInitScript(() => {
@@ -60,7 +61,7 @@ test.describe("socket mock", () => {
         }
       };
     });
-    await page.goto("/auth/login");
+    await page.goto("/dashboard");
     await expect
       .poll(() =>
         page.evaluate(() =>
