@@ -49,25 +49,33 @@ const JobRow = ({ connection, colorIndex, job }: RowProps) => {
 
   return (
     <li className="py-3 first:pt-0 last:pb-0">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <ConnectionChip connection={{ id: connection.id, address: connection.address, provider: connection.provider }} colorIndex={colorIndex} />
-        <span
-          className={cn(
-            "inline-flex items-center gap-1.5 text-sm",
-            job.phase === "failed" ? "font-medium text-danger" : job.phase === "completed" ? "font-medium text-ok" : "text-muted",
+      {/*
+        A fixed grid, so the figures never move: the chip, then what it is doing (it wraps, it does not push), then the
+        percentage in a column of its own. On phones the status takes a second line under the chip.
+      */}
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[minmax(0,auto)_minmax(0,1fr)_auto]">
+        <div className="min-w-0 max-w-full">
+          <ConnectionChip connection={{ id: connection.id, address: connection.address, provider: connection.provider }} colorIndex={colorIndex} />
+        </div>
+        <div className="col-span-2 row-start-2 flex min-w-0 items-center justify-between gap-2 sm:col-span-1 sm:col-start-2 sm:row-start-1">
+          <span
+            className={cn(
+              "inline-flex min-w-0 items-center gap-1.5 text-sm",
+              job.phase === "failed" ? "font-medium text-danger" : job.phase === "completed" ? "font-medium text-ok" : "text-muted",
+            )}
+          >
+            {job.phase === "completed" && <CheckCircle2 size={16} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />}
+            {job.phase === "failed" && <XCircle size={16} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />}
+            <span className="min-w-0">{jobLabel(job)}</span>
+          </span>
+          {/* Only a queued run can be removed: the backend refuses once a worker holds it. */}
+          {job.phase === "waiting" && (
+            <Button size="sm" variant="ghost" className="shrink-0" loading={cancelling} aria-label={`Cancel ${connection.address}`} onClick={() => void cancel()}>
+              Cancel
+            </Button>
           )}
-        >
-          {job.phase === "completed" && <CheckCircle2 size={16} strokeWidth={1.75} aria-hidden="true" />}
-          {job.phase === "failed" && <XCircle size={16} strokeWidth={1.75} aria-hidden="true" />}
-          {jobLabel(job)}
-        </span>
-        <span className="ml-auto text-sm text-muted">{percent}%</span>
-        {/* Only a queued run can be removed: the backend refuses once a worker holds it. */}
-        {job.phase === "waiting" && (
-          <Button size="sm" variant="ghost" loading={cancelling} aria-label={`Cancel ${connection.address}`} onClick={() => void cancel()}>
-            Cancel
-          </Button>
-        )}
+        </div>
+        <span className="col-start-2 row-start-1 min-w-[4ch] whitespace-nowrap text-right text-sm tabular-nums text-muted sm:col-start-3">{percent}%</span>
       </div>
       <div
         role="progressbar"
@@ -121,7 +129,7 @@ const JobProgress = ({ connections, colors, className }: Props) => {
       <div className="mb-3 flex items-center justify-between gap-3">
         <h3 className="text-base font-semibold">Processing</h3>
         {anyFinished && (
-          <Button size="sm" variant="ghost" onClick={clearFinished}>
+          <Button size="sm" variant="ghost" className="-mr-3" onClick={clearFinished}>
             Clear finished
           </Button>
         )}

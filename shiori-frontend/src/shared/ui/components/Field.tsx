@@ -43,6 +43,8 @@ export const Field = ({ label, hint, error, children, className }: FieldProps) =
 const control =
   "h-11 w-full rounded-control border border-line-strong bg-surface px-3 text-base text-ink placeholder:text-faint " +
   "transition-[border-color] duration-[120ms] ease-out-soft hover:border-ink aria-[invalid=true]:border-danger " +
+  // One ring, not a border and a ring side by side: the border turns accent and the outline sits flush against it.
+  "focus-visible:border-accent focus-visible:outline-offset-0 aria-[invalid=true]:focus-visible:border-danger aria-[invalid=true]:focus-visible:outline-danger " +
   "disabled:cursor-not-allowed disabled:opacity-50 md:h-9";
 
 export const Input = ({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) => (

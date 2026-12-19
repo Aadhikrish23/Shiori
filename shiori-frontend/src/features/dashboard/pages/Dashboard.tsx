@@ -128,7 +128,7 @@ const Dashboard = () => {
               Run processing from Emails and Shiori sorts the mail of {selection.ids ? "these mailboxes" : "your mailboxes"} into your labels. The counts show up here.
             </EmptyState>
           ) : (
-            <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+            <div className="grid grid-cols-[minmax(0,1fr)] items-stretch gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
               <Panel title="By mailbox" description="Processed messages in each mailbox you are looking at.">
                 <div className="-mx-5 -my-5 overflow-x-auto">
                   <table className="w-full border-collapse text-left text-base">

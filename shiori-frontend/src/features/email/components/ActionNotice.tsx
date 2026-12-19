@@ -1,4 +1,4 @@
-import Button from "../../../shared/ui/components/Button";
+import DismissButton from "../../../shared/ui/components/DismissButton";
 import LinkButton from "../../../shared/ui/components/LinkButton";
 import Notice from "../../../shared/ui/components/Notice";
 import type { ActionFailure, MessageAction } from "../hooks/useMessageActions";
@@ -21,11 +21,7 @@ interface Props {
  * The 409 case (the mailbox's Google sign-in is gone) offers the way to Settings.
  */
 const ActionNotice = ({ failure, onDismiss, className }: Props) => {
-  const dismiss = onDismiss && (
-    <Button size="sm" variant="ghost" className="-ml-3 sm:ml-0" onClick={onDismiss}>
-      Dismiss
-    </Button>
-  );
+  const dismiss = onDismiss && <DismissButton onClick={onDismiss} />;
 
   if (failure.kind === "reconnect") {
     return (

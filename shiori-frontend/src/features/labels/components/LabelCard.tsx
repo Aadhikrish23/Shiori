@@ -39,19 +39,22 @@ const LabelCard = ({ label, connections, colors, onEdit, onDelete }: Props) => (
           <Pencil size={16} strokeWidth={1.75} aria-hidden="true" />
           Edit
         </Button>
-        <Button size="sm" variant="danger-outline" aria-label={`Delete ${label.name}`} onClick={() => onDelete(label)}>
+        <Button size="sm" variant="danger-quiet" aria-label={`Delete ${label.name}`} onClick={() => onDelete(label)}>
           <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
           Delete
         </Button>
       </div>
     </div>
 
-    <div className="mt-3 border-t border-line pt-2">
+    <div className="mt-3 border-t border-line pt-3">
       {connections.length > 0 ? (
-        <div className="flex flex-col gap-x-6 sm:flex-row sm:flex-wrap">
-          {connections.map((c) => (
-            <LabelSwitch key={c.id} label={label} connection={c} colorIndex={colors[c.id] ?? 0} />
-          ))}
+        <div>
+          <p className="text-sm text-muted">Apply in these mailboxes</p>
+          <div className="mt-0.5 flex flex-col gap-x-6 sm:flex-row sm:flex-wrap">
+            {connections.map((c) => (
+              <LabelSwitch key={c.id} label={label} connection={c} colorIndex={colors[c.id] ?? 0} />
+            ))}
+          </div>
         </div>
       ) : (
         <p className="py-1 text-sm text-muted">

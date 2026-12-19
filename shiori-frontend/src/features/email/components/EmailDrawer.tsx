@@ -35,6 +35,20 @@ interface Props {
 const Preview = ({ text }: { text: string }) =>
   text ? <p className="whitespace-pre-wrap break-words rounded-control border border-line bg-rail p-3 text-base text-muted">{text}</p> : null;
 
+/**
+ * A sandboxed frame cannot tell its parent how tall its content is, so the height is an estimate from the markup:
+ * about one 26 px line per 60 characters of text, 32 px per block element (they carry margins), 220 px per picture. It
+ * never goes below 40% or above 60% of the screen (a longer message scrolls inside the frame), so a short note is not a
+ * tall empty white box and a long one is not cut off at a scrap.
+ */
+const frameHeight = (html: string) => {
+  const text = html.replace(/<style[\s\S]*?<\/style>/gi, "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  const blocks = (html.match(/<(?:p|div|br|li|tr|h[1-6]|blockquote)\b/gi) ?? []).length;
+  const pictures = (html.match(/<img\b/gi) ?? []).length;
+  const px = Math.ceil(text.length / 60) * 26 + blocks * 32 + pictures * 220 + 48;
+  return `clamp(40vh, ${px}px, 60vh)`;
+};
+
 const Body = ({ email }: { email: EmailListItem }) => {
   const detail = useEmailDetail(email.connectionId, email.externalId);
   const [showImages, setShowImages] = useState(false);
@@ -120,7 +134,8 @@ const Body = ({ email }: { email: EmailListItem }) => {
         sandbox=""
         referrerPolicy="no-referrer"
         srcDoc={buildSrcDoc(body, showImages)}
-        className="h-[60vh] w-full rounded-control border border-line bg-white"
+        style={{ height: frameHeight(body) }}
+        className="w-full rounded-control border border-line bg-white"
       />
     </div>
   );
@@ -152,12 +167,15 @@ const EmailDrawer = ({ email, colorIndex, onClose, onUpdate }: Props) => {
         <div className="flex flex-col gap-4 p-5 pt-3">
           <div className="min-w-0">
             <p className="break-words text-base text-muted">{email.from}</p>
-            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5">
+            {/* The chip is long, so it has its own line; the short facts share the next one and wrap together. */}
+            <div className="mt-2 flex min-w-0 flex-col items-start gap-1.5">
               <ConnectionChip connection={email.connection} colorIndex={colorIndex} />
-              <Badge>{email.category}</Badge>
-              <Badge tone={email.action === "needs_action" ? "warn" : "neutral"}>{ACTION_LABEL[email.action] ?? email.action}</Badge>
-              {email.isArchived && <Badge tone="accent">Archived</Badge>}
-              <span className="text-xs text-muted">{Math.round(email.confidence * 100)}% sure</span>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                <Badge>{email.category}</Badge>
+                <Badge tone={email.action === "needs_action" ? "warn" : "neutral"}>{ACTION_LABEL[email.action] ?? email.action}</Badge>
+                {email.isArchived && <Badge tone="accent">Archived</Badge>}
+                <span className="text-xs text-muted">{Math.round(email.confidence * 100)}% sure</span>
+              </div>
             </div>
           </div>
 

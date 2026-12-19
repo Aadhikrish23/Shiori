@@ -1,9 +1,11 @@
 import { Archive, Mail, Play } from "lucide-react";
 import { useState } from "react";
+import { cn } from "../../../shared/ui/cn";
 import Layout from "../../../shared/ui/layout/Layout";
 import Button from "../../../shared/ui/components/Button";
 import EmptyState from "../../../shared/ui/components/EmptyState";
 import LinkButton from "../../../shared/ui/components/LinkButton";
+import DismissButton from "../../../shared/ui/components/DismissButton";
 import Notice from "../../../shared/ui/components/Notice";
 import SectionHeader from "../../../shared/ui/components/SectionHeader";
 import Skeleton from "../../../shared/ui/components/Skeleton";
@@ -20,6 +22,7 @@ import EmailRow from "../components/EmailRow";
 import JobAnnouncer from "../components/JobAnnouncer";
 import JobProgress from "../components/JobProgress";
 import MailboxStatus from "../components/MailboxStatus";
+import PanelToggle from "../components/PanelToggle";
 import Pagination from "../components/Pagination";
 import ProcessModal from "../components/ProcessModal";
 import { useConnectionSelection } from "../hooks/useConnectionSelection";
@@ -56,6 +59,10 @@ const Emails = () => {
   const stats = useEmailStats(selection.ids, ready);
   const { perform, isBusy } = useMessageActions();
 
+  // Under 640 px the mailbox strip and the filters sit behind two toggles, so the first message is on the first screen.
+  const [panels, setPanels] = useState({ mailboxes: false, filters: false });
+  const phoneOnly = (open: boolean) => (open ? undefined : "max-sm:hidden");
+  const filterCount = [filters.label, filters.action, filters.type].filter(Boolean).length;
   const [processing, setProcessing] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const [opened, setOpened] = useState<EmailListItem | null>(null);
@@ -151,7 +158,7 @@ const Emails = () => {
         subtitle="Everything Shiori has sorted, from all your mailboxes in one list."
         right={
           connectionList.length > 0 ? (
-            <div className="flex flex-wrap gap-2">
+            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
               <Button variant="secondary" onClick={() => setArchiving(true)}>
                 <Archive size={16} strokeWidth={1.75} aria-hidden="true" />
                 Archive noise
@@ -182,11 +189,7 @@ const Emails = () => {
             <Notice
               tone="ok"
               title={`Archived ${archived.archived} ${archived.archived === 1 ? "message" : "messages"}`}
-              action={
-                <Button size="sm" variant="ghost" className="-ml-3 sm:ml-0" onClick={() => setArchived(null)}>
-                  Dismiss
-                </Button>
-              }
+              action={<DismissButton onClick={() => setArchived(null)} />}
             >
               {archived.skipped > 0 ? `${archived.skipped} no longer exist in Gmail and were only marked here.` : "Mailboxes that need a reconnect were left alone."}
             </Notice>
@@ -199,12 +202,33 @@ const Emails = () => {
             </div>
           )}
 
-          <MailboxStatus />
+          <div className="grid grid-cols-2 gap-2 sm:hidden">
+            <PanelToggle
+              controls="emails-panel-mailboxes"
+              open={panels.mailboxes}
+              onToggle={() => setPanels((p) => ({ ...p, mailboxes: !p.mailboxes }))}
+              label="Mailboxes"
+              summary={selection.ids ? `${selection.ids.length} of ${connectionList.length}` : "All"}
+            />
+            <PanelToggle
+              controls="emails-panel-filters"
+              open={panels.filters}
+              onToggle={() => setPanels((p) => ({ ...p, filters: !p.filters }))}
+              label="Filters"
+              summary={filterCount ? `${filterCount} on` : "None"}
+            />
+          </div>
+
+          <div id="emails-panel-mailboxes" className={cn("flex flex-col gap-5", phoneOnly(panels.mailboxes))}>
+            <MailboxStatus />
+            <ConnectionFilter selection={selection} />
+          </div>
 
           <div className="flex flex-col gap-3">
-            <ConnectionFilter selection={selection} />
             <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-              <EmailFilters filters={filters} onChange={update} />
+              <div id="emails-panel-filters" className={cn("w-full sm:w-auto", phoneOnly(panels.filters))}>
+                <EmailFilters filters={filters} onChange={update} />
+              </div>
               <div role="group" aria-label="Totals" className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted">
                 {stats.data && (
                   <>

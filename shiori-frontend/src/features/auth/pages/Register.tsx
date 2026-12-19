@@ -17,6 +17,7 @@ type Field = "email" | "password";
 
 // Same minimum as the server (Backend authService MIN_PASSWORD_LENGTH); the server stays the authority.
 const MIN_PASSWORD = 10;
+const TOO_SHORT = `Password must be at least ${MIN_PASSWORD} characters.`;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const Register = () => {
@@ -36,6 +37,9 @@ const Register = () => {
   const hintId = `${ids}-hint`;
   const messageId = `${ids}-message`;
 
+  // The length rule is already printed under the field as its hint: when it is broken the hint says so, in the same line.
+  const shortPassword = error?.field === "password" && error.message === TOO_SHORT;
+
   const fail = (form: HTMLFormElement, message: string, field?: Field) => {
     setError({ message, field });
     if (field) (form.elements.namedItem(field) as HTMLInputElement | null)?.focus();
@@ -52,7 +56,7 @@ const Register = () => {
     if (!address) return fail(form, "Enter your email address.", "email");
     if (!EMAIL_PATTERN.test(address)) return fail(form, "Enter a valid email address.", "email");
     if (password.length < MIN_PASSWORD) {
-      return fail(form, `Password must be at least ${MIN_PASSWORD} characters.`, "password");
+      return fail(form, TOO_SHORT, "password");
     }
 
     setError(undefined);
@@ -132,7 +136,13 @@ const Register = () => {
             aria-describedby={error?.field === "email" ? messageId : undefined}
           />
         </AuthField>
-        <AuthField label="Password" htmlFor={passwordId} hint={`At least ${MIN_PASSWORD} characters.`} hintId={hintId}>
+        <AuthField
+          label="Password"
+          htmlFor={passwordId}
+          hint={shortPassword ? TOO_SHORT : `At least ${MIN_PASSWORD} characters.`}
+          hintId={hintId}
+          hintInvalid={shortPassword}
+        >
           <PasswordInput
             id={passwordId}
             name="password"
@@ -143,11 +153,11 @@ const Register = () => {
               clearErrorOn("password");
             }}
             aria-invalid={error?.field === "password" || undefined}
-            aria-describedby={error?.field === "password" ? `${hintId} ${messageId}` : hintId}
+            aria-describedby={error?.field === "password" && !shortPassword ? `${hintId} ${messageId}` : hintId}
           />
         </AuthField>
         <div className="-mt-2">
-          <FormMessage id={messageId} message={error?.message} />
+          <FormMessage id={messageId} message={shortPassword ? undefined : error?.message} />
           <Button type="submit" className="mt-2 w-full" loading={submitting}>
             {submitting ? "Creating account" : "Create account"}
           </Button>

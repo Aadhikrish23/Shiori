@@ -17,7 +17,7 @@ const EmailFilters = ({ filters, onChange }: Props) => {
   const names = labels.some((l) => l.name === filters.label) || !filters.label ? labels.map((l) => l.name) : [...labels.map((l) => l.name), filters.label];
 
   return (
-    <div className="grid w-full grid-cols-1 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+    <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
       <label htmlFor="filter-label" className={sr}>
         Label
       </label>

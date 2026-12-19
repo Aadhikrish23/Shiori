@@ -1,6 +1,6 @@
 import { cn } from "./cn";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "danger-outline";
+export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "danger-outline" | "danger-quiet";
 
 const variants: Record<ButtonVariant, string> = {
   primary:
@@ -10,6 +10,10 @@ const variants: Record<ButtonVariant, string> = {
   // A destructive action that is available but not the next step (Remove in a list); the filled danger is for confirming it.
   "danger-outline":
     "bg-surface text-danger border border-line-strong hover:bg-[color-mix(in_srgb,var(--danger)_8%,var(--card))]",
+  // The same action at text weight from 640 px, where the row has the room for it: the outline appears on hover and focus.
+  // Phones keep the outline, because a touch screen has no hover to reveal it.
+  "danger-quiet":
+    "bg-transparent text-danger border border-line-strong hover:border-line-strong hover:bg-[color-mix(in_srgb,var(--danger)_8%,transparent)] sm:border-transparent focus-visible:border-line-strong",
   danger:
     "bg-danger text-danger-ink border border-transparent hover:bg-[color-mix(in_srgb,var(--danger)_86%,var(--text))]",
 };

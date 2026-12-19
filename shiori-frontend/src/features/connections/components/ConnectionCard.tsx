@@ -67,36 +67,14 @@ const ConnectionCard = ({ connection, colorIndex, onRemove, onGone }: Props) => 
   const opening = reconnect.isPending || (reconnect.isSuccess && !reconnectError);
 
   return (
-    <li className="px-5 py-4">
-      {/* On phones the actions always sit under the chip (they used to wrap only when there were two), from 640 px beside it. */}
-      <div className="flex flex-col items-start gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-4">
+    // On phones the card reads top to bottom: the mailbox, its facts, then what you can do (Reconnect first, as the next
+    // step). From 640 px the actions move up beside the chip.
+    <li className="grid gap-3 px-5 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-x-4">
+      <div className="min-w-0 sm:col-start-1 sm:row-start-1">
         <ConnectionChip connection={{ id: connection.id, address: connection.address, provider: connection.provider }} colorIndex={colorIndex} size="md" />
-        <div className="flex flex-wrap items-center gap-2">
-          {needsReconnect && (
-            <Button size="sm" loading={opening} onClick={startReconnect} aria-label={opening ? undefined : `Reconnect ${connection.address}`}>
-              {!opening && <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />}
-              {opening ? "Opening Google" : "Reconnect"}
-            </Button>
-          )}
-          <Button
-            size="sm"
-            variant="danger-outline"
-            aria-label={`Remove ${connection.address}`}
-            onClick={() => onRemove(connection)}
-          >
-            <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
-            Remove
-          </Button>
-        </div>
       </div>
 
-      {reconnectError && (
-        <Notice tone="danger" title="Could not start the reconnect" className="mt-3">
-          Nothing was changed. Try Reconnect again.
-        </Notice>
-      )}
-
-      <dl className="mt-3 grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 text-base">
+      <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 text-base sm:col-span-2 sm:row-start-2">
         <dt className="text-sm text-muted">Status</dt>
         <dd className="min-w-0 py-1">
           {needsReconnect ? (
@@ -134,6 +112,25 @@ const ConnectionCard = ({ connection, colorIndex, onRemove, onGone }: Props) => 
         <dt className="text-sm text-muted">Schedule</dt>
         <ConnectionSchedule connection={connection} onGone={() => onGone(connection)} />
       </dl>
+
+      {reconnectError && (
+        <Notice tone="danger" title="Could not start the reconnect" className="sm:col-span-2">
+          Nothing was changed. Try Reconnect again.
+        </Notice>
+      )}
+
+      <div className="flex flex-wrap gap-2 [&>*]:flex-1 sm:col-start-2 sm:row-start-1 sm:[&>*]:flex-none">
+        {needsReconnect && (
+          <Button size="sm" loading={opening} onClick={startReconnect} aria-label={opening ? undefined : `Reconnect ${connection.address}`}>
+            {!opening && <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />}
+            {opening ? "Opening Google" : "Reconnect"}
+          </Button>
+        )}
+        <Button size="sm" variant="danger-quiet" aria-label={`Remove ${connection.address}`} onClick={() => onRemove(connection)}>
+          <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
+          Remove
+        </Button>
+      </div>
     </li>
   );
 };

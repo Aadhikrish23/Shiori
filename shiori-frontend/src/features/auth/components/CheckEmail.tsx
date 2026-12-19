@@ -56,9 +56,14 @@ const CheckEmail = ({ email, password, displayName, backLabel, onBack }: Props) 
         <Button variant="secondary" className="w-full" onClick={resend} loading={sending}>
           {sending ? "Sending link" : "Resend link"}
         </Button>
-        <Button variant="ghost" className="w-full" onClick={onBack}>
+        {/* A link look (underline, accent), like the "Sign in" and "Create account" links on the form it replaces. */}
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex min-h-11 items-center justify-center rounded-control text-base font-medium text-accent underline underline-offset-4 transition-colors duration-[120ms] ease-out-soft hover:text-[color-mix(in_srgb,var(--accent)_80%,var(--text))]"
+        >
           {backLabel}
-        </Button>
+        </button>
       </div>
     </div>
   );

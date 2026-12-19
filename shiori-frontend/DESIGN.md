@@ -150,6 +150,35 @@ message came from.
 | 6 steel | `#3A5A78` / `#E1EBF3` | `#9CC0DD` / `#1A2C3A` |
 | 7 green | `#2F6B3A` / `#DFF0E2` | `#8FD39B` / `#16301B` |
 
+## Phone-first lists and one pattern per job
+
+- **The list comes first on a phone.** On the Emails screen the first whole message must end inside the first 844 px
+  screen at 390 px (an e2e test measures it). Anything that is about the list but not the list (the per-mailbox run strip,
+  the mailbox filter, the three selects) sits behind two toggles, "Mailboxes" and "Filters", each showing what is chosen
+  inside ("All", "1 of 3", "2 on") so a closed panel never hides the state of the list. From 640 px the panels are always
+  open and the toggles do not exist. Controls that would be hidden are opened by the tests that use them.
+- **One pill pattern for choosing mailboxes**, here and on the dashboard: a checkbox, then the label or chip, in a row that
+  is 44 px tall on phones, one under another below 640 px (a wrapped row of pills becomes a staircase), side by side from
+  640 px. "All mailboxes" and each mailbox use the same row; only the chosen one gets the accent border and tint.
+- **A fixed grid where figures change.** Rows with a percentage or a count (the process window, the run strip) put the
+  figure in its own column with `tabular-nums`, so it never wraps and never moves the label; the bar sits beneath.
+- **Ghost buttons hang out of their container by their own padding** (`-ml-3` under text on phones, `-mr-3` at the right
+  edge from 640 px), so the label lines up with the text and edges around it. `DismissButton` does this for every Notice;
+  "Clear finished" does it by hand. A control that cannot be chosen shows why (an icon and a word) instead of an empty
+  greyed checkbox, which has no contrast in the dark theme.
+- **Actions follow the card's reading order on phones**: the mailbox, its facts, then what can be done, with the next step
+  (Reconnect, filled) first. From 640 px they move up beside the heading. A destructive action that is offered but not the
+  next step ("Remove", "Delete") is `danger-quiet`: text weight on wide screens (outline on hover and focus), outlined on
+  phones, where there is no hover.
+- **A hint is not repeated as an error.** When the rule printed under a field is the thing that was broken, the hint turns
+  into the error in the same line (nothing is said twice and the button does not move). A label that applies to every row
+  ("Apply in these mailboxes") is said once, above the rows.
+- **One focus ring on a field**: the border turns accent (red if the field is invalid) and the outline sits flush against it,
+  never a border and a ring side by side.
+- **Screenshots of a dialog or a drawer are taken viewport-only** (`fullPage: false`), so they show what a person sees; a
+  full-page capture of a fixed layer is not evidence of anything. The phone project runs at `deviceScaleFactor: 1`, because
+  with 2 Chrome lays a sandboxed message frame out at half its size and any capture of the drawer looks clipped.
+
 ## Ban list
 
 Gradient orbs and ambient blurred blobs; cursor glow or any pointer-following effect; particle fields; glassmorphism and
@@ -161,7 +190,7 @@ headings; a modal where an inline notice will do.
 
 ## Components (shared/ui)
 
-Button (primary, secondary, ghost, danger, danger-outline for a destructive action that is offered but not the next step; sm/md; loading), Card/Panel (+ title slot), Badge (neutral, accent, ok, warn,
+Button (primary, secondary, ghost, danger, danger-outline and danger-quiet for a destructive action that is offered but not the next step; sm/md; loading), DismissButton, Card/Panel (+ title slot), Badge (neutral, accent, ok, warn,
 danger), Field (label, hint, error, `aria-describedby`) and Input/Select, ConnectionChip, EmptyState, Dialog (portal,
 focus trap, Esc, `aria-modal`, returns focus), Spinner and Skeleton, Notice (inline) and Toast. Layout: AppShell with skip
 link, Sidebar (rail), top bar, drawer under 768 px, theme toggle (Sun/Moon, `aria-label` states the action).

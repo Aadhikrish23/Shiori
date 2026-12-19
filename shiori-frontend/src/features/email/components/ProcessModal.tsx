@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, Clock } from "lucide-react";
 import { useId, useState } from "react";
 import type { FormEvent } from "react";
 import axios from "axios";
@@ -291,14 +292,21 @@ const ProcessModal = ({ open, onClose, connections, colors }: Props) => {
                 const disabled = needsReconnect || running;
                 return (
                   <li key={c.id} className="flex flex-wrap items-center gap-x-3">
-                    <label className={cn(row, disabled && "cursor-not-allowed opacity-70 hover:bg-transparent")}>
+                    <label className={cn(row, disabled && "cursor-not-allowed hover:bg-transparent")}>
+                      {/* A mailbox that cannot be picked shows why instead of an empty, greyed box (which has no contrast in the dark theme). */}
                       <input
                         type="checkbox"
-                        className={checkbox}
+                        className={disabled ? "sr-only" : checkbox}
                         checked={!disabled && !unpicked.has(c.id)}
                         disabled={disabled}
                         onChange={(e) => toggle(c.id, e.target.checked)}
                       />
+                      {disabled &&
+                        (needsReconnect ? (
+                          <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" className="shrink-0 text-warn" />
+                        ) : (
+                          <Clock size={16} strokeWidth={1.75} aria-hidden="true" className="shrink-0 text-muted" />
+                        ))}
                       <ConnectionChip
                         connection={{ id: c.id, address: c.address, provider: c.provider, status: c.status }}
                         colorIndex={colors[c.id] ?? 0}

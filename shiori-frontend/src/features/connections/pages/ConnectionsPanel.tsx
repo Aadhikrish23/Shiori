@@ -2,6 +2,7 @@ import { Mail } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import Button from "../../../shared/ui/components/Button";
 import EmptyState from "../../../shared/ui/components/EmptyState";
+import DismissButton from "../../../shared/ui/components/DismissButton";
 import Notice from "../../../shared/ui/components/Notice";
 import Skeleton from "../../../shared/ui/components/Skeleton";
 import type { Connection } from "../../../services/connectionService";
@@ -138,7 +139,6 @@ const ConnectionsPanel = () => {
           <h2 id="connections-heading" ref={headingRef} tabIndex={-1} className="text-lg outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
             Connections
           </h2>
-          <p className="mt-0.5 text-sm text-muted">The mailboxes Shiori reads and sorts. Every message shows which one it came from.</p>
         </div>
         {hasConnections && <AddMailboxButton variant="secondary" />}
       </div>
@@ -148,11 +148,7 @@ const ConnectionsPanel = () => {
           tone={content.tone}
           title={content.title}
           className="mb-4"
-          action={
-            <Button size="sm" variant="ghost" className="-ml-3 sm:ml-0" onClick={() => setFlash(null)}>
-              Dismiss
-            </Button>
-          }
+          action={<DismissButton onClick={() => setFlash(null)} />}
         >
           {content.body}
         </Notice>
