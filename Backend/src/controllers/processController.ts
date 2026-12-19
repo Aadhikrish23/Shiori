@@ -7,6 +7,8 @@ import { AuthRequest } from "../types/express";
 
 const NO_MAILBOX = { message: "No connected mailbox" } as const;
 
+const MAX_CONNECTION_IDS = 20;
+
 type Target = { connections: Connection[]; skipped: string[] } | { status: number; body: object };
 
 // The connections a process request applies to: the ones named in `connectionIds` (every one must be
@@ -23,6 +25,9 @@ const resolveTargets = async (req: AuthRequest): Promise<Target> => {
     if (!Array.isArray(requested) || requested.some((id) => typeof id !== "string")) {
       return { status: 400, body: { message: "connectionIds must be a list of ids" } };
     }
+    if (requested.length > MAX_CONNECTION_IDS) {
+      return { status: 400, body: { message: `At most ${MAX_CONNECTION_IDS} connections at a time` } };
+    }
     const unique = [...new Set<string>(requested)];
     const owned = await Promise.all(unique.map((id) => connectionRepo.findOwned(accountId, id)));
     if (owned.some((c) => !c)) return { status: 404, body: NOT_FOUND_BODY };
@@ -31,7 +36,10 @@ const resolveTargets = async (req: AuthRequest): Promise<Target> => {
 
   const connections = chosen.filter((c) => c.status === "active");
   const skipped = chosen.filter((c) => c.status !== "active").map((c) => c.id);
-  if (!connections.length) return { status: 400, body: NO_MAILBOX };
+  if (!connections.length) {
+    // Say which mailboxes were passed over, so the caller can offer "Reconnect".
+    return { status: 400, body: skipped.length ? { ...NO_MAILBOX, skipped } : NO_MAILBOX };
+  }
   return { connections, skipped };
 };
 

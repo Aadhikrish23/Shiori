@@ -184,8 +184,8 @@ test("process-bulk: one job per connection, low priority, and a second bulk run 
   assert.match(queue.jobs[0].id!, /^bulk-/);
   assert.equal(queue.jobs[0].opts.priority, 5);
 
-  // waiting, prioritized and active all count as running
-  for (const state of ["waiting", "prioritized", "active"]) {
+  // waiting, prioritized, active, delayed (retry backoff) and paused all count as running
+  for (const state of ["waiting", "prioritized", "active", "delayed", "paused"]) {
     queue.jobs[0].state = state;
     const again = await c.post("/api/email/process-bulk", { connectionIds: [a.id] });
     assert.equal(again.status, 400, state);
@@ -310,6 +310,28 @@ test("deleting a connection (with the server's hook) clears its queued jobs and 
   assert.deepEqual(queue.jobs.map((j) => j.data.connectionId), [b.id]);
 });
 
+test("process: more than 20 connectionIds is a 400; all-need-reconnect names the skipped ones", async () => {
+  const { c, accountId } = await user();
+  const ids = Array.from({ length: 21 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`);
+  for (const path of ["process-user", "process-custom", "process-bulk"]) {
+    const r = await c.post(`/api/email/${path}`, { connectionIds: ids, startDate: "2026-12-01", endDate: "2026-12-02" });
+    assert.equal(r.status, 400, path);
+    assert.match(r.json.message, /At most 20/);
+  }
+  const twenty = await c.post("/api/email/process-user", { connectionIds: ids.slice(0, 20) });
+  assert.equal(twenty.status, 404, "20 is allowed through to the ownership check");
+
+  const x = await makeConnection(accountId, `${run}-n1@x.test`);
+  const y = await makeConnection(accountId, `${run}-n2@x.test`);
+  await connectionRepo.markNeedsReconnect(x.id);
+  await connectionRepo.markNeedsReconnect(y.id);
+  const named = await c.post("/api/email/process-user", { connectionIds: [x.id, y.id] });
+  assert.equal(named.status, 400);
+  assert.equal(named.json.message, "No connected mailbox");
+  assert.deepEqual([...named.json.skipped].sort(), [x.id, y.id].sort());
+  assert.equal(queue.jobs.length, 0);
+});
+
 // ---------------------------------------------------------------- schedule
 
 test("schedule: GET and PUT work per connection and PUT saves only whitelisted fields", async () => {
@@ -325,7 +347,7 @@ test("schedule: GET and PUT work per connection and PUT saves only whitelisted f
   const put = await c.put(`/api/schedule/${a.id}`, {
     enabled: true,
     type: "daily",
-    intervalMinutes: 15.4,
+    intervalMinutes: 15,
     dailyInterval: 2,
     dailyTime: "08:30",
     // none of these may be writable
@@ -377,4 +399,62 @@ test("schedule: another account's, unknown and malformed connection ids give ide
   // the old account-wide routes are gone
   assert.equal((await mine.c.get("/api/schedule")).status, 404);
   assert.equal((await mine.c.put("/api/schedule", { enabled: true })).status, 404);
+});
+
+test("schedule PUT: out-of-range or wrongly typed values are a 400 and change nothing; valid values save", async () => {
+  const { c, accountId } = await user();
+  const a = await makeConnection(accountId, `${run}-o1@x.test`);
+
+  const bad: Record<string, unknown>[] = [
+    { intervalMinutes: 0 },
+    { intervalMinutes: -5 },
+    { intervalMinutes: 1e9 },
+    { intervalMinutes: 10081 },
+    { intervalMinutes: "abc" },
+    { intervalMinutes: 2.5 },
+    { intervalMinutes: null },
+    { dailyInterval: 0 },
+    { dailyInterval: 366 },
+    { dailyInterval: "1" },
+    { dailyTime: "25:00" },
+    { dailyTime: "9:30" },
+    { dailyTime: "09:60" },
+    { dailyTime: 930 },
+    { type: "weekly" },
+    { type: 5 },
+    { enabled: "yes" },
+    { enabled: 1 },
+    // one bad field spoils the whole request
+    { enabled: true, intervalMinutes: 0 },
+  ];
+  for (const body of bad) {
+    const r = await c.put(`/api/schedule/${a.id}`, body);
+    assert.equal(r.status, 400, JSON.stringify(body));
+    assert.equal(typeof r.json.message, "string");
+  }
+  const untouched = (await connectionRepo.findById(a.id))!;
+  assert.equal(untouched.scheduleEnabled, false);
+  assert.equal(untouched.intervalMinutes, 5);
+
+  for (const body of [[], [1, 2]]) {
+    assert.equal((await c.put(`/api/schedule/${a.id}`, body)).status, 400);
+  }
+
+  const ok = await c.put(`/api/schedule/${a.id}`, {
+    enabled: true,
+    type: "interval",
+    intervalMinutes: 10080,
+    dailyInterval: 365,
+    dailyTime: "23:59",
+    unknownField: "ignored",
+  });
+  assert.equal(ok.status, 200);
+  const saved = (await connectionRepo.findById(a.id))!;
+  assert.equal(saved.intervalMinutes, 10080);
+  assert.equal(saved.dailyInterval, 365);
+  assert.equal(saved.dailyTime, "23:59");
+  assert.equal(saved.scheduleEnabled, true);
+
+  assert.equal((await c.put(`/api/schedule/${a.id}`, { intervalMinutes: 1, dailyInterval: 1, dailyTime: "00:00" })).status, 200);
+  assert.equal((await c.put(`/api/schedule/${a.id}`, {})).status, 200);
 });

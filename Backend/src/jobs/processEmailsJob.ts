@@ -100,6 +100,7 @@ export const processEmailsJob = async (
 
     // A failed batch is remembered (and rethrown once the others settle) instead of vanishing.
     let firstError: unknown;
+    let aborted = false; // set when the stream failed: running batches stop at their next step
     const trackTask = (task: Promise<void>) => {
       runningTasks.add(task);
       task.then(
@@ -117,7 +118,7 @@ export const processEmailsJob = async (
     let totalProcessed = 0;
 
     const announce = async (payload: Record<string, unknown>) => {
-      if (job && !gone) {
+      if (job && !gone && !aborted) {
         await deps.publish("job-progress", { accountId, connectionId, ...payload });
       }
     };
@@ -125,129 +126,138 @@ export const processEmailsJob = async (
     // ============================
     // 🔥 STREAM LOOP
     // ============================
-    for await (const batch of stream) {
-      if (gone || firstError) break;
+    try {
+      for await (const batch of stream) {
+        if (gone || firstError) break;
 
-      let emailsToProcess = batch;
+        let emailsToProcess = batch;
 
-      // 🔥 FILTER PROCESSED (unchanged logic)
-      if (!includeProcessed) {
-        const processedChecks = await Promise.all(
-          batch.map((email) => deps.messageRepo.isProcessed(connectionId, email.externalId)),
-        );
-        emailsToProcess = batch.filter((_, i) => !processedChecks[i]);
-      }
+        // 🔥 FILTER PROCESSED (unchanged logic)
+        if (!includeProcessed) {
+          const processedChecks = await Promise.all(
+            batch.map((email) => deps.messageRepo.isProcessed(connectionId, email.externalId)),
+          );
+          emailsToProcess = batch.filter((_, i) => !processedChecks[i]);
+        }
 
-      if (!emailsToProcess.length) continue;
+        if (!emailsToProcess.length) continue;
 
-      totalFetched += emailsToProcess.length;
+        totalFetched += emailsToProcess.length;
 
-      // 🔥 EMIT FETCHING
-      await announce({ stage: "fetching", fetched: totalFetched });
+        // 🔥 EMIT FETCHING
+        await announce({ stage: "fetching", fetched: totalFetched });
 
-      const task = (async () => {
-        try {
-          console.log("🤖 AI REQUEST", {
-            traceId,
-            size: emailsToProcess.length,
-          });
-
-          const aiResults = await deps.classify({
-            emails: emailsToProcess.map((email) => ({
-              id: email.externalId,
-              subject: email.subject,
-              sender: email.sender,
-              body: email.snippet,
-            })),
-            labels: labels.map((l) => ({
-              name: l.name,
-              tags: l.tags,
-              description: l.description,
-            })),
-          });
-
-          console.log("🤖 AI RESPONSE", {
-            traceId,
-            results: aiResults.length,
-          });
-
-          let localCount = 0;
-
-          for (const aiResult of aiResults) {
-            if (gone) return;
-
-            const email = emailsToProcess.find((e) => e.externalId === aiResult.id);
-            if (!email) continue;
-
-            const cleanLabel = normalizeLabel(aiResult.label);
-            let matchedLabel = labelMap.get(cleanLabel);
-
-            if (!matchedLabel) {
-              matchedLabel =
-                labelMap.get("others") || labelMap.get("promotions");
-              if (!matchedLabel) continue;
-            }
-
-            const labelName = `AI/${matchedLabel.name}`;
-            const labelId = providerLabelMap.get(labelName);
-            if (!labelId) continue;
-
-            await provider.applyLabel(email.externalId, labelId);
-
-            let starred = false;
-            if (aiResult.important) {
-              await messageService.star(connectionId, email.externalId, provider);
-              starred = true;
-            } else if (
-              aiResult.confidence >= 0.7 &&
-              ["promotions", "spam", "updates"].includes(
-                matchedLabel.name.toLowerCase(),
-              )
-            ) {
-              await messageService.archive(connectionId, email.externalId, provider);
-            }
-
-            await deps.messageRepo.markAsProcessed(connectionId, email.externalId, {
-              category: matchedLabel.name,
-              type: aiResult.type || "primary",
-              action: aiResult.action || "info",
-              confidence: aiResult.confidence || 0.6,
-              subject: email.subject,
-              from: email.sender,
-              snippet: email.snippet,
+        const task = (async () => {
+          try {
+            console.log("🤖 AI REQUEST", {
+              traceId,
+              size: emailsToProcess.length,
             });
 
-            // The star above ran before the row existed, so its flag update matched nothing: set it now.
-            if (starred) await deps.messageRepo.setImportant(connectionId, email.externalId, true);
+            const aiResults = await deps.classify({
+              emails: emailsToProcess.map((email) => ({
+                id: email.externalId,
+                subject: email.subject,
+                sender: email.sender,
+                body: email.snippet,
+              })),
+              labels: labels.map((l) => ({
+                name: l.name,
+                tags: l.tags,
+                description: l.description,
+              })),
+            });
 
-            processedCount++;
-            localCount++;
+            console.log("🤖 AI RESPONSE", {
+              traceId,
+              results: aiResults.length,
+            });
+
+            let localCount = 0;
+
+            for (const aiResult of aiResults) {
+              if (gone || aborted) return;
+
+              const email = emailsToProcess.find((e) => e.externalId === aiResult.id);
+              if (!email) continue;
+
+              const cleanLabel = normalizeLabel(aiResult.label);
+              let matchedLabel = labelMap.get(cleanLabel);
+
+              if (!matchedLabel) {
+                matchedLabel =
+                  labelMap.get("others") || labelMap.get("promotions");
+                if (!matchedLabel) continue;
+              }
+
+              const labelName = `AI/${matchedLabel.name}`;
+              const labelId = providerLabelMap.get(labelName);
+              if (!labelId) continue;
+
+              await provider.applyLabel(email.externalId, labelId);
+
+              let starred = false;
+              if (aiResult.important) {
+                await messageService.star(connectionId, email.externalId, provider);
+                starred = true;
+              } else if (
+                aiResult.confidence >= 0.7 &&
+                ["promotions", "spam", "updates"].includes(
+                  matchedLabel.name.toLowerCase(),
+                )
+              ) {
+                await messageService.archive(connectionId, email.externalId, provider);
+              }
+
+              await deps.messageRepo.markAsProcessed(connectionId, email.externalId, {
+                category: matchedLabel.name,
+                type: aiResult.type || "primary",
+                action: aiResult.action || "info",
+                confidence: aiResult.confidence || 0.6,
+                subject: email.subject,
+                from: email.sender,
+                snippet: email.snippet,
+              });
+
+              // The star above ran before the row existed, so its flag update matched nothing: set it now.
+              if (starred) await deps.messageRepo.setImportant(connectionId, email.externalId, true);
+
+              processedCount++;
+              localCount++;
+            }
+
+            totalProcessed += localCount;
+
+            // 🔥 EMIT PROCESSING
+            await announce({
+              stage: "processing",
+              processed: totalProcessed,
+              fetched: totalFetched,
+            });
+          } catch (err) {
+            // The connection was deleted while this batch ran: stop quietly, the rest follows.
+            if (err instanceof OwnerNotFound) {
+              gone = true;
+              return;
+            }
+            throw err;
           }
+        })();
 
-          totalProcessed += localCount;
+        trackTask(task);
 
-          // 🔥 EMIT PROCESSING
-          await announce({
-            stage: "processing",
-            processed: totalProcessed,
-            fetched: totalFetched,
-          });
-        } catch (err) {
-          // The connection was deleted while this batch ran: stop quietly, the rest follows.
-          if (err instanceof OwnerNotFound) {
-            gone = true;
-            return;
-          }
-          throw err;
+        // 🔥 LIMIT CONCURRENCY
+        if (runningTasks.size >= 3) {
+          await Promise.race([...runningTasks].map((t) => t.catch(() => undefined)));
         }
-      })();
-
-      trackTask(task);
-
-      // 🔥 LIMIT CONCURRENCY
-      if (runningTasks.size >= 3) {
-        await Promise.race([...runningTasks].map((t) => t.catch(() => undefined)));
       }
+
+    } catch (streamError) {
+      // The stream failed (a dead grant, say) while batches are still being worked on: let them stop before
+      // the job reports failure and its run lock is released, so nothing writes after the job is over.
+      aborted = true;
+      await settled(runningTasks);
+      throw streamError;
     }
 
     // 🔥 WAIT FOR REMAINING TASKS
@@ -263,18 +273,18 @@ export const processEmailsJob = async (
 
     return { processedCount };
   } catch (err: any) {
-    // The mailbox needs a new login: retrying cannot help, so BullMQ must not retry.
-    if (err instanceof ReconnectRequired) {
-      console.error("⛔ JOB NEEDS RECONNECT", { traceId, connectionId });
-      throw new UnrecoverableError(err.message);
-    }
-
+    // A connection deleted meanwhile settles everything, whatever the failure was.
     if (err instanceof OwnerNotFound) return { processedCount: 0 };
-    // Any other failure on a connection that has been deleted meanwhile is moot.
     try {
       if (!(await deps.findConnection(connectionId))) return { processedCount: 0 };
     } catch {
       /* report the original error */
+    }
+
+    // The mailbox needs a new login: retrying cannot help, so BullMQ must not retry.
+    if (err instanceof ReconnectRequired) {
+      console.error("⛔ JOB NEEDS RECONNECT", { traceId, connectionId });
+      throw new UnrecoverableError(err.message);
     }
 
     console.error("❌ JOB ERROR", {

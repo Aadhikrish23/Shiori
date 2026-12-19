@@ -88,7 +88,17 @@ export async function handleJob(job: Job, overrides: Partial<WorkerDeps> = {}) {
     const isCron =
       job.data.jobId?.startsWith("cron") || job.id?.startsWith("cron");
 
-    await deps.repo.finishRun(connectionId, !!isCron);
+    // Releasing the run lock must never replace the job's own outcome (an UnrecoverableError has to
+    // stay unrecoverable), so a database error here is only logged.
+    try {
+      await deps.repo.finishRun(connectionId, !!isCron);
+    } catch (e) {
+      console.error("❌ finishRun failed", {
+        traceId,
+        connectionId,
+        error: (e as { code?: string; name?: string })?.code ?? (e as Error)?.name,
+      });
+    }
   }
 }
 

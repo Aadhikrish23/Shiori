@@ -286,6 +286,67 @@ test("job: other errors are rethrown unchanged so BullMQ retries them", async ()
   );
 });
 
+test("job: a stream failure waits for running batches before failing, so nothing runs after the job ends", async () => {
+  const account = await setup();
+  const a = await makeConnection(account.id, `${run}-st@x.test`);
+  await makeLabel(account.id, "work");
+
+  const provider = new FakeProvider([[msg("w1"), msg("w2")]], new Error("stream broke"));
+  const h = harness(account.id, a.id, provider, {
+    w1: { label: "work", confidence: 0.4, important: true },
+    w2: { label: "work", confidence: 0.4, important: false },
+  });
+  let classifyDone = false;
+  const realClassify = h.deps.classify!;
+  h.deps.classify = async (input) => {
+    await new Promise((r) => setTimeout(r, 150)); // still in flight when the stream throws
+    const out = await realClassify(input);
+    classifyDone = true;
+    return out;
+  };
+
+  await assert.rejects(h.go(), /stream broke/);
+  assert.equal(classifyDone, true, "the running batch finished before the job reported failure");
+
+  const callsAtEnd = provider.calls.length;
+  const rowsAtEnd = (await rowsOf(a.id)).length;
+  const eventsAtEnd = h.published.length;
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(provider.calls.length, callsAtEnd, "no provider calls after the job ended");
+  assert.equal((await rowsOf(a.id)).length, rowsAtEnd, "no rows written after the job ended");
+  assert.equal(h.published.length, eventsAtEnd, "no events after the job ended");
+});
+
+test("job: a connection deleted before the mailbox said ReconnectRequired ends with 0, not an unrecoverable failure", async () => {
+  const account = await setup();
+  const a = await makeConnection(account.id, `${run}-gr@x.test`);
+  await makeLabel(account.id, "work");
+
+  // gone while the provider was being built
+  const result = await processEmailsJob(
+    { connectionId: a.id, accountId: account.id, traceId: "t" },
+    undefined,
+    {
+      providerFor: async () => {
+        await connectionRepo.remove(account.id, a.id);
+        throw new ReconnectRequired();
+      },
+    },
+  );
+  assert.deepEqual(result, { processedCount: 0 });
+
+  // and while fetching
+  const b = await makeConnection(account.id, `${run}-gr2@x.test`);
+  const stream = new FakeProvider([[msg("g1")]], new ReconnectRequired());
+  const h = harness(account.id, b.id, stream, { g1: { label: "work", confidence: 0.4, important: false } });
+  const realClassify = h.deps.classify!;
+  h.deps.classify = async (input) => {
+    await connectionRepo.remove(account.id, b.id);
+    return realClassify(input);
+  };
+  assert.deepEqual(await h.go(), { processedCount: 0 });
+});
+
 // ---------------------------------------------------------------- message service
 
 test("messageService: star, unstar, archive and unarchive talk to the provider and record the result", async () => {
@@ -364,6 +425,34 @@ test("worker: a cron job releases the lock and stamps the scheduled run time, ev
   const after = (await connectionRepo.findById(a.id))!;
   assert.equal(after.isRunning, false);
   assert.ok(after.lastScheduledRunAt);
+});
+
+test("worker: a failing finishRun never replaces the job's own error", async () => {
+  const account = await setup();
+  const a = await makeConnection(account.id, `${run}-fr@x.test`);
+  const brokenRepo = {
+    recordProcessed: async () => ({ count: 0 }),
+    finishRun: async () => {
+      throw Object.assign(new Error("db down: secret detail"), { code: "P1001" });
+    },
+  } as any;
+
+  // an unrecoverable job stays unrecoverable
+  await assert.rejects(
+    handleJob(fakeJob(`manual-${a.id}-2`, { connectionId: a.id, accountId: account.id }), {
+      repo: brokenRepo,
+      process: async () => {
+        throw new UnrecoverableError("Reconnect required");
+      },
+    }),
+    (e: unknown) => e instanceof UnrecoverableError,
+  );
+  // a successful job still succeeds
+  const ok = await handleJob(fakeJob(`manual-${a.id}-3`, { connectionId: a.id, accountId: account.id }), {
+    repo: brokenRepo,
+    process: async () => ({ processedCount: 0 }),
+  });
+  assert.deepEqual(ok, { processedCount: 0 });
 });
 
 test("worker: a job for a deleted connection completes without error", async () => {

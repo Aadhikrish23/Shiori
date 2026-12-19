@@ -48,8 +48,9 @@ export const setEmailQueue = (fake: EmailQueue | null) => {
 
 // Jobs that have not started. (A job with a priority sits in "prioritized", not "waiting".)
 const PENDING_STATES = ["waiting", "prioritized", "delayed", "paused"];
-// Jobs that count as "still going" for the one-bulk-job-per-connection rule.
-export const LIVE_STATES = ["active", "waiting", "prioritized"];
+// Jobs that count as "still going" for the one-bulk-job-per-connection rule ("delayed" is a job waiting
+// out its retry backoff).
+export const LIVE_STATES = ["active", "waiting", "prioritized", "delayed", "paused"];
 
 // Removes the queued (not yet running) jobs of a connection; returns how many. Active jobs are left to
 // finish: they exit cleanly once they find the connection gone. Never throws.

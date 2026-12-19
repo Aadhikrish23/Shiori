@@ -130,17 +130,22 @@ export const toScheduleView = (c: Connection) => ({
   runningType: c.runningType,
 });
 
+export const isIntBetween = (v: unknown, min: number, max: number): v is number =>
+  typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
+export const DAILY_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
 // Only these fields may be set by the client; run-state fields are server-owned.
 export const scheduleUpdateData = (updates: any): Prisma.ConnectionUpdateInput => {
   const data: Prisma.ConnectionUpdateInput = {};
   if (typeof updates?.enabled === "boolean") data.scheduleEnabled = updates.enabled;
   if (updates?.type === "interval" || updates?.type === "daily")
     data.scheduleType = updates.type as ScheduleType;
-  if (Number.isFinite(updates?.intervalMinutes))
-    data.intervalMinutes = Math.round(updates.intervalMinutes);
-  if (Number.isFinite(updates?.dailyInterval))
-    data.dailyInterval = Math.round(updates.dailyInterval);
-  if (typeof updates?.dailyTime === "string") data.dailyTime = updates.dailyTime;
+  // The routes reject out-of-range values with a 400 first (scheduleService.validateSchedule); these
+  // bounds are the same, so nothing out of range can reach the row by any other path.
+  if (isIntBetween(updates?.intervalMinutes, 1, 10080)) data.intervalMinutes = updates.intervalMinutes;
+  if (isIntBetween(updates?.dailyInterval, 1, 365)) data.dailyInterval = updates.dailyInterval;
+  if (typeof updates?.dailyTime === "string" && DAILY_TIME_RE.test(updates.dailyTime))
+    data.dailyTime = updates.dailyTime;
   return data;
 };
 
