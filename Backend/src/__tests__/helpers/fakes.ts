@@ -178,6 +178,7 @@ export class Client {
   get = (p: string) => this.call("GET", p);
   post = (p: string, b: unknown = {}) => this.call("POST", p, b);
   put = (p: string, b: unknown = {}) => this.call("PUT", p, b);
+  delete = (p: string) => this.call("DELETE", p);
 }
 
 export const listen = async (server: Server) => {

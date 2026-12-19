@@ -5,8 +5,19 @@ import type { MailProvider } from "./providers";
 // Archive / star orchestration for one message of one connection: talk to the mailbox through its
 // provider, then record the result. Callers that already hold the provider (the job) pass it in;
 // everyone else gets one built from the connection.
+type ProviderFactory = (connectionId: string) => Promise<MailProvider>;
+
+// Tests swap in a fake mailbox here; production always uses the real provider.
+let factory: ProviderFactory | null = null;
+export const setProviderFactory = (fake: ProviderFactory | null) => {
+  factory = fake;
+};
+
+export const getProvider = (connectionId: string): Promise<MailProvider> =>
+  (factory ?? providerFor)(connectionId);
+
 const providerOr = (connectionId: string, provider?: MailProvider) =>
-  provider ?? providerFor(connectionId);
+  provider ?? getProvider(connectionId);
 
 export async function star(connectionId: string, externalId: string, provider?: MailProvider) {
   const p = await providerOr(connectionId, provider);

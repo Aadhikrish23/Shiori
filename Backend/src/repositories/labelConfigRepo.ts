@@ -60,6 +60,12 @@ export const setOptOut = async (
   return true;
 };
 
+// 🔹 One label of the account, or null (unknown, foreign and malformed ids look the same)
+export const findOwnedLabel = (accountId: string, id: string): Promise<Label | null> =>
+  isUuid(accountId) && isUuid(id)
+    ? prisma.label.findFirst({ where: { id, accountId } })
+    : Promise.resolve(null);
+
 // 🔹 Create label
 export const createLabel = async (
   accountId: string,

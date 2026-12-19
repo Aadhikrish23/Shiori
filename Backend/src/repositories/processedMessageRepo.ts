@@ -80,8 +80,8 @@ const startOfToday = () => {
 const latest = (...dates: (Date | null | undefined)[]) =>
   dates.reduce<Date | null>((a, b) => (b && (!a || b > a) ? b : a), null);
 
-// Merged over the given connections. Run times come from the connections themselves:
-// the newest of each, and the count of the connection with the newest activity.
+// Merged over the given connections. Run times come from the connections themselves: the newest of
+// each (nulls ignored); the last activity count is the sum of what each connection last processed.
 export const getStats = async (connectionIds: string[]) => {
   const ids = validIds(connectionIds);
   const [totalProcessed, processedToday, lastProcessed, conns] = await Promise.all([
@@ -105,12 +105,6 @@ export const getStats = async (connectionIds: string[]) => {
     }),
   ]);
 
-  const newest = conns.reduce<(typeof conns)[number] | null>(
-    (a, c) =>
-      c.lastProcessedAt && (!a || !a.lastProcessedAt || c.lastProcessedAt > a.lastProcessedAt) ? c : a,
-    null,
-  );
-
   return {
     totalProcessed,
     processedToday,
@@ -119,7 +113,7 @@ export const getStats = async (connectionIds: string[]) => {
     lastRunAt: latest(...conns.map((c) => c.lastScheduledRunAt)),
     lastManualRunAt: latest(...conns.map((c) => c.lastManualRunAt)),
     lastActivityAt: latest(...conns.map((c) => c.lastProcessedAt)),
-    lastActivityCount: newest?.lastProcessedCount || 0,
+    lastActivityCount: conns.reduce((n, c) => n + (c.lastProcessedCount || 0), 0),
   };
 };
 

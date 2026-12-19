@@ -8,11 +8,13 @@ import { errorHandler } from "./middlewares/errorHandler";
 import { createAuthRoutes } from "./routes/authRoutes";
 import { createConnectionRoutes } from "./routes/connectionRoutes";
 import { createProcessRoutes } from "./routes/processRoutes";
+import { createMessageRoutes } from "./routes/emailRoutes";
+import labelConfigRoutes from "./routes/labelConfig.routes";
 import scheduleRoutes from "./routes/schedule.routes";
 import { requireAuth } from "./middlewares/auth.middleware";
 
 export type CreateAppOptions = {
-  // Mount the email, tag and label routers (they load the Gmail and queue code).
+  // Mount the tag router.
   legacyRoutes?: boolean;
   // Per-IP limit on /auth/login and /auth/register. `false` disables it.
   rateLimit?: boolean | { limit: number; windowMs: number };
@@ -70,10 +72,12 @@ export const createApp = (options: CreateAppOptions = {}) => {
   // Job and schedule routes are per connection. They only reach the queue through `getEmailQueue`,
   // which opens Redis on first use, so mounting them is safe in tests.
   app.use("/api/email", requireAuth, createProcessRoutes());
+  // Message routes come after the process routes: both live under /api/email.
+  app.use("/api/email", requireAuth, createMessageRoutes());
+  app.use("/api/labels", requireAuth, labelConfigRoutes);
   app.use("/api/schedule", requireAuth, scheduleRoutes);
 
   if (legacyRoutes) {
-    // Loaded lazily: these modules import the queue and Gmail code.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("./routes").mountLegacyRoutes(app);
   }

@@ -1,14 +1,8 @@
 import type { Express } from "express";
 import { requireAuth } from "../middlewares/auth.middleware";
-import emailRoutes from "./emailRoutes";
 import tagRoutes from "./tag.routes";
-import labelConfigRoutes from "./labelConfig.routes";
 
-// The mailbox-facing routers. They pull in the Gmail/queue code, which later tasks move to
-// connections; keeping them behind this function lets `createApp({ legacyRoutes: false })`
-// run without loading any of it.
+// Routers that do not take a connection and are not needed by the connection tests.
 export const mountLegacyRoutes = (app: Express) => {
-  app.use("/api/email", requireAuth, emailRoutes);
   app.use("/api/tags", requireAuth, tagRoutes);
-  app.use("/api/labels", requireAuth, labelConfigRoutes);
 };

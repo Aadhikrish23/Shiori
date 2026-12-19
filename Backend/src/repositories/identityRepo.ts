@@ -63,6 +63,7 @@ export const createGoogle = async (
     },
   });
 
+// Test-only: the app verifies through verifyWithToken (token + identity in one transaction).
 export const markVerified = (identityId: string) =>
   prisma.loginIdentity.updateMany({
     where: { id: identityId, emailVerifiedAt: null },
@@ -98,6 +99,7 @@ export const createVerificationToken = async (
 // Single use: the usedAt flip is one atomic conditional update, so concurrent callers cannot both win.
 type Db = Pick<typeof prisma, "verificationToken" | "loginIdentity">;
 
+// Test-only: the app consumes tokens through verifyWithToken, which also applies the pending password.
 export const consumeVerificationToken = async (
   raw: string,
   db: Db = prisma,
