@@ -35,9 +35,16 @@ export const hasRemoteImages = (body: string): boolean =>
   new RegExp(String.raw`url\(\s*["']?${REMOTE_URL}`, "i").test(body) ||
   new RegExp(String.raw`\bbackground\s*=\s*["']?${REMOTE_URL}`, "i").test(body);
 
-/** Elements that can navigate the frame, load a document or post data, or hide markup from the checks (`template` content is not part of the tree that is walked). None of them has any use in a message body. */
-const BLOCKED_ELEMENTS = "meta, base, link, iframe, frame, frameset, object, embed, applet, form, script, noscript, template";
-const BLOCKED_TAG_START = /<(?=\/?(?:meta|base|link|iframe|frame|frameset|object|embed|applet|form|script|noscript|template)\b)/gi;
+/**
+ * Elements that can navigate the frame, load a document or post data, hide markup from the checks (`template` content is
+ * not part of the tree that is walked), or put an attribute back after it was stripped: the SVG animation elements
+ * (`<set attributeName="href" to="...">`, `animate`, `animateTransform`, `animateMotion`) can add an `href` to an `<a>` at
+ * run time, which is exactly what stripping `href` was for. None of them has any use in a message body.
+ */
+const BLOCKED_ELEMENTS =
+  "meta, base, link, iframe, frame, frameset, object, embed, applet, form, script, noscript, template, set, animate, animateTransform, animateMotion, animateColor";
+const BLOCKED_TAG_START =
+  /<(?=\/?(?:meta|base|link|iframe|frame|frameset|object|embed|applet|form|script|noscript|template|set|animate|animateTransform|animateMotion|animateColor)\b)/gi;
 
 /** One cleaning pass: parse (inertly), remove, neutralise, serialise, defuse. */
 const cleanOnce = (html: string): string => {
@@ -66,12 +73,13 @@ const escapeText = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "
  * The result is then parsed AGAIN by the iframe, and a serialise-then-parse round trip is not always the identity
  * (mutation XSS: `<math><mtext><table><mglyph><style>...`, `<svg><style>`, `<noscript>`, `<template>`). So the cleaner
  * runs on its own output until a pass changes nothing: the text the frame parses is then exactly the tree that was
- * checked. If that does not settle within a few passes the message is shown as plain text, never as markup.
+ * checked. If that does not settle within a few passes the message is shown as plain text, never as markup. (`clean` is
+ * a seam for the spec that exercises that fallback: no real markup is known that cannot settle.)
  */
-export const stripActiveElements = (body: string): string => {
-  let out = cleanOnce(body);
+export const stripActiveElements = (body: string, clean: (html: string) => string = cleanOnce): string => {
+  let out = clean(body);
   for (let pass = 0; pass < MAX_PASSES; pass++) {
-    const next = cleanOnce(out);
+    const next = clean(out);
     if (next === out) return out;
     out = next;
   }
