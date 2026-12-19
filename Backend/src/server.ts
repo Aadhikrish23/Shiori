@@ -3,34 +3,45 @@ import { createApp } from "./app";
 import { config } from "./config";
 import { connectPostgres } from "./config/postgres";
 import { connectRedis, subClient } from "./config/redis";
-import { initSocket } from "./config/socket";
+import { initSocket, accountRoom } from "./config/socket";
 import { startScheduler } from "./cron/scheduler";
-
-// Queue system
-import "./queue/worker"; // just import to start worker
+import { removeQueuedJobsFor } from "./queue/emailQueue";
+import { startWorker } from "./queue/worker";
+import { setOnConnectionRemoved } from "./services/connectionService";
 
 const PORT = config.port;
 
-const { app } = createApp();
+const { app, sessionMiddleware } = createApp();
 const server = http.createServer(app);
+
+// A deleted connection must not leave queued jobs behind. A job that is already running finishes by
+// itself: it finds the connection gone and ends without writing anything.
+setOnConnectionRemoved(async (connectionId) => {
+  await removeQueuedJobsFor(connectionId);
+});
+
+// Redis messages carry `accountId`; only that account's sockets (room acct:<id>) receive them.
+const relay = (event: "job-progress" | "job-complete") => (message: string) => {
+  try {
+    const data = JSON.parse(message);
+    if (typeof data?.accountId !== "string") return;
+    io.to(accountRoom(data.accountId)).emit(event, data);
+  } catch (err) {
+    console.error("❌ Socket emit error:", err);
+  }
+};
+
+let io: ReturnType<typeof initSocket>;
 
 const startServer = async () => {
   await connectPostgres();
   await connectRedis();
-  const io = initSocket(server);
-  await subClient.subscribe("job-progress", (message) => {
-    try {
-      const data = JSON.parse(message);
-      io.to(data.userId).emit("job-progress", data);
-    } catch (err) {
-      console.error("❌ Socket emit error:", err);
-    }
-  });
+  io = initSocket(server, sessionMiddleware);
+  await subClient.subscribe("job-progress", relay("job-progress"));
+  await subClient.subscribe("job-complete", relay("job-complete"));
 
-  await subClient.subscribe("job-complete", (message) => {
-    const data = JSON.parse(message);
-    io.to(data.userId).emit("job-complete", data);
-  });
+  // Queue worker (opens its own Redis connection)
+  startWorker();
 
   server.listen(PORT, () => {
     console.log(`🚀 Server running on port ${PORT}`);

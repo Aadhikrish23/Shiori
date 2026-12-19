@@ -7,10 +7,12 @@ import { config } from "./config";
 import { errorHandler } from "./middlewares/errorHandler";
 import { createAuthRoutes } from "./routes/authRoutes";
 import { createConnectionRoutes } from "./routes/connectionRoutes";
+import { createProcessRoutes } from "./routes/processRoutes";
+import scheduleRoutes from "./routes/schedule.routes";
 import { requireAuth } from "./middlewares/auth.middleware";
 
 export type CreateAppOptions = {
-  // Mount the email, tag, label and schedule routers (they load the Gmail and queue code).
+  // Mount the email, tag and label routers (they load the Gmail and queue code).
   legacyRoutes?: boolean;
   // Per-IP limit on /auth/login and /auth/register. `false` disables it.
   rateLimit?: boolean | { limit: number; windowMs: number };
@@ -65,6 +67,10 @@ export const createApp = (options: CreateAppOptions = {}) => {
 
   app.use("/api/auth", createAuthRoutes({ limiters }));
   app.use("/api/connections", requireAuth, createConnectionRoutes());
+  // Job and schedule routes are per connection. They only reach the queue through `getEmailQueue`,
+  // which opens Redis on first use, so mounting them is safe in tests.
+  app.use("/api/email", requireAuth, createProcessRoutes());
+  app.use("/api/schedule", requireAuth, scheduleRoutes);
 
   if (legacyRoutes) {
     // Loaded lazily: these modules import the queue and Gmail code.

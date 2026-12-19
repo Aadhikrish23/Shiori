@@ -1,23 +1,24 @@
-import { Response } from "express";
+import { NextFunction, Response } from "express";
 import * as scheduleService from "../services/scheduleService";
-import { AuthRequest } from "../types/express";
+import { NOT_FOUND_BODY, OwnedConnectionRequest } from "../middlewares/ownedConnection";
 
-export const saveSchedule = async (req: AuthRequest, res: Response) => {
-    const userId = req.user?.id;
-  if (!userId) {
-    res.status(401).json({ message: "Unauthorized" });
-    return;
+// Both handlers run after loadOwnedConnection, so the connection is the caller's.
+export const saveSchedule = async (req: OwnedConnectionRequest, res: Response, next: NextFunction) => {
+  try {
+    const saved = await scheduleService.saveSchedule(req.ownedConnection.id, req.body);
+    if (!saved) return res.status(404).json(NOT_FOUND_BODY);
+    res.json({ message: "Schedule saved" });
+  } catch (err) {
+    next(err);
   }
-  await scheduleService.saveSchedule(userId, req.body);
-  res.json({ message: "Schedule saved" });
 };
 
-export const getSchedule = async (req: AuthRequest, res: Response) => {
-    const userId = req.user?.id;
-  if (!userId) {
-    res.status(401).json({ message: "Unauthorized" });
-    return;
+export const getSchedule = async (req: OwnedConnectionRequest, res: Response, next: NextFunction) => {
+  try {
+    const data = await scheduleService.getSchedule(req.ownedConnection.id);
+    if (!data) return res.status(404).json(NOT_FOUND_BODY);
+    res.json(data);
+  } catch (err) {
+    next(err);
   }
-  const data = await scheduleService.getSchedule(userId);
-  res.json(data);
 };

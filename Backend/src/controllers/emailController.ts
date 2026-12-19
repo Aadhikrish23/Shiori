@@ -1,7 +1,5 @@
 import { NextFunction, Request, Response } from "express";
-import { emailQueue } from "../queue/emailQueue";
 import * as emailService from "../services/emailServices";
-import * as profileRepo from "../repositories/profileRepo";
 import * as emailRepo from "../repositories/processedEmailRepo";
 import {
   archiveEmail,
@@ -12,79 +10,6 @@ import {
   unStarEmail,
 } from "../services/gmailService";
 import { AuthRequest } from "../types/express";
-// 🔥 PROCESS DEFAULT (cron/manual trigger)
-export const processUserEmails = async (req: AuthRequest, res: Response) => {
-  const userId = req.user?.id;
-
-  if (!userId) {
-    return res.status(401).json({
-      error: "Unauthorized",
-    });
-  }
-
-  const job = await emailQueue.add("process-user-emails", {
-    userId,
-    jobType: req.user?.plan === "premium" ? "premium" : "free",
-  });
-  await profileRepo.setCurrentJobId(userId, job.id ?? null);
-  res.json({ message: "User job added" });
-};
-
-// 🔥 PROCESS CUSTOM RANGE
-export const processCustomRange = async (
-  req: AuthRequest,
-  res: Response,
-  next: NextFunction,
-) => {
-  try {
-    const userId = req.user?.id;
-    const { startDate, endDate, includeProcessed = false } = req.body;
-
-    if (!userId) {
-      return res.status(401).json({ message: "Unauthorized" });
-    }
-
-    if (!startDate || !endDate) {
-      return res.status(400).json({
-        message: "Missing required fields",
-      });
-    }
-
-    const startTime = new Date(startDate);
-    const endTime = new Date(endDate);
-    const traceId = `trace-${userId}-${Date.now()}`;
-
-    console.log("📥 API REQUEST", {
-      traceId,
-      userId,
-      startDate,
-      endDate,
-      includeProcessed,
-    });
-
-    const job = await emailQueue.add(
-      "process-user-emails",
-      {
-        userId,
-        startTime,
-        endTime,
-        includeProcessed,
-        jobType: req.user?.plan === "premium" ? "premium" : "free",
-        traceId,
-      },
-      {
-        jobId: `manual-${userId}-${Date.now()}`,
-        priority: 2,
-      },
-    );
-    await profileRepo.setCurrentJobId(userId, job.id ?? null);
-    res.json({
-      message: "Custom processing job added",
-    });
-  } catch (err) {
-    next(err);
-  }
-};
 
 // 🔥 STATS
 export const getEmailStatsController = async (
@@ -162,45 +87,6 @@ export const getEmailOverviewController = async (
     next(err);
   }
 };
-export const processBulkEmails = async (req: AuthRequest, res: Response) => {
-  const userId = req.user?.id;
-  const { includeProcessed = false } = req.body;
-
-  if (!userId) {
-    return res.status(401).json({ error: "Unauthorized" });
-  }
-
-  // 🔥 CHECK ACTIVE BULK JOBS
-  const activeJobs = await emailQueue.getJobs(["active", "waiting"]);
-
-  const bulkRunning = activeJobs.filter(
-    (job) => job.data.jobType === "bulk" && job.data.userId === userId,
-  );
-  if (bulkRunning.length >= 1) {
-    return res.status(400).json({
-      message: "Bulk processing already running. Try later.",
-    });
-  }
-
-  // 🔥 ADD BULK JOB
-  const job = await emailQueue.add(
-    "process-user-emails",
-    {
-      userId,
-      includeProcessed,
-      jobType: "bulk", // 🔥 THIS IS THE KEY
-    },
-    {
-      jobId: `bulk-${userId}-${Date.now()}`,
-      priority: 5, // 🔥 LOW priority
-    },
-  );
-  await profileRepo.setCurrentJobId(userId, job.id ?? null);
-  res.json({
-    message: "Bulk processing started",
-  });
-};
-
 export const getSingleEmailController = async (
   req: AuthRequest,
   res: Response,

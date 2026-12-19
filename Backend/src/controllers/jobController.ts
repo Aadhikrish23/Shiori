@@ -1,58 +1,63 @@
-import { Request, Response } from "express";
-import { emailQueue } from "../queue/emailQueue";
-import * as profileRepo from "../repositories/profileRepo";
+import { NextFunction, Response } from "express";
+import { getEmailQueue } from "../queue/emailQueue";
+import * as connectionRepo from "../repositories/connectionRepo";
+import { NOT_FOUND_BODY } from "../middlewares/ownedConnection";
 import { AuthRequest } from "../types/express";
 
-export const getJobStatus = async (req: AuthRequest, res: Response) => {
-  const userId = req.user?.id;
-if (!userId) {
-  res.status(401).json({ message: "Unauthorized" });
-  return;
-}
-  const user = await profileRepo.findById(userId);
+// The state of the latest job of each of the caller's connections that has one.
+export const getJobStatus = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const connections = await connectionRepo.listByAccount(req.user!.id);
+    const queue = getEmailQueue();
 
-  if (!user?.currentJobId) {
-    return res.json({ status: "idle", progress: 0 });
+    const jobs = await Promise.all(
+      connections
+        .filter((c) => c.currentJobId)
+        .map(async (c) => {
+          const job = await queue.getJob(c.currentJobId!);
+          if (!job) return { connectionId: c.id, status: "idle", progress: 0 };
+          return {
+            connectionId: c.id,
+            status: await job.getState(),
+            progress: job.progress ?? 0, // 🔥 IMPORTANT
+          };
+        }),
+    );
+
+    res.json({ jobs });
+  } catch (err) {
+    next(err);
   }
-
-  const job = await emailQueue.getJob(user.currentJobId);
-
-  if (!job) {
-    return res.json({ status: "idle", progress: 0 });
-  }
-
-  const state = await job.getState();
-  console.log("JOB STATUS API:", {
-  jobId: user.currentJobId,
-  progress: job?.progress,
-  state,
-});
-
-  return res.json({
-    status: state,
-    progress: job.progress ?? 0, // 🔥 IMPORTANT
-  });
 };
-export const cancelJob = async (req: AuthRequest, res: Response) => {
-  const userId = req.user?.id;
-  if (!userId) {
-  res.status(401).json({ message: "Unauthorized" });
-  return;
-}
 
-  const user = await profileRepo.findById(userId);
+export const cancelJob = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const connectionId = req.body?.connectionId;
+    const connection =
+      typeof connectionId === "string"
+        ? await connectionRepo.findOwned(req.user!.id, connectionId)
+        : null;
+    if (!connection) return res.status(404).json(NOT_FOUND_BODY);
 
-  if (!user?.currentJobId) {
-    return res.status(400).json({ message: "No active job" });
+    if (!connection.currentJobId) {
+      return res.status(400).json({ message: "No active job" });
+    }
+
+    const job = await getEmailQueue().getJob(connection.currentJobId);
+
+    if (job) {
+      try {
+        await job.remove();
+      } catch {
+        // BullMQ refuses to remove a job a worker holds.
+        return res.status(409).json({ message: "Job is already running and cannot be cancelled" });
+      }
+    }
+
+    await connectionRepo.setCurrentJobId(connection.id, null);
+
+    res.json({ message: "Job cancelled" });
+  } catch (err) {
+    next(err);
   }
-
-  const job = await emailQueue.getJob(user.currentJobId);
-
-  if (job) {
-    await job.remove();
-  }
-
-  await profileRepo.setCurrentJobId(userId, null);
-
-  res.json({ message: "Job cancelled" });
 };
