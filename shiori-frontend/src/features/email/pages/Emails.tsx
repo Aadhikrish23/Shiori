@@ -62,6 +62,7 @@ const Emails = () => {
   // Under 640 px the mailbox strip and the filters sit behind two toggles, so the first message is on the first screen.
   const [panels, setPanels] = useState({ mailboxes: false, filters: false });
   const phoneOnly = (open: boolean) => (open ? undefined : "max-sm:hidden");
+  const needsReconnect = connectionList.filter((c) => c.status === "needs_reconnect").length;
   const filterCount = [filters.label, filters.action, filters.type].filter(Boolean).length;
   const [processing, setProcessing] = useState(false);
   const [archiving, setArchiving] = useState(false);
@@ -209,6 +210,7 @@ const Emails = () => {
               onToggle={() => setPanels((p) => ({ ...p, mailboxes: !p.mailboxes }))}
               label="Mailboxes"
               summary={selection.ids ? `${selection.ids.length} of ${connectionList.length}` : "All"}
+              warning={needsReconnect > 0 ? `${needsReconnect} needs reconnect` : undefined}
             />
             <PanelToggle
               controls="emails-panel-filters"
