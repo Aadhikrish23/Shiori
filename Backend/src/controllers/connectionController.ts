@@ -65,7 +65,8 @@ export const googleCallback = async (req: Request, res: Response) => {
     if ("error" in result) return res.redirect(settingsPage("error", result.error));
     res.redirect(settingsPage("connected", result.connectionId));
   } catch (err) {
-    console.error("Mailbox connect failed:", (err as Error)?.message);
+    // Name and code only: Prisma messages can embed query arguments.
+    console.error("Mailbox connect failed:", { name: (err as Error)?.name, code: (err as { code?: unknown })?.code });
     res.redirect(settingsPage("error", "google_failed"));
   }
 };

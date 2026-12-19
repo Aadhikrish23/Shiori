@@ -6,7 +6,15 @@ import { AlreadyConnected } from "../repositories/connectionRepo";
 import { decrypt, encrypt } from "../utils/crypto";
 
 // The state kept in the session between /start and /callback. A reconnect carries the connection id.
-export type ConnectState = { nonce: string; reconnectId?: string };
+export type ConnectState = { nonce: string; createdAt: number; reconnectId?: string };
+
+// A pending state older than this is refused.
+export const CONNECT_STATE_TTL_MS = 10 * 60 * 1000;
+
+let now: () => number = () => Date.now();
+export const setConnectClock = (fn: (() => number) | null) => {
+  now = fn ?? (() => Date.now());
+};
 
 declare module "express-session" {
   interface SessionData {
@@ -87,6 +95,7 @@ export const startGoogleConnect = async (
   if (reconnectId && !(await connectionRepo.findOwned(accountId, reconnectId))) return null;
   const connectState: ConnectState = {
     nonce: crypto.randomBytes(24).toString("hex"),
+    createdAt: now(),
     ...(reconnectId ? { reconnectId } : {}),
   };
   const url = newOAuthClient().generateAuthUrl({
@@ -99,8 +108,22 @@ export const startGoogleConnect = async (
   return { url, connectState };
 };
 
-const sameNonce = (given: string, expected: string) =>
-  given.length === expected.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected));
+// Compares bytes: equal string lengths can still be different byte lengths (multibyte input), and
+// timingSafeEqual throws on unequal buffers.
+const sameNonce = (given: string, expected: string) => {
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
+
+// A grant we are not going to keep is handed back to Google; failure is ignored and logged by name only.
+const discardGrant = async (refreshToken: string) => {
+  try {
+    await client.revoke(refreshToken);
+  } catch (e) {
+    console.error("Discarding rejected grant failed:", (e as Error)?.name);
+  }
+};
 
 // `expected` is the session's connectState, already removed from the session by the caller.
 // Nothing is exchanged with Google until the state checks out.
@@ -111,6 +134,8 @@ export const completeGoogleConnect = async (
   expected: ConnectState | undefined,
 ): Promise<{ connectionId: string } | { error: ConnectError }> => {
   if (!expected?.nonce || !state || !sameNonce(state, expected.nonce)) return { error: "state" };
+  const age = now() - Number(expected.createdAt);
+  if (!Number.isFinite(age) || age < 0 || age > CONNECT_STATE_TTL_MS) return { error: "state" };
   if (!code) return { error: "google_failed" };
 
   let result: GoogleConnectResult;
@@ -125,6 +150,7 @@ export const completeGoogleConnect = async (
   if (!result.refreshToken) return { error: "no_refresh_token" };
   if (!result.grantedScopes?.includes(GMAIL_SCOPE)) return { error: "missing_scope" };
   if (result.emailVerified !== true || typeof result.email !== "string" || !result.email.trim()) {
+    await discardGrant(result.refreshToken);
     return { error: "email_unverified" };
   }
   const email = result.email.trim().toLowerCase();
@@ -134,7 +160,10 @@ export const completeGoogleConnect = async (
   if (expected.reconnectId) {
     const existing = await connectionRepo.findOwned(accountId, expected.reconnectId);
     if (!existing) return { error: "not_found" };
-    if (existing.address.toLowerCase() !== email) return { error: "address_mismatch" };
+    if (existing.address.toLowerCase() !== email) {
+      await discardGrant(result.refreshToken);
+      return { error: "address_mismatch" };
+    }
     await connectionRepo.updateTokens(existing.id, accessToken, refreshToken);
     await connectionRepo.markActive(existing.id);
     return { connectionId: existing.id };
@@ -149,7 +178,10 @@ export const completeGoogleConnect = async (
     });
     return { connectionId: created.id };
   } catch (e) {
-    if (e instanceof AlreadyConnected) return { error: "already_connected" };
+    if (e instanceof AlreadyConnected) {
+      await discardGrant(result.refreshToken);
+      return { error: "already_connected" };
+    }
     throw e;
   }
 };

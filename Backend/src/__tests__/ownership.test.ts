@@ -15,6 +15,8 @@ import {
   EMAIL_SCOPE,
   setGoogleConnectClient,
   setOnConnectionRemoved,
+  setConnectClock,
+  CONNECT_STATE_TTL_MS,
   type GoogleConnectClient,
   type GoogleConnectResult,
 } from "../services/connectionService";
@@ -43,6 +45,7 @@ after(async () => {
   setMailTransport(null);
   setGoogleConnectClient(null);
   setOnConnectionRemoved(null);
+  setConnectClock(null);
   for (const s of servers) s.close();
   await prisma.account.deleteMany({ where: { identities: { some: { subject: { startsWith: run } } } } });
   await prisma.$disconnect();
@@ -478,3 +481,116 @@ test("delete: a throwing onRemoved hook does not fail the request", async () => 
   assert.equal(await connectionRepo.findOwned(accountId, id), null);
 });
 
+
+// ---------- hardening ----------
+
+test("callback: a multibyte state of the right string length is a state error, not a crash", async () => {
+  const { c } = await signedIn("multibyte");
+  const r = await connect(c, grant("a@x.test"), { state: "é".repeat(48) });
+  assert.equal(r.location, settings("error=state"));
+  assert.deepEqual(stub.calls, []);
+});
+
+test("callback: a state older than ten minutes is refused; just inside the window is accepted", async () => {
+  const { c } = await signedIn("ttl");
+  const t0 = Date.now();
+  try {
+    setConnectClock(() => t0);
+    const start = await c.get("/api/connections/google/start");
+    const state = new URL(start.location).searchParams.get("state")!;
+    setConnectClock(() => t0 + CONNECT_STATE_TTL_MS + 1);
+    stub.next = grant(uniqueEmail("ttl-mb"));
+    const late = await c.get(`/api/connections/google/callback?code=c1&state=${state}`);
+    assert.equal(late.location, settings("error=state"));
+    assert.deepEqual(stub.calls, []);
+
+    setConnectClock(() => t0);
+    const start2 = await c.get("/api/connections/google/start");
+    const state2 = new URL(start2.location).searchParams.get("state")!;
+    setConnectClock(() => t0 + CONNECT_STATE_TTL_MS - 1000);
+    const ok = await c.get(`/api/connections/google/callback?code=c2&state=${state2}`);
+    assert.match(ok.location, /connected=/);
+  } finally {
+    setConnectClock(null);
+  }
+});
+
+test("callback: another session's valid state is refused even when this session has its own pending state", async () => {
+  const a = await signedIn("xs-a");
+  const b = await signedIn("xs-b");
+  const startA = await a.c.get("/api/connections/google/start");
+  const stateA = new URL(startA.location).searchParams.get("state")!;
+  const startB = await b.c.get("/api/connections/google/start");
+  const stateB = new URL(startB.location).searchParams.get("state")!;
+  stub.next = grant(uniqueEmail("xs-mb"));
+
+  const r = await b.c.get(`/api/connections/google/callback?code=c1&state=${stateA}`);
+  assert.equal(r.location, settings("error=state"));
+  assert.deepEqual(stub.calls, []);
+  assert.deepEqual(await connectionRepo.listByAccount(b.accountId), []);
+  // B's own pending state was burned by the failed attempt.
+  const retry = await b.c.get(`/api/connections/google/callback?code=c2&state=${stateB}`);
+  assert.equal(retry.location, settings("error=state"));
+  // A's state still works for A.
+  const okA = await a.c.get(`/api/connections/google/callback?code=c3&state=${stateA}`);
+  assert.match(okA.location, /connected=/);
+});
+
+test("callback: no code (consent denied) -> google_failed and the state is burned", async () => {
+  const { c } = await signedIn("denied");
+  const start = await c.get("/api/connections/google/start");
+  const state = new URL(start.location).searchParams.get("state")!;
+  const denied = await c.get(`/api/connections/google/callback?error=access_denied&state=${state}`);
+  assert.equal(denied.location, settings("error=google_failed"));
+  stub.next = grant(uniqueEmail("denied-mb"));
+  const retry = await c.get(`/api/connections/google/callback?code=c1&state=${state}`);
+  assert.equal(retry.location, settings("error=state"));
+  assert.deepEqual(stub.calls, []);
+});
+
+test("reconnect: the connection deleted mid-flow -> not_found and no connection appears", async () => {
+  const { c, accountId } = await signedIn("recon-gone");
+  const mb = uniqueEmail("recon-gone-mb");
+  const id = connectionIdFrom((await connect(c, grant(mb))).location);
+  const { json } = await c.post(`/api/connections/${id}/reconnect`);
+  const state = new URL(json.url).searchParams.get("state")!;
+  assert.equal((await c.del(`/api/connections/${id}`)).status, 204);
+
+  stub.next = grant(mb);
+  const cb = await c.get(`/api/connections/google/callback?code=c1&state=${state}`);
+  assert.equal(cb.location, settings("error=not_found"));
+  assert.deepEqual(await connectionRepo.listByAccount(accountId), []);
+});
+
+test("a rejected fresh grant is revoked at Google (already_connected, address_mismatch, email_unverified)", async () => {
+  const a = await signedIn("rv-a");
+  const b = await signedIn("rv-b");
+  const mb = uniqueEmail("rv-mb");
+  const id = connectionIdFrom((await connect(a.c, grant(mb))).location);
+
+  // already_connected: the NEW refresh token is revoked, not the stored one; a failing revoke changes nothing.
+  stub.revokeFails = true;
+  const dupe = await connect(b.c, grant(mb, { refreshToken: "dupe-refresh" }));
+  assert.equal(dupe.location, settings("error=already_connected"));
+  assert.deepEqual(stub.revoked, ["dupe-refresh"]);
+  stub.revokeFails = false;
+  assert.equal(decrypt((await connectionRepo.findOwned(a.accountId, id))!.refreshToken), `refresh-${mb}`);
+
+  // address_mismatch
+  const { json } = await a.c.post(`/api/connections/${id}/reconnect`);
+  const state = new URL(json.url).searchParams.get("state")!;
+  stub.next = grant(uniqueEmail("rv-other"), { refreshToken: "mismatch-refresh" });
+  const mm = await a.c.get(`/api/connections/google/callback?code=c1&state=${state}`);
+  assert.equal(mm.location, settings("error=address_mismatch"));
+  assert.deepEqual(stub.revoked, ["dupe-refresh", "mismatch-refresh"]);
+
+  // email_unverified
+  const un = await connect(b.c, grant(uniqueEmail("rv-un"), { refreshToken: "unverified-refresh", emailVerified: false }));
+  assert.equal(un.location, settings("error=email_unverified"));
+  assert.deepEqual(stub.revoked, ["dupe-refresh", "mismatch-refresh", "unverified-refresh"]);
+
+  // a successful connect revokes nothing
+  const before = stub.revoked.length;
+  await connect(b.c, grant(uniqueEmail("rv-ok")));
+  assert.equal(stub.revoked.length, before);
+});
