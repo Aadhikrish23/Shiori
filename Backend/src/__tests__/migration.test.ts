@@ -1,0 +1,184 @@
+import "dotenv/config";
+import { test, after, before } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { Client } from "pg";
+
+// Test 1 inspects the real dev schema after `prisma migrate deploy`.
+// Test 2 replays the init + accounts_connections migrations inside a scratch schema, so it never
+// depends on the old tables still existing in the dev schema.
+
+const migrationsDir = path.join(__dirname, "..", "..", "prisma", "migrations");
+const readMigration = (suffix: string) => {
+  const dir = fs.readdirSync(migrationsDir).find((d) => d.endsWith(suffix));
+  assert.ok(dir, `migration folder *${suffix} must exist`);
+  return fs.readFileSync(path.join(migrationsDir, dir, "migration.sql"), "utf8");
+};
+
+const url = new URL(process.env.DATABASE_URL!);
+const devSchema = url.searchParams.get("schema") ?? "shiori";
+url.searchParams.delete("schema"); // pg does not understand it
+const connectionString = url.toString();
+
+let client: Client;
+before(async () => {
+  client = new Client({ connectionString });
+  await client.connect();
+});
+after(async () => {
+  await client.end();
+});
+
+test("migration: new tables exist, old user_id is gone, provider account is unique", async () => {
+  const tables = await client.query(
+    `select table_name from information_schema.tables where table_schema = $1`,
+    [devSchema],
+  );
+  const names = tables.rows.map((r) => r.table_name);
+  for (const t of [
+    "accounts",
+    "login_identities",
+    "connections",
+    "processed_messages",
+    "label_connections",
+    "verification_tokens",
+  ]) {
+    assert.ok(names.includes(t), `table ${t} should exist`);
+  }
+  assert.ok(!names.includes("profiles"), "profiles should be dropped");
+  assert.ok(!names.includes("processed_emails"), "processed_emails should be renamed");
+
+  const cols = await client.query(
+    `select table_name, column_name, data_type from information_schema.columns
+      where table_schema = $1 and table_name = any($2)`,
+    [devSchema, ["processed_messages", "labels", "connections"]],
+  );
+  const has = (t: string, c: string) => cols.rows.find((r) => r.table_name === t && r.column_name === c);
+  assert.ok(!has("processed_messages", "user_id"), "processed_messages has no user_id");
+  assert.ok(has("processed_messages", "connection_id"));
+  assert.ok(has("labels", "account_id"));
+  for (const t of ["processed_messages", "labels", "connections"]) {
+    assert.equal(has(t, "workspace_id")?.data_type, "uuid", `${t}.workspace_id is uuid`);
+  }
+
+  const idx = await client.query(
+    `select indexdef from pg_indexes where schemaname = $1 and tablename = 'connections'`,
+    [devSchema],
+  );
+  const unique = idx.rows.find(
+    (r) => /UNIQUE/i.test(r.indexdef) && /provider, provider_account_id/.test(r.indexdef),
+  );
+  assert.ok(unique, "connections has a unique index on (provider, provider_account_id)");
+});
+
+test("migration: data section moves one profile into account + identity + connection", async () => {
+  const scratch = `mig_test_${Date.now()}`;
+  const profileId = "11111111-1111-4111-8111-111111111111";
+  const sql = readMigration("_accounts_connections");
+  const init = readMigration("_init");
+
+  await client.query(`create schema "${scratch}"`);
+  try {
+    // A dedicated connection whose search_path is only the scratch schema.
+    const c = new Client({ connectionString });
+    await c.connect();
+    try {
+      await c.query(`set search_path to "${scratch}"`);
+      await c.query(init);
+
+      await c.query(
+        `insert into profiles (id, email, "accessToken", "refreshToken", plan, "scheduleEnabled", "intervalMinutes", "isRunning")
+         values ($1, 'old@gmail.com', 'enc-access', 'enc-refresh', 'premium', true, 15, false)`,
+        [profileId],
+      );
+      for (const m of ["m1", "m2"]) {
+        await c.query(
+          `insert into processed_emails (id, "userId", "messageId", subject, snippet, action, "isImportant", "originalLabels")
+           values (gen_random_uuid(), $1, $2, 'subj', 'enc-snip', 'needs_action', true, array['INBOX','UNREAD'])`,
+          [profileId, m],
+        );
+      }
+      await c.query(
+        `insert into labels (id, "userId", name, tags, description)
+         values (gen_random_uuid(), $1, 'work', array['jira'], 'desc')`,
+        [profileId],
+      );
+
+      await c.query(sql);
+
+      const one = async (q: string) => (await c.query(q)).rows;
+      const accounts = await one(`select * from accounts`);
+      assert.equal(accounts.length, 1);
+      assert.equal(accounts[0].id, profileId);
+      assert.equal(accounts[0].plan, "premium");
+      assert.ok(accounts[0].workspace_id, "account workspace_id is set");
+
+      const idents = await one(`select * from login_identities`);
+      assert.equal(idents.length, 1);
+      assert.equal(idents[0].kind, "google");
+      assert.equal(idents[0].subject, "old@gmail.com");
+      assert.equal(idents[0].account_id, profileId);
+
+      const conns = await one(`select * from connections`);
+      assert.equal(conns.length, 1);
+      assert.equal(conns[0].id, profileId, "connection reuses the old profile id");
+      assert.equal(conns[0].account_id, profileId);
+      assert.equal(conns[0].provider, "gmail");
+      assert.equal(conns[0].address, "old@gmail.com");
+      assert.equal(conns[0].provider_account_id, "old@gmail.com");
+      assert.equal(conns[0].access_token, "enc-access");
+      assert.equal(conns[0].refresh_token, "enc-refresh");
+      assert.equal(conns[0].status, "active");
+      assert.equal(conns[0].schedule_enabled, true);
+      assert.equal(conns[0].interval_minutes, 15);
+
+      const msgs = await one(`select * from processed_messages`);
+      assert.equal(msgs.length, 2);
+      assert.deepEqual(msgs.map((m) => m.external_id).sort(), ["m1", "m2"]);
+      for (const m of msgs) {
+        assert.equal(m.connection_id, profileId);
+        assert.equal(m.is_important, true);
+        assert.deepEqual(m.original_labels, ["INBOX", "UNREAD"]);
+      }
+
+      const labels = await one(`select * from labels`);
+      assert.equal(labels.length, 1);
+      assert.equal(labels[0].account_id, profileId);
+      assert.deepEqual(labels[0].tags, ["jira"]);
+
+      const ws = new Set([
+        accounts[0].workspace_id,
+        idents[0].workspace_id,
+        conns[0].workspace_id,
+        labels[0].workspace_id,
+        ...msgs.map((m) => m.workspace_id),
+      ]);
+      assert.equal(ws.size, 1, "all workspace_id values are equal");
+      assert.ok(!ws.has(null), "none is null");
+
+      const gone = await one(
+        `select to_regclass('profiles') as p, to_regclass('processed_emails') as e`,
+      );
+      assert.equal(gone[0].p, null);
+      assert.equal(gone[0].e, null);
+
+      // Re-running the migration is a no-op.
+      await c.query(sql);
+      for (const [table, n] of [
+        ["accounts", 1],
+        ["login_identities", 1],
+        ["connections", 1],
+        ["processed_messages", 2],
+        ["labels", 1],
+      ] as const) {
+        const r = await one(`select count(*)::int as n from ${table}`);
+        assert.equal(r[0].n, n, `${table} count unchanged after re-run`);
+      }
+    } finally {
+      await c.end();
+    }
+  } finally {
+    await client.query(`drop schema "${scratch}" cascade`);
+  }
+});
