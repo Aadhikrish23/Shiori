@@ -537,6 +537,145 @@ test.describe("message drawer", () => {
     expect(hits).toEqual([]);
   });
 
+  test("a wide message fits the frame: the body uses the whole width and a table is not cut off", async ({ page, expectConsole }) => {
+    expectConsole(BLOCKED_SCRIPT);
+    const state = threeMailboxes();
+    state.emails[0].body =
+      `<div style="font-family:Georgia"><h2>Invoice 2214</h2><p>Hello Asha,</p><p>This is a reminder that invoice 2214 for 412.00 is due on Friday. Please find the details below.</p>` +
+      `<table border="1" cellpadding="6"><tr><td>Design work</td><td>300.00</td></tr><tr><td>Hosting</td><td>112.00</td></tr></table><p>Thank you,<br>Billing</p></div>` +
+      `<table width="640" border="1"><tr><td>A fixed 640 px newsletter table</td><td>second column</td></tr></table><img width="900" alt="wide picture" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">`;
+    await open(page, state);
+    await opener(page, "Invoice 2214 is due Friday").click();
+    const frame = dialog(page).locator("iframe");
+    await expect(frame).toBeVisible();
+    const inner = dialog(page).frameLocator("iframe");
+    await expect(inner.locator("body")).toContainText("Hello Asha");
+    await frameLoaded(page);
+    const box = (await frame.boundingBox())!;
+    const body = await inner.locator("body").evaluate((el) => el.getBoundingClientRect().width);
+    expect(body).toBeGreaterThanOrEqual(box.width * 0.9 - 2);
+    const edges = await inner.locator("html").evaluate((html) =>
+      [...html.querySelectorAll("table, img")].map((el) => {
+        const r = el.getBoundingClientRect();
+        return { what: el.tagName.toLowerCase(), left: r.left, right: r.right, width: html.clientWidth };
+      }),
+    );
+    expect(edges).toHaveLength(3); // the two tables and the picture
+    for (const e of edges) {
+      expect(e.left, e.what).toBeGreaterThanOrEqual(0);
+      expect(e.right, e.what).toBeLessThanOrEqual(e.width + 1);
+    }
+    // nothing scrolls sideways inside the frame
+    expect(await inner.locator("html").evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  });
+
+  /** Parses the srcdoc as the frame will, and reports anything live: active elements, event handlers, link targets; and whether writing it back and parsing again changes it (it must not). */
+  const inspectSrcdoc = async (page: Page) => {
+    const srcdoc = (await dialog(page).locator("iframe").getAttribute("srcdoc")) ?? "";
+    return page.evaluate((html) => {
+      const active = "script, iframe, frame, frameset, object, embed, applet, form, base, link, noscript, meta[http-equiv=refresh]";
+      const live: string[] = [];
+      const walk = (root: Document | DocumentFragment | Element) => {
+        for (const el of root.querySelectorAll("*")) {
+          if (el.matches(active)) live.push(`element ${el.tagName.toLowerCase()}`);
+          for (const a of el.attributes) {
+            const n = a.name.toLowerCase();
+            if (n.startsWith("on") || n === "href" || n.endsWith(":href")) live.push(`${el.tagName.toLowerCase()}[${a.name}]`);
+          }
+          if (el instanceof HTMLTemplateElement) walk(el.content);
+        }
+      };
+      const parseBody = (text: string) => new DOMParser().parseFromString(text, "text/html").body.innerHTML;
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      walk(doc.body);
+      const once = doc.body.innerHTML;
+      return { live, stable: parseBody(`<!doctype html><body>${once}`) === once };
+    }, srcdoc);
+  };
+
+  for (const [name, payload] of [
+    ["MathML mglyph in a table", `<math><mtext><table><mglyph><style><!--</style><img title="--&gt;&lt;/mglyph&gt;&lt;img src=1 onerror=alert(1)&gt;">`],
+    ["an svg style that closes early", `<svg></p><style><a id="</style><img src=1 onerror=alert(1)>">`],
+    ["noscript with an attribute that looks like its end tag", `<noscript><p title="</noscript><img src=x onerror=alert(1)>">`],
+    ["nested noscript", `<noscript><noscript><p title="</noscript></noscript><img src=x onerror=alert(1)>"></noscript>`],
+    ["a template", `<template><img src=x onerror=alert(1)><a href="https://tracker.example/t">t</a></template>`],
+    ["a template inside an svg", `<svg><template><img src=x onerror=alert(1)></template></svg><form><math><mtext></form><form><mglyph><style></math><img src onerror=alert(1)>`],
+  ] as const) {
+    test(`mutation XSS: ${name} leaves nothing live and survives a second parse unchanged`, async ({ page, expectConsole }) => {
+      expectConsole(/violates the following Content Security Policy|Blocked script execution in 'about:srcdoc'/);
+      const hits = await watchTracker(page);
+      const state = threeMailboxes();
+      state.emails[0].body = `<p>Hello</p>${payload}`;
+      await open(page, state);
+      await opener(page, "Invoice 2214 is due Friday").click();
+      await expect(dialog(page).locator("iframe")).toBeVisible();
+      const seen = await inspectSrcdoc(page);
+      expect(seen.live).toEqual([]);
+      expect(seen.stable).toBe(true);
+      await frameLoaded(page);
+      expect(hits).toEqual([]);
+    });
+  }
+
+  for (const [name, style] of [
+    ["a CSS escape in url(", String.raw`background-color:#00aa00;background-image:u\72l(https://tracker.example/a.gif)`],
+    ["image-set(", `background:image-set('https://tracker.example/a.gif' 1x) #00aa00`],
+    ["a comment around url", `background-image:/*url*/ url(https://tracker.example/a.gif);background-color:#00aa00`],
+    ["upper-case URL(", `background:URL(https://tracker.example/a.gif) #00aa00`],
+    ["an escaped @import", String.raw`background-color:#00aa00;font-family:x;behavior:u\72l(x.htc)`],
+  ] as const) {
+    test(`body style with ${name} keeps the colour and loads nothing`, async ({ page, expectConsole }) => {
+      expectConsole(/violates the following Content Security Policy|Blocked script execution in 'about:srcdoc'/);
+      const hits = await watchTracker(page);
+      const state = threeMailboxes();
+      state.emails[0].body = `<body style="${style.replace(/"/g, "&quot;")}"><p>Hello</p></body>`;
+      await open(page, state);
+      await opener(page, "Invoice 2214 is due Friday").click();
+      const body = dialog(page).frameLocator("iframe").locator("body");
+      await expect(body).toContainText("Hello");
+      await expect(body).toHaveCSS("background-color", "rgb(0, 170, 0)");
+      const attr = (await frameDoc(page, (doc) => doc.body.getAttribute("style"))) ?? "";
+      expect(attr).not.toMatch(/url|image|import|behavior|tracker|\\|\/\*/i);
+      await frameLoaded(page);
+      expect(hits).toEqual([]);
+    });
+  }
+
+  test("xlink:href and href on svg and MathML elements are removed everywhere, not only on links", async ({ page, expectConsole }) => {
+    expectConsole(BLOCKED_SCRIPT);
+    const hits = await watchTracker(page);
+    const state = threeMailboxes();
+    state.emails[0].body =
+      `<p>Hello</p><svg width="60" height="20"><a id="sv" xlink:href="https://tracker.example/x"><rect width="60" height="20"/></a>` +
+      `<use xlink:href="https://tracker.example/u"/><image href="https://tracker.example/i"/></svg><math href="https://tracker.example/m"><mi>x</mi></math>`;
+    await open(page, state);
+    await opener(page, "Invoice 2214 is due Friday").click();
+    await expect(dialog(page).frameLocator("iframe").locator("#sv")).toBeAttached();
+    expect((await inspectSrcdoc(page)).live).toEqual([]);
+    await dialog(page).frameLocator("iframe").locator("#sv").click();
+    await frameLoaded(page);
+    expect(hits).toEqual([]);
+  });
+
+  for (const [name, attrs, background, color] of [
+    ["a hash-less six digit hex", `bgcolor="ff0000" text="00ff00"`, "rgb(255, 0, 0)", "rgb(0, 255, 0)"],
+    ["a colour name", `bgcolor="navy" text="white"`, "rgb(0, 0, 128)", "rgb(255, 255, 255)"],
+    ["a word that is not a colour", `bgcolor="bogus" text="notacolor"`, "rgb(255, 255, 255)", "rgb(20, 23, 28)"],
+    ["something that is not a colour at all", `bgcolor="url(x)" text="red;position:fixed"`, "rgb(255, 255, 255)", "rgb(20, 23, 28)"],
+  ] as const) {
+    test(`old body colour attributes: ${name}`, async ({ page, expectConsole }) => {
+      expectConsole(BLOCKED_SCRIPT);
+      const state = threeMailboxes();
+      state.emails[0].body = `<body ${attrs}><p>Hello</p></body>`;
+      await open(page, state);
+      await opener(page, "Invoice 2214 is due Friday").click();
+      const body = dialog(page).frameLocator("iframe").locator("body");
+      await expect(body).toContainText("Hello");
+      await expect(body).toHaveCSS("background-color", background);
+      await expect(body).toHaveCSS("color", color);
+    });
+  }
+
   test("a body with no presentation attributes keeps the reading defaults", async ({ page, expectConsole }) => {
     expectConsole(BLOCKED_SCRIPT);
     await open(page);

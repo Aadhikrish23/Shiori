@@ -35,26 +35,47 @@ export const hasRemoteImages = (body: string): boolean =>
   new RegExp(String.raw`url\(\s*["']?${REMOTE_URL}`, "i").test(body) ||
   new RegExp(String.raw`\bbackground\s*=\s*["']?${REMOTE_URL}`, "i").test(body);
 
-/** Elements that can navigate the frame, load a document or post data. None of them has any use in a message body. */
-const BLOCKED_ELEMENTS = "meta, base, link, iframe, frame, frameset, object, embed, applet, form, script, noscript";
-const BLOCKED_TAG_START = /<(?=\/?(?:meta|base|link|iframe|frame|frameset|object|embed|applet|form|script|noscript)\b)/gi;
+/** Elements that can navigate the frame, load a document or post data, or hide markup from the checks (`template` content is not part of the tree that is walked). None of them has any use in a message body. */
+const BLOCKED_ELEMENTS = "meta, base, link, iframe, frame, frameset, object, embed, applet, form, script, noscript, template";
+const BLOCKED_TAG_START = /<(?=\/?(?:meta|base|link|iframe|frame|frameset|object|embed|applet|form|script|noscript|template)\b)/gi;
 
-/**
- * Takes those elements out of the body. A regex strip alone is not enough: removing `<meta>` from
- * `<me<meta>ta http-equiv="refresh" ...>` leaves a live meta tag behind. So the body is parsed (DOMParser builds an
- * inert document: nothing runs, nothing loads), the elements are removed from the tree, the tree is written back, and
- * any tag start that still names one of them is defused by escaping its `<` until the text stops changing.
- */
-export const stripActiveElements = (body: string): string => {
-  const doc = parse(body);
+/** One cleaning pass: parse (inertly), remove, neutralise, serialise, defuse. */
+const cleanOnce = (html: string): string => {
+  const doc = parse(html);
   doc.querySelectorAll(BLOCKED_ELEMENTS).forEach((el) => el.remove());
   neutraliseLinks(doc);
+  stripNavigationAndHandlers(doc);
   let out = doc.body.innerHTML;
   for (let previous = ""; previous !== out; ) {
     previous = out;
     out = out.replace(BLOCKED_TAG_START, "&lt;");
   }
   return out;
+};
+
+const MAX_PASSES = 6;
+
+const escapeText = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/**
+ * Takes active elements out of the body. A regex strip alone is not enough: removing `<meta>` from
+ * `<me<meta>ta http-equiv="refresh" ...>` leaves a live meta tag behind. So the body is parsed (DOMParser builds an
+ * inert document: nothing runs, nothing loads), the elements are removed from the tree, the tree is written back, and
+ * any tag start that still names one of them is defused by escaping its `<` until the text stops changing.
+ *
+ * The result is then parsed AGAIN by the iframe, and a serialise-then-parse round trip is not always the identity
+ * (mutation XSS: `<math><mtext><table><mglyph><style>...`, `<svg><style>`, `<noscript>`, `<template>`). So the cleaner
+ * runs on its own output until a pass changes nothing: the text the frame parses is then exactly the tree that was
+ * checked. If that does not settle within a few passes the message is shown as plain text, never as markup.
+ */
+export const stripActiveElements = (body: string): string => {
+  let out = cleanOnce(body);
+  for (let pass = 0; pass < MAX_PASSES; pass++) {
+    const next = cleanOnce(out);
+    if (next === out) return out;
+    out = next;
+  }
+  return `<pre>${escapeText(body)}</pre>`;
 };
 
 const parse = (body: string) => new DOMParser().parseFromString(`<!doctype html><body>${body}`, "text/html");
@@ -72,12 +93,36 @@ const neutraliseLinks = (doc: Document) => {
       el.setAttribute("data-href", href);
       if (!el.hasAttribute("title")) el.setAttribute("title", href.length > 300 ? `${href.slice(0, 300)}…` : href);
     }
-    for (const name of ["href", "xlink:href", "target", "ping"]) el.removeAttribute(name);
+    el.removeAttribute("target");
+    el.removeAttribute("ping");
   });
 };
 
-/** Colours in the old `bgcolor` / `text` attributes: a name or a hex value, nothing else. */
-const PLAIN_COLOR = /^(?:#[0-9a-f]{3,8}|[a-z]{3,24})$/i;
+/**
+ * `href` and `xlink:href` are removed from EVERY element, not only links: SVG (`<use>`, `<image>`, `<a>`) and MathML
+ * (`<math href>`) elements carry them too. Inline event handlers (`on*`) go as well: the sandbox already refuses scripts,
+ * but a handler that survives a mutation would be the first thing to run if that ever changed.
+ */
+const stripNavigationAndHandlers = (doc: Document) => {
+  for (const el of doc.body.querySelectorAll("*")) {
+    for (const attr of [...el.attributes]) {
+      const name = attr.name.toLowerCase();
+      if (name === "href" || name.endsWith(":href") || name.startsWith("on")) el.removeAttribute(attr.name);
+    }
+  }
+};
+
+/**
+ * A colour from the old `bgcolor` / `text` attributes: `#rgb`, `#rrggbb`, hash-less `rrggbb` (what old HTML senders write),
+ * or a colour name the browser knows (CSS.supports says so; `bogus` is not one and is dropped).
+ */
+const oldColor = (value: string | null | undefined): string | null => {
+  const v = value?.trim();
+  if (!v) return null;
+  if (/^[0-9a-f]{6}$/i.test(v)) return `#${v}`;
+  if (/^#[0-9a-f]{3,8}$/i.test(v)) return v;
+  return /^[a-z]{3,24}$/i.test(v) && CSS.supports("color", v) ? v : null;
+};
 
 /** The CSS a message's own `<body style>` may keep: looks only, never layout of the frame or anything that loads. */
 const KEPT_PROPERTIES = new Set([
@@ -115,10 +160,10 @@ const SAFE_VALUE_CHARS = /^[\w\s#%.,'"()+\-/]*$/;
 export const bodyStyle = (body: string): string => {
   const source = parse(body).body;
   const declarations: string[] = [];
-  const bgcolor = source.getAttribute("bgcolor")?.trim();
-  if (bgcolor && PLAIN_COLOR.test(bgcolor)) declarations.push(`background-color:${bgcolor}`);
-  const text = source.getAttribute("text")?.trim();
-  if (text && PLAIN_COLOR.test(text)) declarations.push(`color:${text}`);
+  const bgcolor = oldColor(source.getAttribute("bgcolor"));
+  if (bgcolor) declarations.push(`background-color:${bgcolor}`);
+  const text = oldColor(source.getAttribute("text"));
+  if (text) declarations.push(`color:${text}`);
   // `source.style` is the browser's own parse of the attribute, so a value is one value (no smuggled second declaration).
   const style = source.style;
   for (let i = 0; i < style.length; i++) {

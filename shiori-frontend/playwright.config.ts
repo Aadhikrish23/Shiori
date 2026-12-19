@@ -32,7 +32,10 @@ export default defineConfig({
         viewport: { width: 390, height: 844 },
         isMobile: true,
         hasTouch: true,
-        deviceScaleFactor: 2,
+        // 1, not 2: with an emulated device scale factor of 2 Chrome lays the sandboxed message frame out at half its
+        // size (a 349 px frame gets a 174 px viewport; checked: the same page at factor 1 gets 347). A real phone does
+        // not do that, so the emulation would only show a layout nobody sees.
+        deviceScaleFactor: 1,
       },
     },
   ],
