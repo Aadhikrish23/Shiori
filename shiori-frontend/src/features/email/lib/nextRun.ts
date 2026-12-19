@@ -32,7 +32,12 @@ export const nextRun = (connection: Connection, now = new Date()): NextRun => {
   }
 
   const [hour, minute] = s.dailyTime.split(":").map(Number);
-  const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), hour, minute) - SCHEDULER_OFFSET_MIN * MINUTE);
+  // "Today" is the date on the scheduler's clock (UTC+05:30), which is already tomorrow's date in UTC from 18:30 UTC to
+  // midnight: take the date from the shifted instant, then shift the slot back.
+  const onSchedulerClock = new Date(now.getTime() + SCHEDULER_OFFSET_MIN * MINUTE);
+  const today = new Date(
+    Date.UTC(onSchedulerClock.getUTCFullYear(), onSchedulerClock.getUTCMonth(), onSchedulerClock.getUTCDate(), hour, minute) - SCHEDULER_OFFSET_MIN * MINUTE,
+  );
   if (today.getTime() > now.getTime()) return { kind: "at", at: today };
   // Today's time has passed: it already ran today (next is tomorrow's) or it is overdue.
   const ranToday = !!lastRun && lastRun.getTime() >= today.getTime();
