@@ -1,22 +1,36 @@
 import { Worker, Job } from "bullmq";
-import { redisConnection } from "./connection";
+import { getRedisConnection } from "./connection";
+import { EMAIL_QUEUE_NAME } from "./emailQueue";
 import { processEmailsJob } from "../jobs/processEmailsJob";
-import * as profileRepo from "../repositories/profileRepo";
-import { pubClient } from "../config/redis";
+import * as connectionRepo from "../repositories/connectionRepo";
+import { publish } from "./publish";
+import type { Publish } from "./publish";
 
-console.log("🔥 Workers starting...");
+// Collaborators of the worker; tests replace them. Nothing here touches Redis until `startWorker` runs.
+export interface WorkerDeps {
+  process: typeof processEmailsJob;
+  repo: Pick<typeof connectionRepo, "recordProcessed" | "finishRun">;
+  publish: Publish;
+}
+
+const defaultDeps: WorkerDeps = {
+  process: processEmailsJob,
+  repo: connectionRepo,
+  publish: (channel, payload) => publish(channel, payload),
+};
 
 // ==============================
 // 🧠 SHARED HANDLER
 // ==============================
-async function handleJob(job: Job) {
-  const { userId, startTime, endTime, includeProcessed, jobType } = job.data;
+export async function handleJob(job: Job, overrides: Partial<WorkerDeps> = {}) {
+  const deps: WorkerDeps = { ...defaultDeps, ...overrides };
+  const { connectionId, accountId, startTime, endTime, includeProcessed, jobType } = job.data;
   const traceId = job.data.traceId || `trace-${job.id}`;
 
   console.log("⚙️ WORKER START", {
     traceId,
     jobId: job.id,
-    userId,
+    connectionId,
     jobType,
   });
 
@@ -42,9 +56,10 @@ async function handleJob(job: Job) {
   });
 
   try {
-    const result = await processEmailsJob(
+    const result = await deps.process(
       {
-        userId,
+        connectionId,
+        accountId,
         startTime: safeStartTime,
         endTime: safeEndTime,
         includeProcessed,
@@ -59,7 +74,7 @@ async function handleJob(job: Job) {
     });
 
     if (result?.processedCount > 0) {
-      await profileRepo.recordProcessed(userId, result.processedCount);
+      await deps.repo.recordProcessed(connectionId, result.processedCount);
     }
 
     return result;
@@ -67,88 +82,86 @@ async function handleJob(job: Job) {
     console.error("❌ JOB FAILED", {
       traceId,
       error: err.message,
-      stack: err.stack,
     });
     throw err;
   } finally {
     const isCron =
       job.data.jobId?.startsWith("cron") || job.id?.startsWith("cron");
 
-    await profileRepo.finishRun(userId, !!isCron);
+    await deps.repo.finishRun(connectionId, !!isCron);
   }
 }
 
-// ==============================
-// 🚀 SINGLE ROUTER WORKER
-// ==============================
-export const emailWorker = new Worker(
-  "email-processing",
-  async (job) => {
-    console.log("👀 WORKER RECEIVED JOB", {
+// The job router: one queue, one job name.
+export async function routeJob(job: Job, overrides: Partial<WorkerDeps> = {}) {
+  console.log("👀 WORKER RECEIVED JOB", {
+    jobId: job.id,
+    jobType: job.data.jobType,
+  });
+
+  if (job.name !== "process-user-emails") return;
+
+  let jobType = (job.data.jobType || "free").toLowerCase();
+
+  // 🔥 Normalize (prevents mismatch bugs)
+  if (!["free", "premium", "bulk"].includes(jobType)) {
+    console.log("⚠️ UNKNOWN JOB TYPE → defaulting to free", {
       jobId: job.id,
-      jobType: job.data.jobType,
+      received: job.data.jobType,
     });
+    jobType = "free";
+  }
 
-    if (job.name !== "process-user-emails") return;
+  // premium and bulk get their priority from the queue; the handling is the same
+  return await handleJob(job, overrides);
+}
 
-    let jobType = (job.data.jobType || "free").toLowerCase();
-
-    // 🔥 Normalize (prevents mismatch bugs)
-    if (!["free", "premium", "bulk"].includes(jobType)) {
-      console.log("⚠️ UNKNOWN JOB TYPE → defaulting to free", {
-        jobId: job.id,
-        received: job.data.jobType,
-      });
-      jobType = "free";
-    }
-
-    // 🔥 Assign concurrency behavior
-    if (jobType === "premium") {
-      return await handleJob(job); // high priority handled by queue priority
-    }
-
-    if (jobType === "bulk") {
-      return await handleJob(job);
-    }
-
-    // default free
-    return await handleJob(job);
-  },
-  {
-    connection: redisConnection,
+// ==============================
+// 🚀 START (called from server.ts only)
+// ==============================
+export const startWorker = (overrides: Partial<WorkerDeps> & { connection?: any } = {}) => {
+  console.log("🔥 Workers starting...");
+  const { connection, ...deps } = overrides;
+  const worker = new Worker(EMAIL_QUEUE_NAME, (job) => routeJob(job, deps), {
+    connection: connection ?? getRedisConnection(),
     concurrency: 3, // adjust as needed
-  },
-);
+  });
 
-// ==============================
-// 🔥 EVENTS
-// ==============================
-emailWorker.on("completed", async (job) => {
-  try {
-    await pubClient.publish(
-      "job-complete",
-      JSON.stringify({
-        userId: job.data.userId.toString(),
-      }),
-    );
-    console.log("🎉 JOB COMPLETED", {
-      jobId: job.id,
-    });
-  } catch (error) {
-    console.error("❌ Completion emit failed:", error);
-  }
-});
+  const publishNow: Publish = (channel, payload) =>
+    (deps.publish ?? defaultDeps.publish)(channel, payload);
 
-emailWorker.on("failed", async (job, err) => {
-  console.error("❌ Job failed:", err.message);
+  // ==============================
+  // 🔥 EVENTS
+  // ==============================
+  worker.on("error", (err) => console.error("❌ Worker error:", err.message));
 
-  if (job?.data?.userId) {
-    await pubClient.publish(
-      "job-complete",
-      JSON.stringify({
-        userId: job.data.userId.toString(),
-        error: true,
-      }),
-    );
-  }
-});
+  worker.on("completed", async (job) => {
+    try {
+      await publishNow("job-complete", {
+        accountId: job.data.accountId,
+        connectionId: job.data.connectionId,
+      });
+      console.log("🎉 JOB COMPLETED", { jobId: job.id });
+    } catch (error) {
+      console.error("❌ Completion emit failed:", error);
+    }
+  });
+
+  worker.on("failed", async (job, err) => {
+    console.error("❌ Job failed:", err.message);
+
+    if (job?.data?.accountId) {
+      try {
+        await publishNow("job-complete", {
+          accountId: job.data.accountId,
+          connectionId: job.data.connectionId,
+          error: true,
+        });
+      } catch (error) {
+        console.error("❌ Failure emit failed:", error);
+      }
+    }
+  });
+
+  return worker;
+};

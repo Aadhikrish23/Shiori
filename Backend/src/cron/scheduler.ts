@@ -1,33 +1,34 @@
 import cron from "node-cron";
-import * as profileRepo from "../repositories/profileRepo";
-import type { Profile } from "../repositories/profileRepo";
-import { emailQueue } from "../queue/emailQueue";
+import * as connectionRepo from "../repositories/connectionRepo";
+import type { Connection } from "../repositories/connectionRepo";
+import * as accountRepo from "../repositories/accountRepo";
+import { getEmailQueue } from "../queue/emailQueue";
+import type { EmailQueue } from "../queue/emailQueue";
 
-function shouldRun(user: Profile): boolean {
-  if (!user.scheduleEnabled) return false;
+export function shouldRun(connection: Connection, now: Date = new Date()): boolean {
+  if (!connection.scheduleEnabled) return false;
 
-  const now = new Date();
-  const lastRun = user.lastScheduledRunAt
-    ? new Date(user.lastScheduledRunAt)
+  const lastRun = connection.lastScheduledRunAt
+    ? new Date(connection.lastScheduledRunAt)
     : null;
 
   // =========================
   // INTERVAL
   // =========================
-  if (user.scheduleType === "interval") {
+  if (connection.scheduleType === "interval") {
     if (!lastRun) return true;
 
     const diffMinutes =
       (now.getTime() - lastRun.getTime()) / 60000;
 
-    return diffMinutes >= user.intervalMinutes;
+    return diffMinutes >= connection.intervalMinutes;
   }
 
   // =========================
   // DAILY
   // =========================
-  if (user.scheduleType === "daily") {
-    const [hour, minute] = user.dailyTime
+  if (connection.scheduleType === "daily") {
+    const [hour, minute] = connection.dailyTime
       .split(":")
       .map(Number);
 
@@ -60,121 +61,134 @@ function shouldRun(user: Profile): boolean {
       lastRun >= scheduledUTC &&
       sameDay;
 
-    console.log("🧠 DAILY FINAL", {
-      now: now.toISOString(),
-      scheduledUTC: scheduledUTC.toISOString(),
-      lastRun: lastRun?.toISOString(),
-      alreadyRanToday,
-    });
-
     return now >= scheduledUTC && !alreadyRanToday;
   }
 
   return false;
 }
 
-export const startScheduler = () => {
-  cron.schedule("* * * * *", async () => {
-    console.log("⏱️ Scheduler tick", {
-      time: new Date(),
-    });
+// What one tick talks to; tests inject the queue, the clock and the list of connections.
+export interface SchedulerDeps {
+  queue: EmailQueue;
+  now: () => Date;
+  listScheduled: () => Promise<Connection[]>;
+  planOf: (accountId: string) => Promise<"free" | "premium" | null>;
+}
 
-    const users = await profileRepo.listScheduled();
+const STALE_LOCK_MS = 10 * 60 * 1000;
 
-    for (const user of users) {
-      try {
-        // =========================
-        // 🔥 HANDLE RUNNING STATE
-        // =========================
-        if (user.isRunning) {
-          if (user.runningType === "cron") {
-            const lastRun = user.lastScheduledRunAt
-              ? new Date(user.lastScheduledRunAt)
-              : null;
+const defaultPlanOf: SchedulerDeps["planOf"] = async (accountId) =>
+  (await accountRepo.findById(accountId))?.plan ?? null;
 
-            const now = new Date();
+// One pass over the scheduled connections: at most one job per due connection.
+export const runSchedulerTick = async (overrides: Partial<SchedulerDeps> = {}) => {
+  const deps = {
+    queue: overrides.queue ?? getEmailQueue(),
+    now: overrides.now ?? (() => new Date()),
+    listScheduled: overrides.listScheduled ?? connectionRepo.listScheduled,
+    planOf: overrides.planOf ?? defaultPlanOf,
+  };
 
-            // 🔥 stale cron recovery (10 min)
-            if (
-              lastRun &&
-              now.getTime() - lastRun.getTime() >
-                10 * 60 * 1000
-            ) {
-              console.log(
-                "⚠️ RESETTING STALE CRON LOCK",
-                user.id
-              );
+  const connections = await deps.listScheduled();
+  const plans = new Map<string, "free" | "premium" | null>();
 
-              await profileRepo.resetRunLock(user.id);
-            } else {
-              continue;
-            }
+  for (const connection of connections) {
+    try {
+      // A mailbox that needs a new login would only fail the job; skip it until it is reconnected.
+      if (connection.status === "needs_reconnect") continue;
+
+      const now = deps.now();
+
+      // =========================
+      // 🔥 HANDLE RUNNING STATE
+      // =========================
+      if (connection.isRunning) {
+        if (connection.runningType === "cron") {
+          const lastRun = connection.lastScheduledRunAt
+            ? new Date(connection.lastScheduledRunAt)
+            : null;
+
+          // 🔥 stale cron recovery (10 min)
+          if (lastRun && now.getTime() - lastRun.getTime() > STALE_LOCK_MS) {
+            console.log("⚠️ RESETTING STALE CRON LOCK", connection.id);
+
+            await connectionRepo.resetRunLock(connection.id);
           } else {
-            // bulk/manual → do nothing
             continue;
           }
-        }
-
-        if (!shouldRun(user)) continue;
-
-        const now = new Date();
-        const lastRun = user.lastScheduledRunAt ||
-          new Date(now.getTime() - 5 * 60 * 1000);
-
-        const traceId = `cron-traceId-${user.id}-${Date.now()}`;
-
-        console.log("📅 SCHEDULER TRIGGER", {
-          traceId,
-          userId: user.id,
-          email: user.email,
-          lastRun,
-          now,
-        });
-
-        // =========================
-        // 🔒 ATOMIC LOCK
-        // =========================
-        const claimed = await profileRepo.claimCronRun(user.id);
-
-        if (!claimed) {
-          console.log("⛔ SKIPPED (race condition)", {
-            userId: user.id,
-          });
+        } else {
+          // bulk/manual → do nothing
           continue;
         }
+      }
 
-        await emailQueue.add(
+      if (!shouldRun(connection, now)) continue;
+
+      const lastRun =
+        connection.lastScheduledRunAt || new Date(now.getTime() - 5 * 60 * 1000);
+
+      const traceId = `cron-traceId-${connection.id}-${now.getTime()}`;
+
+      // =========================
+      // 🔒 ATOMIC LOCK
+      // =========================
+      const claimed = await connectionRepo.claimCronRun(connection.id);
+
+      if (!claimed) {
+        console.log("⛔ SKIPPED (race condition)", {
+          connectionId: connection.id,
+        });
+        continue;
+      }
+
+      try {
+        if (!plans.has(connection.accountId)) {
+          plans.set(connection.accountId, await deps.planOf(connection.accountId));
+        }
+        const plan = plans.get(connection.accountId);
+
+        await deps.queue.add(
           "process-user-emails",
           {
-            userId: user.id,
+            connectionId: connection.id,
+            accountId: connection.accountId,
             startTime: lastRun,
             endTime: now,
-            jobType:
-              user.plan === "premium" ? "premium" : "free",
+            jobType: plan === "premium" ? "premium" : "free",
             traceId,
           },
           {
-            jobId: `cron-${user.id}-${Date.now()}`,
+            jobId: `cron-${connection.id}-${now.getTime()}`,
             priority: 1,
-          }
+          },
         );
-
-        console.log("📤 SCHEDULER QUEUED", {
-          traceId,
-          userId: user.id,
-        });
-
-        // =========================
-        // 🔥 OPTIONAL SAFETY UPDATE
-        // =========================
-        // (prevents duplicate if worker crashes early)
-        await profileRepo.touchScheduledRun(user.id, now);
-
-      } catch (err: any) {
-        console.error("❌ Scheduler error", {
-          error: err.message,
-        });
+      } catch (err) {
+        // Nothing was queued: give the lock back so the next tick can try again.
+        await connectionRepo.resetRunLock(connection.id);
+        throw err;
       }
+
+      console.log("📤 SCHEDULER QUEUED", {
+        traceId,
+        connectionId: connection.id,
+      });
+
+      // =========================
+      // 🔥 OPTIONAL SAFETY UPDATE
+      // =========================
+      // (prevents duplicate if worker crashes early)
+      await connectionRepo.touchScheduledRun(connection.id, now);
+
+    } catch (err: any) {
+      console.error("❌ Scheduler error", {
+        connectionId: connection.id,
+        error: err.message,
+      });
     }
-  });
+  }
 };
+
+export const startScheduler = () =>
+  cron.schedule("* * * * *", () => {
+    runSchedulerTick().catch((err) => console.error("❌ Scheduler tick failed:", err.message));
+  });
