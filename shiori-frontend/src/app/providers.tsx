@@ -2,12 +2,17 @@ import { useEffect } from "react";
 import { useAuth } from "../features/auth/hooks/useAuth";
 import { useThemeStore } from "../store/themeStore";
 import { socket, initSocketListeners } from "../services/socket";
+import Spinner from "../shared/ui/components/Spinner";
+import { ToastProvider } from "../shared/ui/components/Toast";
+
 const Providers = ({ children }: { children: React.ReactNode }) => {
   const { fetchUser, loading, user } = useAuth();
   const { theme } = useThemeStore();
 
   useEffect(() => {
     fetchUser();
+    // fetchUser is recreated on every render; this must run once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -26,10 +31,14 @@ const Providers = ({ children }: { children: React.ReactNode }) => {
   }, [theme]);
 
   if (loading) {
-    return <div className="p-6 text-gray-500">Loading app...</div>;
+    return (
+      <div className="p-6">
+        <Spinner className="text-muted" label="Loading Shiori" />
+      </div>
+    );
   }
 
-  return <>{children}</>;
+  return <ToastProvider>{children}</ToastProvider>;
 };
 
 export default Providers;

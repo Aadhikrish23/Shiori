@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 
 import Login from "../features/auth/pages/Login";
@@ -9,12 +10,27 @@ import Settings from "../features/settings/pages/Settings";
 
 import ProtectedRoute from "../features/auth/components/ProtectedRoute";
 
+// Component gallery for development only; the constant folds to null in production builds.
+const UiGallery = import.meta.env.DEV ? lazy(() => import("../features/dev/UiGallery")) : null;
+
 const AppRouter = () => {
   return (
     <BrowserRouter>
       <Routes>
         <Route path="/auth/login" element={<Login />} />
         <Route path="/" element={<Login />} />
+        {UiGallery && (
+          <Route
+            path="/dev/ui"
+            element={
+              <ProtectedRoute>
+                <Suspense fallback={null}>
+                  <UiGallery />
+                </Suspense>
+              </ProtectedRoute>
+            }
+          />
+        )}
 
         <Route
           path="/dashboard"

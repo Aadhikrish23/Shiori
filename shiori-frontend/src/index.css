@@ -1,35 +1,283 @@
 @import "tailwindcss";
+@import "@fontsource-variable/hanken-grotesk";
+@import "@fontsource-variable/source-serif-4";
 
-/* LIGHT THEME */
+/*
+  Shiori design tokens. The rules behind these values (contrast ratios, motion, voice) are in DESIGN.md.
+  Light is :root, dark is .dark on <html>. Tailwind 4 reads its theme from here, not from tailwind.config.ts.
+*/
+
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  --bg: #f8fafc;
-  --card: #ffffff;
-  --text: #0f172a;
-  --muted: #64748b;
-  --border: #e2e8f0;
+  color-scheme: light;
 
-  --accent: #3b82f6;
-  --accent-soft: rgba(59, 130, 246, 0.1);
+  --bg: #f3f4f7;
+  --card: #ffffff;
+  --rail: #e8eaef;
+  --text: #14171c;
+  --muted: #4a5260;
+  --faint: #5f6775;
+  --border: #d5d9e0;
+  --border-strong: #7c8492;
+
+  --accent: #0b6b62;
+  --accent-ink: #ffffff;
+  --accent-soft: #ddefec;
+
+  --danger: #b42318;
+  --danger-ink: #ffffff;
+  --danger-soft: #fbe4e1;
+  --warn: #8a5200;
+  --warn-soft: #f9ead2;
+  --ok: #17703d;
+  --ok-soft: #dcf0e4;
+
+  --shadow-float: 0 8px 24px rgb(20 23 28 / 0.14);
+  --scrim: rgb(20 23 28 / 0.45);
+
+  /* connection chips: ink / tint pairs, chosen by a stable hash of the connection id */
+  --conn-0-ink: #0b6b62; --conn-0-tint: #ddefec;
+  --conn-1-ink: #1d4f91; --conn-1-tint: #dee9f8;
+  --conn-2-ink: #8a4b00; --conn-2-tint: #f8e8d2;
+  --conn-3-ink: #8b2f6b; --conn-3-tint: #f6e0ee;
+  --conn-4-ink: #4a5d12; --conn-4-tint: #e8efd3;
+  --conn-5-ink: #9a2a2a; --conn-5-tint: #f8dede;
+  --conn-6-ink: #3a5a78; --conn-6-tint: #e1ebf3;
+  --conn-7-ink: #2f6b3a; --conn-7-tint: #dff0e2;
 }
 
 .dark {
-  --bg: #020617;
-  --card: #0f172a;
-  --text: #e2e8f0;
-  --muted: #94a3b8;
-  --border: #1e293b;
+  color-scheme: dark;
 
-  --accent: #3b82f6;
-  --accent-soft: rgba(59, 130, 246, 0.15);
+  --bg: #0f1216;
+  --card: #171b21;
+  --rail: #0b0d10;
+  --text: #e8ebef;
+  --muted: #a3abb8;
+  --faint: #8a93a1;
+  --border: #2b323c;
+  --border-strong: #6b7584;
+
+  --accent: #4cc2ae;
+  --accent-ink: #06201c;
+  --accent-soft: #14312d;
+
+  --danger: #f97066;
+  --danger-ink: #2b0b08;
+  --danger-soft: #3a1714;
+  --warn: #f2b34b;
+  --warn-soft: #3a2a12;
+  --ok: #5cc98a;
+  --ok-soft: #123222;
+
+  --shadow-float: 0 8px 24px rgb(0 0 0 / 0.5);
+  --scrim: rgb(0 0 0 / 0.6);
+
+  --conn-0-ink: #6ed6c3; --conn-0-tint: #14312d;
+  --conn-1-ink: #8db8f0; --conn-1-tint: #16283f;
+  --conn-2-ink: #f0b26a; --conn-2-tint: #3a2a12;
+  --conn-3-ink: #efa0d2; --conn-3-tint: #3d1d32;
+  --conn-4-ink: #b9d56b; --conn-4-tint: #2b3411;
+  --conn-5-ink: #f29b9b; --conn-5-tint: #3d1a1a;
+  --conn-6-ink: #9cc0dd; --conn-6-tint: #1a2c3a;
+  --conn-7-ink: #8fd39b; --conn-7-tint: #16301b;
 }
 
-/* APPLY */
-body {
-  background: var(--bg);
-  color: var(--text);
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--card);
+  --color-rail: var(--rail);
+  --color-ink: var(--text);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-danger: var(--danger);
+  --color-danger-ink: var(--danger-ink);
+  --color-danger-soft: var(--danger-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+
+  --font-sans: "Hanken Grotesk Variable", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --font-serif: "Source Serif 4 Variable", ui-serif, Georgia, serif;
+
+  --radius-control: 6px;
+  --radius-panel: 10px;
+
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 0.875rem;
+  --text-base--line-height: 1.375rem;
+  --text-md: 1rem;
+  --text-md--line-height: 1.5rem;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.625rem;
+  --text-xl: 1.375rem;
+  --text-xl--line-height: 1.875rem;
+  --text-2xl: 1.75rem;
+  --text-2xl--line-height: 2.25rem;
+
+  --ease-out-soft: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-/* EMAIL BODY FIX */
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    font-size: 16px;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 0.875rem;
+    line-height: 1.375rem;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2 {
+    font-family: var(--font-serif);
+    font-weight: 600;
+    text-wrap: balance;
+  }
+
+  h3,
+  h4 {
+    font-weight: 600;
+    text-wrap: balance;
+  }
+
+  a {
+    text-underline-offset: 3px;
+  }
+
+  button,
+  [role="button"],
+  summary,
+  label[for] {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  ::selection {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+
+  input,
+  textarea {
+    caret-color: var(--accent);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  /* quiet, themed scrollbars (thin, no custom behaviour) */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+}
+
+/* ---------- motion ---------- */
+
+@keyframes shiori-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes shiori-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes shiori-slide-in {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes shiori-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.motion-rise {
+  animation: shiori-rise 200ms var(--ease-out-soft) both;
+}
+
+.motion-fade {
+  animation: shiori-fade 160ms var(--ease-out-soft) both;
+}
+
+.motion-slide-in {
+  animation: shiori-slide-in 220ms var(--ease-out-soft) both;
+}
+
+.skeleton {
+  background: var(--border);
+  border-radius: var(--radius-control);
+  animation: shiori-pulse 1.6s ease-in-out infinite;
+}
+
+/* Kept for existing pages that still use them; both now only fade a short distance. */
+.animate-fadeIn {
+  animation: shiori-rise 160ms var(--ease-out-soft) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .skeleton {
+    animation: none;
+    opacity: 0.7;
+  }
+}
+
+/* ---------- message body (rendered mail HTML) ---------- */
+
 .email-body {
   max-width: 100%;
   overflow-x: auto;
@@ -48,66 +296,24 @@ body {
   word-break: break-word;
 }
 
+/* ---------- native select used by the current email filters ---------- */
+
 .filter-select {
   background: var(--card);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   color: var(--text);
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   font-size: 14px;
-  outline: none;
-  transition: all 0.2s ease;
   min-width: 140px;
+  transition: border-color 120ms var(--ease-out-soft);
 }
 
 .filter-select:hover {
-  border-color: rgba(59, 130, 246, 0.4);
+  border-color: var(--text);
 }
 
-.filter-select:focus {
-  border-color: #3b82f6;
-  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
-}
-@keyframes gradientMove {
-  0% { background-position: 0% 50% }
-  50% { background-position: 100% 50% }
-  100% { background-position: 0% 50% }
-}
-
-.animate-gradient {
-  background-size: 200% 200%;
-  animation: gradientMove 12s ease infinite;
-}
-body {
-  background:var(--bg);
-}
-
-* {
-  transition: all 0.2s ease;
-}
-
-.shimmer {
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(255,255,255,0.15),
-    transparent
-  );
-  animation: shimmerMove 1.4s infinite;
-}
-
-@keyframes shimmerMove {
-  0% { transform: translateX(-100%) }
-  100% { transform: translateX(100%) }
-}
-@keyframes fadeIn {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-.animate-fadeIn {
-  animation: fadeIn 0.2s ease;
-}
+/* ---------- react-clock (time picker) ---------- */
 
 .react-clock {
   background: transparent;
@@ -124,9 +330,9 @@ body {
 }
 
 .react-clock__hand__body {
-  background-color: #3b82f6;
+  background-color: var(--accent);
 }
 
 .react-clock__second-hand {
-  display: none; /* cleaner */
+  display: none;
 }

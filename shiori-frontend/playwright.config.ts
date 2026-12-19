@@ -1,0 +1,39 @@
+import { defineConfig } from "@playwright/test";
+
+// UI tests run against the Vite dev server with the API and socket mocked (e2e/helpers/mockApi.ts),
+// in the installed Google Chrome (no browser download).
+export default defineConfig({
+  testDir: "./e2e",
+  outputDir: "./test-results",
+  fullyParallel: true,
+  reporter: [["list"], ["html", { open: "never", outputFolder: "playwright-report" }]],
+  use: {
+    baseURL: "http://localhost:5173",
+    trace: "retain-on-failure",
+  },
+  webServer: {
+    command: "npm run dev -- --port 5173",
+    url: "http://localhost:5173",
+    reuseExistingServer: true,
+    env: {
+      VITE_API_BASE_URL: "http://localhost:3000/api",
+      VITE_SOCKET_URL: "http://localhost:3000",
+    },
+  },
+  projects: [
+    {
+      name: "chrome-desktop",
+      use: { channel: "chrome", viewport: { width: 1440, height: 900 } },
+    },
+    {
+      name: "chrome-phone",
+      use: {
+        channel: "chrome",
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+        deviceScaleFactor: 2,
+      },
+    },
+  ],
+});

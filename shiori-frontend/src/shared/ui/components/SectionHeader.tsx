@@ -1,19 +1,19 @@
-import { motion } from "framer-motion";
+import type { ReactNode } from "react";
 
-const SectionHeader = ({ title, subtitle, right }: any) => (
-  <div className="flex items-end justify-between mb-4">
-    <div>
-      <motion.h2
-        initial={{ opacity: 0, y: 6 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="text-xl font-semibold text-[var(--text)] relative"
-      >
-        {title}
-        <span className="absolute -bottom-1 left-0 w-8 h-[2px] bg-[var(--accent)] rounded-full" />
-      </motion.h2>
-      {subtitle && (
-        <p className="text-sm text-[var(--muted)] mt-1">{subtitle}</p>
-      )}
+interface Props {
+  title: string;
+  subtitle?: string;
+  right?: ReactNode;
+  /** Heading level. Use "h1" for the page title. */
+  as?: "h1" | "h2";
+}
+
+/** Page or section title with an optional line of context and controls on the right. */
+const SectionHeader = ({ title, subtitle, right, as: Heading = "h2" }: Props) => (
+  <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+    <div className="min-w-0">
+      <Heading className="text-xl text-ink">{title}</Heading>
+      {subtitle && <p className="mt-1 text-base text-muted">{subtitle}</p>}
     </div>
     {right}
   </div>

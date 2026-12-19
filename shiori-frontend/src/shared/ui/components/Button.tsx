@@ -1,47 +1,58 @@
-interface Props {
-  children: React.ReactNode;
-  onClick?: () => void;
-  variant?: "primary" | "secondary" | "danger" | "ghost";
+import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { cn } from "../cn";
+import Spinner from "./Spinner";
+
+type Variant = "primary" | "secondary" | "ghost" | "danger";
+
+interface Props extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> {
+  children: ReactNode;
+  variant?: Variant;
   size?: "sm" | "md";
-  disabled?: boolean;
-  className?: string;
+  /** Shows a spinner, sets aria-busy and blocks clicks. Keep the label: say what is happening in it. */
+  loading?: boolean;
 }
+
+const variants: Record<Variant, string> = {
+  primary:
+    "bg-accent text-accent-ink border border-transparent hover:bg-[color-mix(in_srgb,var(--accent)_86%,var(--text))]",
+  secondary: "bg-surface text-ink border border-line-strong hover:bg-[color-mix(in_srgb,var(--text)_6%,var(--card))]",
+  ghost: "bg-transparent text-ink border border-transparent hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)]",
+  danger:
+    "bg-danger text-danger-ink border border-transparent hover:bg-[color-mix(in_srgb,var(--danger)_86%,var(--text))]",
+};
+
+const sizes = {
+  sm: "h-9 px-3 text-sm md:h-8",
+  md: "h-11 px-4 text-base md:h-9",
+};
 
 const Button = ({
   children,
-  onClick,
   variant = "primary",
   size = "md",
+  loading = false,
   disabled,
-  className = "",
-}: Props) => {
-  const base =
-    "px-4 py-2.5 rounded-lg text-sm font-medium transition shadow-sm";
-
-  const styles = {
-    primary:
-      "bg-blue-600 hover:bg-blue-500 hover:shadow-[0_0_20px_rgba(59,130,246,0.5)]",
-    secondary: "bg-purple-600 hover:bg-purple-500 hover:shadow-[0_0_20px_rgba(59,130,246,0.5)",
-    danger: "bg-red-500 hover:bg-red-400",
-    ghost:
-      "bg-gray-200 text-gray-800 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600",
-  };
-  const sizes = {
-    sm: "px-3 py-1.5 text-xs",
-    md: "px-4 py-2.5 text-sm",
-  };
-
-  return (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      className={`${base} ${sizes[size]} ${styles[variant]} ${
-        disabled ? "opacity-50 cursor-not-allowed" : ""
-      } ${className}`}
-    >
-      {children}
-    </button>
-  );
-};
+  className,
+  type = "button",
+  ...rest
+}: Props) => (
+  <button
+    type={type}
+    disabled={disabled || loading}
+    aria-busy={loading || undefined}
+    className={cn(
+      "inline-flex items-center justify-center gap-2 rounded-control font-medium whitespace-nowrap select-none",
+      "transition-[background-color,border-color,color,transform] duration-[120ms] ease-out-soft active:translate-y-px",
+      "disabled:cursor-not-allowed disabled:opacity-50",
+      sizes[size],
+      variants[variant],
+      className,
+    )}
+    {...rest}
+  >
+    {loading && <Spinner size={14} />}
+    {children}
+  </button>
+);
 
 export default Button;

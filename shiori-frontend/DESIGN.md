@@ -1,0 +1,156 @@
+# Shiori design direction
+
+Mode: Operate. Shiori is a tool people sit in to triage mail (later, chat), not a page that sells anything.
+Skills applied: `impeccable` (operate-mode rules, craft floor), `design-taste-frontend` (one system, plain copy, one
+button style, hover answers the pointer; its marketing-page rules about heroes, photographs and sections do not apply to
+an app shell), `frontend-design` (a decision per axis, no template defaults). The `impeccable init` interview could not
+be run (no user to ask), so product truth comes from the brief and the spec; PRODUCT.md is not written.
+
+## The feel, in one sentence
+
+A quiet reading desk for your inboxes: dense, steady, and legible, where every message says whose mailbox it came from
+and nothing on screen moves unless you did something.
+
+The name is a bookmark (shiori). The one memorable device is a small bookmark ribbon that marks "you are here" (current
+nav item, selected message). Everything else stays plain on purpose.
+
+## Type
+
+| Role | Family | Why |
+|---|---|---|
+| UI, body, data | Hanken Grotesk Variable (`@fontsource-variable/hanken-grotesk`) | Sturdy, slightly humanist sans with open apertures and good tabular figures at 13-14 px; not Inter, not the platform default. |
+| Page and panel titles | Source Serif 4 Variable (`@fontsource-variable/source-serif-4`) | A text serif gives page titles the weight of a document heading and sets Shiori apart from the all-sans dashboard look. Used only for h1/h2 and the wordmark, never for labels, buttons or data. |
+
+Fallbacks: `ui-sans-serif, system-ui, "Segoe UI", sans-serif` and `ui-serif, Georgia, serif`.
+Numbers in tables, counts and times use `font-variant-numeric: tabular-nums`.
+
+Scale (fixed rem, ratio about 1.15, no fluid type):
+
+| Token | Size / line | Use |
+|---|---|---|
+| `text-xs` | 12 / 16 | meta, chips, timestamps (never below 12) |
+| `text-sm` | 13 / 20 | dense rows, table cells, secondary text |
+| `text-base` | 14 / 22 | default body and controls |
+| `text-md` | 16 / 24 | lead text, dialog body |
+| `text-lg` | 18 / 26 | panel titles (serif, 600) |
+| `text-xl` | 22 / 30 | page titles (serif, 600) |
+| `text-2xl` | 28 / 36 | auth and empty-state titles (serif, 600) |
+
+Prose measure 65-75 ch; data runs wider. Headings use `text-wrap: balance`. Sentence case everywhere, no all-caps labels,
+no eyebrow above a heading.
+
+## Colour
+
+Light is the default (`:root`), dark is `.dark` on `<html>`. Surfaces are a cool paper-grey, not cream, so the single
+pine-teal accent stays the only hue in the chrome. Accent is for the primary action, focus, the current item and
+selection only.
+
+Contrast was computed with the WCAG 2.x relative-luminance formula. Text needs 4.5:1, UI boundaries and icons 3:1.
+
+| Token | Light | Dark | Role |
+|---|---|---|---|
+| `--bg` | `#F3F4F7` | `#0F1216` | app background |
+| `--card` (`--surface`) | `#FFFFFF` | `#171B21` | panels, inputs, dialogs |
+| `--rail` | `#E8EAEF` | `#0B0D10` | sidebar and top bar |
+| `--text` (`--ink`) | `#14171C` | `#E8EBEF` | primary text |
+| `--muted` | `#4A5260` | `#A3ABB8` | secondary text |
+| `--faint` | `#5F6775` | `#8A93A1` | meta text, placeholders |
+| `--border` | `#D5D9E0` | `#2B323C` | decorative dividers between panels |
+| `--border-strong` | `#7C8492` | `#6B7584` | input and control boundaries |
+| `--accent` | `#0B6B62` | `#4CC2AE` | primary action, focus ring, current item |
+| `--accent-ink` | `#FFFFFF` | `#06201C` | text on accent |
+| `--accent-soft` | `#DDEFEC` | `#14312D` | selected row, quiet highlight |
+| `--danger` | `#B42318` | `#F97066` | errors, destructive |
+| `--warn` | `#8A5200` | `#F2B34B` | needs attention (needs reconnect) |
+| `--ok` | `#17703D` | `#5CC98A` | success, connected |
+
+Checked pairs (light / dark):
+
+| Pair | Ratio light | Ratio dark | Need |
+|---|---|---|---|
+| text on bg | 16.3 | 15.7 | 4.5 |
+| text on surface | 18.0 | 14.5 | 4.5 |
+| text on rail | 14.9 | 16.3 | 4.5 |
+| muted on bg / surface / rail | 7.2 / 7.9 / 6.5 | 8.1 / 7.5 / 8.4 | 4.5 |
+| faint on bg / surface | 5.2 / 5.7 | 6.1 / 5.6 | 4.5 |
+| accent on bg / surface | 5.8 / 6.4 | 8.6 / 7.9 | 4.5 (link text), 3 (UI) |
+| accent-ink on accent (button label) | 6.4 | 7.8 | 4.5 |
+| accent on accent-soft | 5.4 | 6.4 | 4.5 |
+| border-strong on bg / surface | 3.4 / 3.8 | 4.0 / 3.7 | 3 |
+| danger / warn / ok on surface | 6.6 / 6.4 / 6.1 | 6.2 / 9.3 / 8.4 | 4.5 |
+
+`--border` is only a divider; it never carries meaning alone (a control always uses `--border-strong`).
+Focus ring: 2 px `--accent` outline with 2 px offset (5.3-5.8:1 on bg and rail light, higher in dark), on `:focus-visible`.
+
+## Spacing, radius, elevation
+
+- Spacing: 4 px base. Steps 4, 8, 12, 16, 24, 32, 48, 64. Related items 8-12 px apart, groups 24 px, page sections 32-48 px;
+  more space above a heading than below it. Rows are 40 px tall (36 px compact), controls 36 px, touch controls 44 px on phones.
+- Radius: 6 px controls and chips, 10 px panels and dialogs, full only for the status dot. One scale, no per-component radii.
+- Elevation: borders, not shadows. Panels are `surface` + 1 px `--border` on `--bg`. Only things that float over the page
+  (dialog, toast, menu) get a shadow: `0 8px 24px rgb(0 0 0 / .14)` plus the border. Nothing lifts or scales on hover.
+- Layout: left rail 232 px at 768 px and up (current item shows the bookmark ribbon); under 768 px the rail becomes a top bar
+  with a menu button that opens a drawer. Content max width 1120 px, left aligned, 24 px gutters (16 px on phones).
+  Equal left and right edges everywhere.
+
+## Motion
+
+- Durations 120 ms (hover, press), 160 ms (disclosure, toast), 200-220 ms (dialog, drawer). Ease `cubic-bezier(0.2, 0.8, 0.2, 1)`.
+- Only `transform` and `opacity` (plus colour changes on state). Nothing animates layout properties.
+- Motion shows state: a dialog opening, a toast arriving, a skeleton waiting (slow opacity pulse), a button pressed (1 px down).
+  There is no page-load choreography, no scroll-triggered reveal, no looping decoration.
+- `prefers-reduced-motion: reduce` removes all transitions and animations (a global rule in `index.css`); the skeleton stays
+  as a static tint.
+- Theme switching has no animated transition.
+
+## Voice (copy)
+
+Plain, specific, calm. Say what happened and what to do next. The same action keeps the same name from button to toast.
+
+- Sentence case. No exclamation marks, no emoji, no "oops", no apology, no "Welcome back!" greetings.
+- Buttons are a verb and an object: "Connect Gmail", "Archive 12 messages", "Save schedule". Not "Submit", "OK", "Continue".
+- Errors name the problem and the next step: "Gmail rejected the saved sign-in. Reconnect this mailbox to resume processing."
+- Empty states teach: "No messages processed yet. Connect a mailbox, then run processing from Messages."
+- Loading text says what is loading: "Loading mailboxes". No "Please wait...".
+- Never call a person's mailbox "account": an account is the person, a connection is a mailbox or chat.
+
+## Connection identity (per-mailbox chip)
+
+Every connection (a mailbox now, a workspace or bot later) has a small stable chip so a merged list always says where a
+message came from.
+
+- Anatomy: provider icon (16 px lucide glyph; Gmail uses Mail, and later providers Send, Hash, Users, MessageCircle,
+  MessageSquare) + the address as text. Compact variant: icon + first letter badge with the address in `title` and
+  `aria-label`. The address is always in the accessible name.
+- Colour: `hue = PALETTE[hash(connectionId) % 8]`. A fixed palette of eight dot/tint pairs (light and dark variants below),
+  chosen by a stable hash of the connection id, so a connection keeps its colour across sessions and devices.
+- Never colour alone: the icon, the text of the address and a 1 px border carry identity; the tint only helps scanning.
+  The eight inks are at least 5.3:1 on their tints in light and 7.3:1 in dark.
+- A connection with `status: needs_reconnect` adds a warning icon and the words "Needs reconnect" (not just an orange dot).
+
+| # | Light ink / tint | Dark ink / tint |
+|---|---|---|
+| 0 teal | `#0B6B62` / `#DDEFEC` | `#6ED6C3` / `#14312D` |
+| 1 blue | `#1D4F91` / `#DEE9F8` | `#8DB8F0` / `#16283F` |
+| 2 amber | `#8A4B00` / `#F8E8D2` | `#F0B26A` / `#3A2A12` |
+| 3 plum | `#8B2F6B` / `#F6E0EE` | `#EFA0D2` / `#3D1D32` |
+| 4 olive | `#4A5D12` / `#E8EFD3` | `#B9D56B` / `#2B3411` |
+| 5 red | `#9A2A2A` / `#F8DEDE` | `#F29B9B` / `#3D1A1A` |
+| 6 steel | `#3A5A78` / `#E1EBF3` | `#9CC0DD` / `#1A2C3A` |
+| 7 green | `#2F6B3A` / `#DFF0E2` | `#8FD39B` / `#16301B` |
+
+## Ban list
+
+Gradient orbs and ambient blurred blobs; cursor glow or any pointer-following effect; particle fields; glassmorphism and
+`backdrop-blur` cards; neon or coloured glows and halos; gradient text; animated gradient backgrounds; emoji or unicode
+glyphs as icons (icons are `lucide-react`, one 1.75 stroke); generic hero copy ("Your inbox, finally under control", "AI
+that understands context"); identical icon-heading-text card grids; hover lift or scale on cards; a global
+`transition: all`; a coloured border-left above 1 px on cards or alerts; all-caps tracked labels; eyebrow labels above
+headings; a modal where an inline notice will do.
+
+## Components (shared/ui)
+
+Button (primary, secondary, ghost, danger; sm/md; loading), Card/Panel (+ title slot), Badge (neutral, accent, ok, warn,
+danger), Field (label, hint, error, `aria-describedby`) and Input/Select, ConnectionChip, EmptyState, Dialog (portal,
+focus trap, Esc, `aria-modal`, returns focus), Spinner and Skeleton, Notice (inline) and Toast. Layout: AppShell with skip
+link, Sidebar (rail), top bar, drawer under 768 px, theme toggle (Sun/Moon, `aria-label` states the action).
