@@ -210,7 +210,7 @@ const Emails = () => {
               onToggle={() => setPanels((p) => ({ ...p, mailboxes: !p.mailboxes }))}
               label="Mailboxes"
               summary={selection.ids ? `${selection.ids.length} of ${connectionList.length}` : "All"}
-              warning={needsReconnect > 0 ? `${needsReconnect} needs reconnect` : undefined}
+              warning={needsReconnect > 0 ? `${needsReconnect} ${needsReconnect === 1 ? "needs" : "need"} reconnect` : undefined}
             />
             <PanelToggle
               controls="emails-panel-filters"

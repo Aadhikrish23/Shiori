@@ -17,9 +17,12 @@ const MINUTE = 60_000;
  * shouldRun). Approximate only in that the scheduler checks about once a minute and a run takes time. Interval runs are due
  * `intervalMinutes` after the last scheduled run. Daily runs: the slot is `dailyTime` read on a UTC+05:30 clock but placed on
  * the UTC date of "now" (the backend builds it from getUTCFullYear/Month/Date, so a time before 05:30 lands on the previous UTC
- * evening), and it counts as already run only when the last run is at or after the slot AND on the same UTC date as now. That
- * makes a daily time such as 03:00 that has not run "due now" from 18:30 to 24:00 UTC, and the UI says so because the backend
- * really runs it then. `dailyInterval` is not used by the backend.
+ * evening), and it counts as already run only when the last run is at or after the slot AND on the same UTC date as now.
+ * Consequences, all mirrored here because the backend really does them: a daily time before 05:30 has its slot on the
+ * previous UTC evening, so until it has run on a UTC date it is due for the WHOLE of that UTC day, and once it has run the
+ * next run is the next UTC midnight (the first tick whose date differs from the last run's), not the slot 24 h later. For a
+ * time from 05:30 on the next run is simply the slot 24 h later. So the next run after a run is
+ * max(slot + 24 h, the next UTC midnight). `dailyInterval` is not used by the backend.
  */
 export const nextRun = (connection: Connection, now = new Date()): NextRun => {
   const s = connection.schedule;
@@ -37,8 +40,12 @@ export const nextRun = (connection: Connection, now = new Date()): NextRun => {
   const [hour, minute] = s.dailyTime.split(":").map(Number);
   const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), hour, minute) - SCHEDULER_OFFSET_MIN * MINUTE);
   if (today.getTime() > now.getTime()) return { kind: "at", at: today };
-  // The slot has passed: it already ran (next is tomorrow's slot) or it is due now. The backend's own "ran today" test.
+  // The slot has passed: it already ran or it is due now. The backend's own "ran today" test.
   const sameUtcDay = !!lastRun && lastRun.toISOString().slice(0, 10) === now.toISOString().slice(0, 10);
   const ranToday = !!lastRun && lastRun.getTime() >= today.getTime() && sameUtcDay;
-  return ranToday ? { kind: "at", at: new Date(today.getTime() + 24 * 60 * MINUTE) } : { kind: "due" };
+  if (!ranToday) return { kind: "due" };
+  // Next real run: tomorrow's slot, but never before the date changes (a slot on the previous UTC evening is already
+  // behind us, and "same day" only stops being true at the next UTC midnight).
+  const nextMidnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+  return { kind: "at", at: new Date(Math.max(today.getTime() + 24 * 60 * MINUTE, nextMidnight)) };
 };

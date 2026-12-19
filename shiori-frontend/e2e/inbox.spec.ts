@@ -906,17 +906,21 @@ test.describe("mailbox strip", () => {
   });
 
   // Backend/src/cron/scheduler.ts shouldRun, daily branch: the slot is Date.UTC(<UTC date of now>, hour, minute) minus 330 min,
-  // and "already ran" needs lastRun >= slot AND the same UTC date as now. The clock is pinned, so each case is one instant and
-  // the expected text is what that function returns, not something that depends on when the suite runs.
+  // it runs when now >= slot and not (lastRun >= slot AND lastRun on the same UTC date as now). The clock is pinned, so each
+  // case is one instant and the expected text is what that function implies (worked out by hand below), not something that
+  // depends on when the suite runs. The next run after a run is max(slot + 24 h, the next UTC midnight).
   const dailyCases: Array<{ name: string; now: string; dailyTime: string; lastRun: string | null; expected: string }> = [
     { name: "slot later today", now: "2026-12-19T10:00:00Z", dailyTime: "17:30", lastRun: null, expected: "Next run in 2 hours" }, // slot 12:00 UTC
     { name: "slot passed and it ran today", now: "2026-12-19T10:00:00Z", dailyTime: "09:00", lastRun: "2026-12-19T05:00:00Z", expected: "Next run in 17 hours" }, // slot 03:30, next 03:30 tomorrow
     { name: "slot passed and it never ran", now: "2026-12-19T10:00:00Z", dailyTime: "09:00", lastRun: null, expected: "Next run due now" },
-    // Known backend quirk, mirrored on purpose: 03:00 on the scheduler's clock is 21:30 UTC of the PREVIOUS day, so from
-    // 21:30 to 24:00 UTC the slot is already behind us on the UTC date and a mailbox that has not run is due at once.
+    // Known backend quirk, mirrored on purpose: a time before 05:30 on the scheduler's clock (03:00 is 21:30 UTC of the PREVIOUS
+    // day) always has its slot behind us on the current UTC date, so until it has run on that date it is due for the WHOLE UTC
+    // day, morning and evening alike; and once it has run, the next run is the next UTC midnight, not the slot 24 h later.
+    { name: "morning UTC, a time before 05:30 that has not run", now: "2026-12-19T10:00:00Z", dailyTime: "03:00", lastRun: null, expected: "Next run due now" }, // slot Dec 18 21:30Z passed
+    { name: "morning UTC, a time before 05:30 that ran earlier the same UTC day", now: "2026-12-19T10:00:00Z", dailyTime: "03:00", lastRun: "2026-12-19T08:00:00Z", expected: "Next run in 14 hours" }, // ran (08:00 >= slot, same date): next Dec 20 00:00Z
     { name: "evening UTC, a time before 05:30 that has not run", now: "2026-12-19T20:00:00Z", dailyTime: "03:00", lastRun: null, expected: "Next run due now" },
-    { name: "evening UTC, a time before 05:30 that ran earlier the same UTC day", now: "2026-12-19T20:00:00Z", dailyTime: "03:30", lastRun: "2026-12-19T19:00:00Z", expected: "Next run in 2 hours" }, // slot 22:00 UTC the day before, next 22:00 today
-    { name: "evening UTC, last run on the previous UTC day does not count", now: "2026-12-19T20:00:00Z", dailyTime: "03:30", lastRun: "2026-12-18T23:00:00Z", expected: "Next run due now" },
+    { name: "evening UTC, a time before 05:30 that ran earlier the same UTC day", now: "2026-12-19T20:00:00Z", dailyTime: "03:30", lastRun: "2026-12-19T19:00:00Z", expected: "Next run in 4 hours" }, // slot Dec 18 22:00Z, ran: max(Dec 19 22:00Z, Dec 20 00:00Z) = midnight
+    { name: "evening UTC, last run on the previous UTC day does not count", now: "2026-12-19T20:00:00Z", dailyTime: "03:30", lastRun: "2026-12-18T23:00:00Z", expected: "Next run due now" }, // 23:00 >= slot but another UTC date
   ];
   for (const c of dailyCases) {
     test(`a daily schedule, ${c.name}: ${c.expected}`, async ({ page }) => {
@@ -1296,6 +1300,17 @@ test.describe("phone first screen and the one-pattern controls", () => {
     expect(small).toEqual([]);
     await settle(page);
     await page.screenshot({ path: `e2e/screenshots/inbox-toggle-warning-${info.project.name}.png`, fullPage: false });
+  });
+
+  test("the warning counts the mailboxes and agrees in number", async ({ page }, info) => {
+    test.skip(info.project.name !== "chrome-phone", "the toggles exist under 640 px");
+    const state = threeMailboxes();
+    state.connections[0].status = "needs_reconnect";
+    state.connections[1].status = "needs_reconnect";
+    await open(page, state, "/emails", { collapsed: true });
+    const toggle = page.getByRole("button", { name: /^Mailboxes\b/ });
+    await expect(toggle).toContainText("2 need reconnect");
+    await expect(toggle).not.toContainText("2 needs");
   });
 
   test("with nothing to reconnect the toggle has no warning", async ({ page }, info) => {
