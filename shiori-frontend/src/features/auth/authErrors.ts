@@ -9,10 +9,10 @@ export type AuthFailure =
   | { kind: "network"; message: string } //      no answer at all
   | { kind: "other"; message: string };
 
-export const NETWORK_MESSAGE = "Could not reach Shiori. Check your connection.";
-export const RATE_LIMIT_MESSAGE = "Too many attempts. Try again in a few minutes.";
-export const INVALID_MESSAGE = "Incorrect email or password.";
-const OTHER_MESSAGE = "Something went wrong on our side. Try again in a moment.";
+const NETWORK_MESSAGE = "Could not reach Shiori. Check your connection.";
+const RATE_LIMIT_MESSAGE = "Too many attempts. Try again in a few minutes.";
+const INVALID_MESSAGE = "Incorrect email or password.";
+const OTHER_MESSAGE = "Shiori had a problem. Try again in a moment.";
 
 export const toAuthFailure = (err: unknown): AuthFailure => {
   if (!axios.isAxiosError(err)) return { kind: "other", message: OTHER_MESSAGE };

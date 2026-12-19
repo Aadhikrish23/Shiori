@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import { useAuthStore } from "../../../store/authStore";
 import Dialog from "../components/Dialog";
+import Notice from "../components/Notice";
 import Navbar from "./Navbar";
 import Sidebar from "./Sidebar";
 import SidebarNav from "./SidebarNav";
@@ -10,6 +12,7 @@ import SidebarNav from "./SidebarNav";
  */
 const Layout = ({ children }: { children: React.ReactNode }) => {
   const [menuOpen, setMenuOpen] = useState(false);
+  const signOutError = useAuthStore((s) => s.signOutError);
 
   // The drawer only exists below 768 px: close it if the viewport grows past that (rotation, resizing).
   useEffect(() => {
@@ -39,6 +42,11 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
       <div className="min-w-0 flex-1">
         <Navbar onOpenMenu={() => setMenuOpen(true)} />
         <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1120px] px-4 py-6 outline-none md:px-6 md:py-8">
+          {signOutError && (
+            <Notice tone="danger" className="mb-6">
+              {signOutError}
+            </Notice>
+          )}
           {children}
         </main>
       </div>

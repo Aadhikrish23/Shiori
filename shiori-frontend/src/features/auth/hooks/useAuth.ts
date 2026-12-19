@@ -1,7 +1,11 @@
+import axios from "axios";
 import { useNavigate } from "react-router-dom";
 import { useAuthStore } from "../../../store/authStore";
 import type { User } from "../../../store/authStore";
 import API from "../../../services/api";
+import { resetSession } from "../resetSession";
+
+export const SIGN_OUT_FAILED = "Could not sign out. Check your connection and try again.";
 
 export const useAuth = () => {
   const { user, loading, setUser, setLoading } = useAuthStore();
@@ -11,9 +15,11 @@ export const useAuth = () => {
     try {
       setLoading(true);
       const res = await API.get<{ user: User | null }>("/auth/me");
-      setUser(res.data.user);
+      if (res.data.user) setUser(res.data.user);
+      else resetSession();
     } catch {
-      setUser(null);
+      // No session (or it expired): nothing from an earlier one may stay in memory.
+      resetSession();
     } finally {
       setLoading(false);
     }
@@ -22,6 +28,8 @@ export const useAuth = () => {
   /** Signs in. Resolves with the user; rejects with the axios error so the page can tell 401, 403 and 429 apart. */
   const login = async (email: string, password: string) => {
     const res = await API.post<{ user: User }>("/auth/login", { email, password });
+    resetSession(); // a new session starts empty, whoever was here before
+    useAuthStore.setState({ signedOutOnPurpose: false });
     setUser(res.data.user);
     return res.data.user;
   };
@@ -29,6 +37,7 @@ export const useAuth = () => {
   /**
    * Starts a sign up. The server answers the same way whether or not the address is already registered, and mails
    * the confirmation link. Calling it again for the same email and password is how a link is sent again.
+   * Nobody is signed in by this (the link has to be confirmed first), so no session state changes.
    */
   const register = async (email: string, password: string, displayName?: string) => {
     const res = await API.post<{ message: string }>("/auth/register", {
@@ -39,16 +48,24 @@ export const useAuth = () => {
     return res.data.message;
   };
 
-  /** Ends the session on the server, then clears the store and goes to sign in. The local state is cleared even if the call fails. */
+  /**
+   * Ends the session on the server, then forgets the account and goes to sign in. A 401 means the session was
+   * already gone, which is the goal. Any other failure (network, 5xx) leaves the person signed in on this page with
+   * a message, because pretending to be signed out while the server session lives on would be worse.
+   */
   const logout = async () => {
+    useAuthStore.setState({ signOutError: null });
     try {
       await API.post("/auth/logout");
-    } catch {
-      // Already signed out (401) or the network is down: either way this browser should stop acting signed in.
-    } finally {
-      setUser(null);
-      navigate("/auth/login", { replace: true });
+    } catch (err) {
+      if (!(axios.isAxiosError(err) && err.response?.status === 401)) {
+        useAuthStore.setState({ signOutError: SIGN_OUT_FAILED });
+        return;
+      }
     }
+    useAuthStore.setState({ signedOutOnPurpose: true });
+    resetSession();
+    navigate("/auth/login", { replace: true });
   };
 
   return {

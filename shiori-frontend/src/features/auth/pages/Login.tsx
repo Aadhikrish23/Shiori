@@ -12,15 +12,10 @@ import GoogleButton from "../components/GoogleButton";
 import OrDivider from "../components/OrDivider";
 import PasswordInput from "../components/PasswordInput";
 import { toAuthFailure } from "../authErrors";
+import { returnTarget } from "../authRedirect";
 import { useAuth } from "../hooks/useAuth";
 
 type Field = "email" | "password";
-
-/** Where a protected page sent the visitor from, if it is a path inside this app. */
-const returnPath = (state: unknown) => {
-  const from = (state as { from?: { pathname?: unknown } } | null)?.from?.pathname;
-  return typeof from === "string" && from.startsWith("/") && !from.startsWith("//") ? from : "/dashboard";
-};
 
 const Login = () => {
   const { login } = useAuth();
@@ -47,6 +42,10 @@ const Login = () => {
     if (field) focusField(form, field);
   };
 
+  // Editing the field an error points at (or any field, for an error that is not about one) clears it.
+  const clearErrorOn = (name: Field) =>
+    setError((current) => (current && (!current.field || current.field === name) ? undefined : current));
+
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -58,7 +57,8 @@ const Login = () => {
     setSubmitting(true);
     try {
       await login(address, password);
-      navigate(returnPath(location.state), { replace: true });
+      setPassword("");
+      navigate(returnTarget(location.state), { replace: true });
     } catch (err) {
       const failure = toAuthFailure(err);
       if (failure.kind === "unverified") {
@@ -82,7 +82,10 @@ const Login = () => {
           email={email.trim().toLowerCase()}
           password={password}
           backLabel="Back to sign in"
-          onBack={() => setWaitingForLink(false)}
+          onBack={() => {
+            setPassword("");
+            setWaitingForLink(false);
+          }}
         />
       </AuthLayout>
     );
@@ -133,7 +136,10 @@ const Login = () => {
             autoCapitalize="none"
             spellCheck={false}
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              clearErrorOn("email");
+            }}
             aria-invalid={error?.field === "email" || undefined}
             aria-describedby={error?.field === "email" ? messageId : undefined}
           />
@@ -144,7 +150,10 @@ const Login = () => {
             name="password"
             autoComplete="current-password"
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              clearErrorOn("password");
+            }}
             aria-invalid={error?.field === "password" || undefined}
             aria-describedby={error?.field === "password" ? messageId : undefined}
           />

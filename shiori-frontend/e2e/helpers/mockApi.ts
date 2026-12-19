@@ -239,7 +239,24 @@ const scheduleProblem = (b: Record<string, unknown>): string | null => {
   return null;
 };
 
-const csv = (v: string | null) => (v ? v.split(",").filter(Boolean) : null);
+/**
+ * Backend connectionScope.parseIds: absent means "not given" (null); a present value is a list of non-empty ids, so
+ * `connectionIds=` and `a,,b` are refused (`BAD`, answered as 404 like any unknown id). A JSON body gives a list.
+ */
+const BAD = Symbol("bad connectionIds");
+const parseIds = (raw: unknown): string[] | null | typeof BAD => {
+  if (raw === undefined || raw === null) return null;
+  const parts = Array.isArray(raw) ? raw : [raw];
+  const ids: string[] = [];
+  for (const part of parts) {
+    if (typeof part !== "string") return BAD;
+    for (const id of part.split(",")) {
+      if (!id.trim()) return BAD;
+      ids.push(id.trim());
+    }
+  }
+  return Array.isArray(raw) && raw.length === 0 ? [] : ids;
+};
 
 const ownedConnections = (state: MockState) =>
   state.connections.filter((c) => c.accountId === state.sessionAccountId);
@@ -249,7 +266,9 @@ const ownedConnections = (state: MockState) =>
  * account's when `connectionIds` is absent, otherwise exactly those named. One id the account does not own
  * (or one that does not exist) fails the whole request, with no partial result: `null` means "answer 404".
  */
-const resolveChosen = (state: MockState, raw: string[] | null) => {
+const resolveChosen = (state: MockState, input: unknown) => {
+  const raw = parseIds(input);
+  if (raw === BAD) return null;
   const mine = ownedConnections(state);
   if (!raw) return mine;
   const picked: MockConnection[] = [];
@@ -261,7 +280,10 @@ const resolveChosen = (state: MockState, raw: string[] | null) => {
   return picked;
 };
 
-const chosen = (state: MockState, url: URL) => resolveChosen(state, csv(url.searchParams.get("connectionIds")));
+const chosen = (state: MockState, url: URL) => {
+  const all = url.searchParams.getAll("connectionIds");
+  return resolveChosen(state, all.length === 0 ? undefined : all);
+};
 
 /** Message routes answer 409 for a mailbox whose Google grant is gone (Backend emailController, ReconnectRequired). */
 const RECONNECT_BODY = { message: "Reconnect required", code: "needs_reconnect" };
@@ -492,7 +514,7 @@ const routes: Array<[string, RegExp, Handler]> = [
     "POST",
     /^\/email\/process-(user|custom|bulk)$/,
     requireSession(({ route, body, state }) => {
-      const picked = resolveChosen(state, (body.connectionIds as string[] | undefined) ?? null);
+      const picked = resolveChosen(state, body.connectionIds);
       if (!picked) return json(route, 404, NOT_FOUND);
       const ids = picked.filter((c) => c.status === "active").map((c) => c.id);
       const jobs = ids.map((connectionId) => ({ connectionId, status: "waiting", progress: 0 }));
@@ -517,7 +539,7 @@ const routes: Array<[string, RegExp, Handler]> = [
     "POST",
     /^\/email\/archiveall$/,
     requireSession(({ route, body, state }) => {
-      const picked = resolveChosen(state, (body.connectionIds as string[] | undefined) ?? null);
+      const picked = resolveChosen(state, body.connectionIds);
       if (!picked) return json(route, 404, NOT_FOUND);
       const ids = picked.filter((c) => c.status === "active").map((c) => c.id);
       let archived = 0;

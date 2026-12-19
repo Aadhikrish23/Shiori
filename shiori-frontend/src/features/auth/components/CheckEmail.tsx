@@ -41,17 +41,15 @@ const CheckEmail = ({ email, password, displayName, backLabel, onBack }: Props) 
 
   return (
     <div>
-      <div ref={root} tabIndex={-1} className="outline-none">
+      <div ref={root} tabIndex={-1} role="group" aria-label="Confirmation link sent" className="outline-none">
         <p className="text-base text-ink">
           We sent a link to <strong className="break-all font-semibold">{email}</strong>. Open it to confirm your
           address, then sign in.
         </p>
         <p className="mt-2 text-sm text-muted">The link works for 24 hours. If it has not arrived, check spam or send it again.</p>
       </div>
-      <p
-        role={error ? "alert" : "status"}
-        className={`mt-4 min-h-5 text-sm ${error ? "text-danger" : "text-ok"}`}
-      >
+      {/* One live region for the whole life of the panel, so both outcomes are announced. */}
+      <p role="status" className={`mt-4 min-h-5 text-sm ${error ? "text-danger" : "text-ok"}`}>
         {error || (sentAgain ? `Link sent again to ${email}.` : "")}
       </p>
       <div className="mt-2 flex flex-col gap-2">

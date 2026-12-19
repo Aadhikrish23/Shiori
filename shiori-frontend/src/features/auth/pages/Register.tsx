@@ -41,6 +41,10 @@ const Register = () => {
     if (field) (form.elements.namedItem(field) as HTMLInputElement | null)?.focus();
   };
 
+  // Editing the field an error points at (or any field, for an error that is not about one) clears it.
+  const clearErrorOn = (name: Field) =>
+    setError((current) => (current && (!current.field || current.field === name) ? undefined : current));
+
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -76,7 +80,10 @@ const Register = () => {
           password={password}
           displayName={name.trim() || undefined}
           backLabel="Use a different email"
-          onBack={() => setSentTo(undefined)}
+          onBack={() => {
+            setPassword(""); // it was only kept to send the link again
+            setSentTo(undefined);
+          }}
         />
       </AuthLayout>
     );
@@ -117,7 +124,10 @@ const Register = () => {
             autoCapitalize="none"
             spellCheck={false}
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              clearErrorOn("email");
+            }}
             aria-invalid={error?.field === "email" || undefined}
             aria-describedby={error?.field === "email" ? messageId : undefined}
           />
@@ -128,7 +138,10 @@ const Register = () => {
             name="password"
             autoComplete="new-password"
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              clearErrorOn("password");
+            }}
             aria-invalid={error?.field === "password" || undefined}
             aria-describedby={error?.field === "password" ? `${hintId} ${messageId}` : hintId}
           />

@@ -22,6 +22,41 @@ const unverifiedAccount = (): MockState => {
   return state;
 };
 
+const OTHER_ID = "22222222-2222-4222-8222-222222222222";
+const OTHER_EMAIL = "bo@example.com";
+
+/** Account A (asha, with mailboxes and mail) is signed in; account B (bo, empty) exists and can sign in. */
+const twoAccounts = (): MockState => {
+  const state = seededState();
+  state.accounts.push({
+    id: OTHER_ID,
+    email: OTHER_EMAIL,
+    password: PASSWORD,
+    displayName: "Bo",
+    verified: true,
+    plan: "free",
+  });
+  return state;
+};
+
+/** Moves inside the running app (no reload), so in-memory state survives, like clicking a link would. */
+const spaGo = (page: Page, path: string) =>
+  page.evaluate((to) => {
+    history.pushState({}, "", to);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }, path);
+
+/** Holds every request matching `pattern` until `release()`, then lets the mock answer it. */
+const hold = async (page: Page, pattern: string) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.route(pattern, async (route) => {
+    await gate;
+    await route.fallback();
+  });
+  return release;
+};
+
 const fillLogin = async (page: Page, email = EMAIL, password = PASSWORD) => {
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
@@ -80,6 +115,78 @@ test.describe("sign in", () => {
     await expect(page).toHaveURL(/\/auth\/login$/);
   });
 
+  test("editing the field clears the error and its aria-invalid", async ({ page, expectResponse }) => {
+    expectResponse("POST /auth/login 401");
+    await mockApi(page, signedOut());
+    await page.goto("/auth/login");
+    await fillLogin(page, EMAIL, "not the password");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    const password = page.getByLabel("Password", { exact: true });
+    await expect(password).toHaveAttribute("aria-invalid", "true");
+    await password.pressSequentially("x");
+    await expect(page.getByText("Incorrect email or password.")).toHaveCount(0);
+    await expect(password).not.toHaveAttribute("aria-invalid", "true");
+  });
+
+  test("Enter in the password field signs in", async ({ page }) => {
+    await mockApi(page, signedOut());
+    await page.goto("/auth/login");
+    await page.getByLabel("Email").fill(EMAIL);
+    const password = page.getByLabel("Password", { exact: true });
+    await password.fill(PASSWORD);
+    await password.press("Enter");
+    await expect(page).toHaveURL(/\/dashboard$/);
+  });
+
+  // Every message has its line reserved: none of them moves the button, also with the longest ones at 390 px.
+  const messages: Array<{ name: string; setup: (state: MockState, page: Page) => Promise<void> | void; text: string; response?: string }> = [
+    { name: "wrong password", setup: () => undefined, text: "Incorrect email or password.", response: "POST /auth/login 401" },
+    {
+      name: "too many attempts",
+      setup: (state) => {
+        state.forced["POST /auth/login"] = { status: 429, body: { message: "Too many attempts. Try again in a few minutes." } };
+      },
+      text: "Too many attempts. Try again in a few minutes.",
+      response: "POST /auth/login 429",
+    },
+    {
+      name: "network failure",
+      setup: async (_state, page) => {
+        await page.route("**/api/auth/login", (route) => route.abort("connectionrefused"));
+        page.removeAllListeners("requestfailed"); // the aborted request is the point of this case
+      },
+      text: "Could not reach Shiori. Check your connection.",
+    },
+    {
+      name: "server error",
+      setup: (state) => {
+        state.forced["POST /auth/login"] = { status: 500, body: { message: "boom" } };
+      },
+      text: "Shiori had a problem. Try again in a moment.",
+      response: "POST /auth/login 500",
+    },
+  ];
+  for (const m of messages) {
+    test(`${m.name}: the message fits its reserved line and nothing moves`, async ({ page, expectResponse }) => {
+      if (m.response) expectResponse(m.response);
+      const state = signedOut();
+      await mockApi(page, state);
+      await m.setup(state, page);
+      await page.goto("/auth/login");
+      const submit = page.getByRole("button", { name: "Sign in" });
+      const google = page.getByRole("button", { name: "Continue with Google" });
+      await fillLogin(page, EMAIL, "not the password");
+      const before = { submit: (await submit.boundingBox())!.y, google: (await google.boundingBox())!.y };
+      await submit.click();
+      const alert = page.getByRole("alert").filter({ hasText: m.text });
+      await expect(alert).toBeVisible();
+      const lineHeight = await alert.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
+      expect((await alert.boundingBox())!.height, "the message wrapped onto a second line").toBeLessThanOrEqual(lineHeight + 1);
+      expect((await submit.boundingBox())!.y).toBe(before.submit);
+      expect((await google.boundingBox())!.y).toBe(before.google);
+    });
+  }
+
   test("an unknown email gets the same error", async ({ page, expectResponse }) => {
     expectResponse("POST /auth/login 401");
     await mockApi(page, signedOut());
@@ -116,7 +223,11 @@ test.describe("sign in", () => {
     await page.getByRole("button", { name: "Resend link" }).click();
     await expect(page.getByRole("status").filter({ hasText: /sent again/i })).toBeVisible();
     expect(state.calls.filter((c) => c === "POST /auth/register")).toHaveLength(1);
-    expect(state.bodies.find((b) => b.call === "POST /auth/register")?.body).toMatchObject({ email: EMAIL });
+    // The backend keeps the password with the new link, so the resend must carry it again.
+    expect(state.bodies.find((b) => b.call === "POST /auth/register")?.body).toMatchObject({
+      email: EMAIL,
+      password: PASSWORD,
+    });
 
     // Back to the form with the email still filled in.
     await page.getByRole("button", { name: "Back to sign in" }).click();
@@ -340,13 +451,33 @@ test.describe("sign up", () => {
 });
 
 test.describe("session", () => {
-  test("a signed-out visit to a protected page redirects to sign in, then returns to it", async ({ page }) => {
+  for (const target of ["/settings?x=1#y", "/emails?label=Finance"]) {
+    test(`a signed-out visit to ${target} signs in and returns to exactly that page`, async ({ page }) => {
+      await mockApi(page, signedOut());
+      await page.goto(target);
+      await expect(page).toHaveURL(/\/auth\/login$/);
+      await expect(page.getByRole("heading", { level: 1, name: "Sign in to Shiori" })).toBeVisible();
+      await fillLogin(page);
+      await page.getByRole("button", { name: "Sign in" }).click();
+      await expect(page).toHaveURL(`http://localhost:5173${target}`);
+      await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+    });
+  }
+
+  test("a signed-out visit to the dashboard returns to the dashboard", async ({ page }) => {
     await mockApi(page, signedOut());
     await page.goto("/dashboard");
     await expect(page).toHaveURL(/\/auth\/login$/);
-    await expect(page.getByRole("heading", { level: 1, name: "Sign in to Shiori" })).toBeVisible();
     await fillLogin(page);
     await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+  });
+
+  test("a signed-in visit to sign in or sign up lands on the dashboard", async ({ page }) => {
+    await mockApi(page, seededState());
+    await page.goto("/auth/login");
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await page.goto("/auth/register");
     await expect(page).toHaveURL(/\/dashboard$/);
   });
 
@@ -356,19 +487,119 @@ test.describe("session", () => {
     await expect(page).toHaveURL(/\/auth\/login$/);
   });
 
-  test("sign out calls the API, returns to sign in and the session is gone", async ({ page, expectResponse }) => {
+  test("sign out calls the API and returns to sign in; the next visit is signed out", async ({ page, expectResponse }) => {
     expectResponse("GET /auth/me 401");
     const { state } = await mockApi(page, seededState());
     await page.goto("/dashboard");
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page).toHaveURL(/\/auth\/login$/);
-    expect(state.calls).toContain("POST /auth/logout");
-    const status = await page.evaluate(() =>
-      fetch("http://localhost:3000/api/auth/me", { credentials: "include" }).then((r) => r.status),
-    );
-    expect(status).toBe(401);
+    expect(state.calls.filter((c) => c === "POST /auth/logout")).toHaveLength(1);
     await page.goto("/dashboard");
     await expect(page).toHaveURL(/\/auth\/login$/);
+  });
+
+  test("a 401 from sign out counts as signed out", async ({ page, expectResponse }) => {
+    expectResponse("POST /auth/logout 401");
+    const { state } = await mockApi(page, seededState());
+    state.forced["POST /auth/logout"] = { status: 401, body: { message: "Unauthorized" } };
+    await page.goto("/dashboard");
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page).toHaveURL(/\/auth\/login$/);
+  });
+
+  test("when sign out fails the person stays signed in, is told, and can try again", async ({ page, expectResponse }, testInfo) => {
+    expectResponse("POST /auth/logout 500");
+    const { state } = await mockApi(page, seededState());
+    state.forced["POST /auth/logout"] = { status: 500, body: { message: "boom" } };
+    await page.goto("/dashboard");
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Could not sign out. Check your connection and try again." }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await page.screenshot({ path: `e2e/screenshots/auth-signout-failed-${testInfo.project.name}.png` });
+    expect(state.sessionAccountId).toBe(ACCOUNT_ID);
+    await expect(page.getByRole("button", { name: "Sign out" })).toBeEnabled();
+    await expect(page.getByRole("main")).toContainText("Dashboard"); // still the signed-in app
+
+    delete state.forced["POST /auth/logout"];
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page).toHaveURL(/\/auth\/login$/);
+    expect(state.sessionAccountId).toBeNull();
+  });
+
+  test("when sign out cannot reach the server the person stays signed in", async ({ page }) => {
+    await mockApi(page, seededState());
+    await page.route("**/api/auth/logout", (route) => route.abort("connectionrefused"));
+    page.removeAllListeners("requestfailed"); // the aborted request is the point of this case
+    await page.goto("/dashboard");
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Could not sign out." })).toBeVisible();
+    await expect(page).toHaveURL(/\/dashboard$/);
+  });
+});
+
+test.describe("one account's data never shows for the next", () => {
+  const dashboardNumbers = (page: Page) => page.getByText("Total Emails");
+
+  test("sign out, then sign in as another account", async ({ page }) => {
+    const { state } = await mockApi(page, twoAccounts());
+    await page.goto("/dashboard");
+    // Account A: dashboard counts and a label list.
+    await expect(page.getByText("Finance", { exact: true })).toBeVisible();
+    await spaGo(page, "/labels");
+    await expect(page.getByText("Finance", { exact: true })).toBeVisible();
+
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page).toHaveURL(/\/auth\/login$/);
+
+    // Account B's answers are held, so anything left in memory from A would be on screen right now.
+    const releaseDashboard = await hold(page, "**/api/email/dashboard");
+    const releaseLabels = await hold(page, "**/api/labels");
+    await fillLogin(page, OTHER_EMAIL);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(page.getByText(OTHER_EMAIL)).toHaveCount(1); // shown from 640 px up, in the DOM always
+    await expect(page.getByText("Finance", { exact: true })).toHaveCount(0);
+    await expect(dashboardNumbers(page)).toHaveCount(0); // still loading: no counts at all
+
+    await spaGo(page, "/labels");
+    await expect(page.getByRole("heading", { level: 1, name: "Labels" })).toBeVisible();
+    await expect(page.getByText("Finance", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("asha@example.com")).toHaveCount(0);
+
+    releaseLabels();
+    await expect(page.getByText("No labels created yet")).toBeVisible();
+    releaseDashboard();
+    await spaGo(page, "/dashboard");
+    await expect(dashboardNumbers(page)).toBeVisible();
+    await expect(page.getByText("Finance", { exact: true })).toHaveCount(0);
+    expect(state.sessionAccountId).toBe(OTHER_ID);
+  });
+
+  test("the session expires, then another account signs in", async ({ page, expectResponse }) => {
+    expectResponse("GET /connections 401");
+    const { state } = await mockApi(page, twoAccounts());
+    await page.goto("/dashboard");
+    await expect(page.getByText("Finance", { exact: true })).toBeVisible();
+
+    // The server forgets the session; the next call the app makes finds out.
+    state.sessionAccountId = null;
+    await spaGo(page, "/settings");
+    await expect(page).toHaveURL(/\/auth\/login$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Sign in to Shiori" })).toBeVisible();
+
+    const releaseDashboard = await hold(page, "**/api/email/dashboard");
+    await fillLogin(page, OTHER_EMAIL);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page).toHaveURL(/\/settings$/); // back to where it was going
+    await spaGo(page, "/dashboard");
+    await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+    await expect(page.getByText("Finance", { exact: true })).toHaveCount(0);
+    await expect(dashboardNumbers(page)).toHaveCount(0);
+    releaseDashboard();
+    await expect(dashboardNumbers(page)).toBeVisible();
+    await expect(page.getByText("Finance", { exact: true })).toHaveCount(0);
   });
 });
 

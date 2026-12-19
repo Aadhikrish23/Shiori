@@ -550,8 +550,12 @@ test.describe("accounts on one browser", () => {
     await page.getByLabel("Email").fill("ben@example.com");
     await page.getByLabel("Password", { exact: true }).fill("another long password");
     await page.getByRole("button", { name: "Sign in" }).click();
-    // sign in returns to the page that was open when the session ended: Settings, straight away as the second account
-    await expect(page).toHaveURL(/\/settings$/);
+    // A deliberate sign out does not remember the page, so the next sign in (maybe someone else) starts at the dashboard.
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await page.evaluate(() => {
+      history.pushState({}, "", "/settings"); // in-app move, no reload
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
     await expect(row(page, "ben.work@example.com")).toBeVisible();
     await expect(page.getByText(A)).toHaveCount(0);
     await expect(page.getByText(B)).toHaveCount(0);

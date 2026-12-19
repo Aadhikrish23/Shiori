@@ -66,6 +66,20 @@ test.describe("mock API contract", () => {
     expect((await call(page, "GET", `/email/list?connectionIds=${CONN_A}`)).status).toBe(200);
   });
 
+  test("an empty connectionIds, or one with an empty segment, is a 404 like the backend's parseIds", async ({ page, expectResponse }) => {
+    expectResponse("GET /email/stats 404");
+    expectResponse("GET /email/list 404");
+    expectResponse("POST /email/archiveall 404");
+    await mockApi(page, seededState());
+    await page.goto("/dashboard");
+    const notFound = { status: 404, body: { message: "Not found" } };
+    expect(await call(page, "GET", "/email/stats?connectionIds=")).toEqual(notFound);
+    expect(await call(page, "GET", `/email/list?connectionIds=${CONN_A},,${CONN_B}`)).toEqual(notFound);
+    expect(await call(page, "POST", "/email/archiveall", { connectionIds: [CONN_A, ""] })).toEqual(notFound);
+    expect((await call(page, "GET", `/email/stats?connectionIds=${CONN_A},${CONN_B}`)).status).toBe(200);
+    expect((await call(page, "GET", "/email/stats")).status).toBe(200);
+  });
+
   test("list limit is capped at 50", async ({ page }) => {
     await mockApi(page, seededState());
     await page.goto("/dashboard");
