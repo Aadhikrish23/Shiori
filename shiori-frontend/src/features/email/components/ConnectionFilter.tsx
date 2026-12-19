@@ -4,7 +4,7 @@ import { useConnectionColors, useConnections } from "../../connections/hooks/use
 import type { ConnectionSelection } from "../hooks/useConnectionSelection";
 
 const pill =
-  "inline-flex min-h-11 max-w-full cursor-pointer items-center gap-2 rounded-control border border-line px-2 md:min-h-8 " +
+  "inline-flex min-h-11 max-w-full cursor-pointer items-center gap-2 rounded-control border border-transparent px-2 md:min-h-8 " +
   "transition-[background-color,border-color] duration-[120ms] ease-out-soft hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] " +
   "has-[:checked]:border-accent has-[:checked]:bg-accent-soft has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent";
 

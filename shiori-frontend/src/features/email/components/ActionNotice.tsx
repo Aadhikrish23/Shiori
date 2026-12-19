@@ -22,7 +22,7 @@ interface Props {
  */
 const ActionNotice = ({ failure, onDismiss, className }: Props) => {
   const dismiss = onDismiss && (
-    <Button size="sm" variant="ghost" onClick={onDismiss}>
+    <Button size="sm" variant="ghost" className="-ml-3 sm:ml-0" onClick={onDismiss}>
       Dismiss
     </Button>
   );

@@ -149,7 +149,7 @@ const ConnectionsPanel = () => {
           title={content.title}
           className="mb-4"
           action={
-            <Button size="sm" variant="ghost" onClick={() => setFlash(null)}>
+            <Button size="sm" variant="ghost" className="-ml-3 sm:ml-0" onClick={() => setFlash(null)}>
               Dismiss
             </Button>
           }

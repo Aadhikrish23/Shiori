@@ -183,7 +183,7 @@ const Emails = () => {
               tone="ok"
               title={`Archived ${archived.archived} ${archived.archived === 1 ? "message" : "messages"}`}
               action={
-                <Button size="sm" variant="ghost" onClick={() => setArchived(null)}>
+                <Button size="sm" variant="ghost" className="-ml-3 sm:ml-0" onClick={() => setArchived(null)}>
                   Dismiss
                 </Button>
               }

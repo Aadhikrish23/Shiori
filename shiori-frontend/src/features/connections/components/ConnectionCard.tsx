@@ -68,7 +68,8 @@ const ConnectionCard = ({ connection, colorIndex, onRemove, onGone }: Props) => 
 
   return (
     <li className="px-5 py-4">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+      {/* On phones the actions always sit under the chip (they used to wrap only when there were two), from 640 px beside it. */}
+      <div className="flex flex-col items-start gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-4">
         <ConnectionChip connection={{ id: connection.id, address: connection.address, provider: connection.provider }} colorIndex={colorIndex} size="md" />
         <div className="flex flex-wrap items-center gap-2">
           {needsReconnect && (
@@ -102,7 +103,7 @@ const ConnectionCard = ({ connection, colorIndex, onRemove, onGone }: Props) => 
             <>
               <span className="inline-flex items-center gap-1.5 font-medium text-warn">
                 <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
-                Needs reconnect
+                <span className="self-baseline">Needs reconnect</span>
               </span>
               <span className="mt-0.5 block text-sm text-muted">
                 {labelWord} rejected the saved sign-in. Reconnect this mailbox to resume processing.
@@ -112,7 +113,7 @@ const ConnectionCard = ({ connection, colorIndex, onRemove, onGone }: Props) => 
             <span className="inline-flex flex-wrap items-center gap-x-1.5 text-ink">
               <span className="inline-flex items-center gap-1.5 font-medium text-ok">
                 <CheckCircle2 size={16} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
-                Connected
+                <span className="self-baseline">Connected</span>
               </span>
               {connection.isRunning && <span className="text-muted">Processing now</span>}
             </span>

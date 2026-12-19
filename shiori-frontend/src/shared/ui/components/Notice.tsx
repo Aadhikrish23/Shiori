@@ -30,16 +30,17 @@ const styles: Record<Tone, { box: string; icon: ReactNode }> = {
 const Notice = ({ tone = "info", title, children, action, className, announce = true, urgent = false }: Props) => (
   <div
     role={announce ? (tone === "danger" || urgent ? "alert" : "status") : undefined}
-    className={cn("flex items-start gap-3 rounded-panel border p-3 text-base", styles[tone].box, className)}
+    className={cn("grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 rounded-panel border p-3 text-base sm:grid-cols-[auto_minmax(0,1fr)_auto]", styles[tone].box, className)}
   >
     <span className="mt-0.5 shrink-0" aria-hidden="true">
       {styles[tone].icon}
     </span>
-    <div className="min-w-0 flex-1">
+    <div className="min-w-0">
       {title && <p className="font-semibold text-ink">{title}</p>}
       {children && <div className={cn("text-ink", title && "mt-0.5 text-muted")}>{children}</div>}
     </div>
-    {action && <div className="shrink-0">{action}</div>}
+    {/* under the text on phones (a narrow column of wrapped words beside a button is hard to read), beside it from 640 px */}
+    {action && <div className="col-start-2 sm:col-start-3 sm:row-start-1">{action}</div>}
   </div>
 );
 

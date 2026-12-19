@@ -52,7 +52,7 @@ const CheckEmail = ({ email, password, displayName, backLabel, onBack }: Props) 
       <p role="status" className={`mt-4 min-h-5 text-sm ${error ? "text-danger" : "text-ok"}`}>
         {error || (sentAgain ? `Link sent again to ${email}.` : "")}
       </p>
-      <div className="mt-2 flex flex-col gap-2">
+      <div className="mt-3 flex flex-col gap-2">
         <Button variant="secondary" className="w-full" onClick={resend} loading={sending}>
           {sending ? "Sending link" : "Resend link"}
         </Button>
