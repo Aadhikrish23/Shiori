@@ -1,86 +1,77 @@
+import crypto from "crypto";
 import express, { Request, Response } from "express";
-import dotenv from "dotenv";
 import session from "express-session";
-import { requireAuth } from "./middlewares/auth.middleware";
 import cors from "cors";
-dotenv.config();
-
-import emailRoutes from "./routes/emailRoutes";
+import { rateLimit } from "express-rate-limit";
+import { config } from "./config";
 import { errorHandler } from "./middlewares/errorHandler";
-import { connectPostgres } from "./config/postgres";
-import { connectRedis } from "./config/redis";
-import authRoutes from "./routes/authRoutes";
-import { startScheduler } from "./cron/scheduler";
+import { createAuthRoutes } from "./routes/authRoutes";
 
-// Queue system
-import "./queue/worker"; // just import to start worker
-import tagRoutes from "./routes/tag.routes";
-import labelConfigRoutes from "./routes/labelConfig.routes";
-import scheduleRoutes from "./routes/schedule.routes";
-import http from "http";
-import { initSocket } from "./config/socket";
-import { subClient } from "./config/redis";
+export type CreateAppOptions = {
+  // Mount the email, tag, label and schedule routers (they load the Gmail and queue code).
+  legacyRoutes?: boolean;
+  // Per-IP limit on /auth/login and /auth/register. `false` disables it.
+  rateLimit?: boolean | { limit: number; windowMs: number };
+  sessionSecret?: string;
+};
 
-const PORT = process.env.PORT || 3000;
+const resolveSessionSecret = (given?: string) => {
+  const secret = given ?? config.sessionSecret;
+  if (secret) return secret;
+  if (process.env.NODE_ENV === "production") throw new Error("SESSION_SECRET is required in production");
+  console.warn("SESSION_SECRET is not set: using a random one, sessions will not survive a restart.");
+  return crypto.randomBytes(32).toString("hex");
+};
 
-const app = express();
-app.use(
-  cors({
-    origin: "http://localhost:5173", // your frontend
-    credentials: true,
-  }),
-);
-app.use(express.json());
-app.use(
-  session({
-    secret: process.env.SESSION_SECRET!,
+// Builds the HTTP app without touching Redis, the queue, the scheduler or sockets, so tests can
+// mount it. `startServer` (server.ts) adds those. The session middleware is returned so socket.io
+// can read the same session.
+export const createApp = (options: CreateAppOptions = {}) => {
+  const { legacyRoutes = true, rateLimit: rateLimitOption = true } = options;
+
+  const app = express();
+  app.use(
+    cors({
+      origin: config.frontendUrl,
+      credentials: true,
+    }),
+  );
+  app.use(express.json());
+
+  const sessionMiddleware = session({
+    secret: resolveSessionSecret(options.sessionSecret),
     resave: false,
     saveUninitialized: false,
     cookie: {
       secure: process.env.NODE_ENV === "production",
       httpOnly: true,
+      sameSite: "lax",
     },
-  }),
-);
+  });
+  app.use(sessionMiddleware);
 
-app.use("/api/email", requireAuth, emailRoutes);
-app.use("/api/auth", authRoutes);
-app.use("/api/tags", requireAuth, tagRoutes);
+  const makeLimiter = () =>
+    rateLimit({
+      windowMs: typeof rateLimitOption === "object" ? rateLimitOption.windowMs : 15 * 60 * 1000,
+      limit: typeof rateLimitOption === "object" ? rateLimitOption.limit : 10,
+      standardHeaders: "draft-7",
+      legacyHeaders: false,
+      message: { message: "Too many attempts. Try again in a few minutes." },
+    });
+  const limiters = rateLimitOption ? { login: makeLimiter(), register: makeLimiter() } : undefined;
 
-app.use("/api/labels", requireAuth, labelConfigRoutes);
-app.use("/api/schedule", requireAuth, scheduleRoutes);
+  app.use("/api/auth", createAuthRoutes({ limiters }));
 
-app.get("/", (req: Request, res: Response) => {
-  res.send("Server is working...🥳🥳");
-});
-
-app.use(errorHandler);
-const server = http.createServer(app);
-const startServer = async () => {
-  await connectPostgres();
-  await connectRedis();
-  const io = initSocket(server);
-  await subClient.subscribe("job-progress", (message) => {
-  try {
-    const data = JSON.parse(message);
-    io.to(data.userId).emit("job-progress", data);
-  } catch (err) {
-    console.error("❌ Socket emit error:", err);
+  if (legacyRoutes) {
+    // Loaded lazily: these modules import the queue and Gmail code.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require("./routes").mountLegacyRoutes(app);
   }
-});
 
-  await subClient.subscribe("job-complete", (message) => {
-    const data = JSON.parse(message);
-    io.to(data.userId).emit("job-complete", data);
+  app.get("/", (_req: Request, res: Response) => {
+    res.send("Server is working...🥳🥳");
   });
 
-  server.listen(PORT, () => {
-    console.log(`🚀 Server running on port ${PORT}`);
-
-    // 🔥 Start scheduler AFTER server ready
-    startScheduler();
-    console.log("🟢 Scheduler started...");
-  });
+  app.use(errorHandler);
+  return { app, sessionMiddleware };
 };
-
-startServer();

@@ -102,3 +102,16 @@ export const consumeVerificationToken = async (raw: string): Promise<string | nu
   });
   return row?.identityId ?? null;
 };
+
+export const listByAccount = (accountId: string): Promise<LoginIdentity[]> =>
+  isUuid(accountId)
+    ? prisma.loginIdentity.findMany({ where: { accountId }, orderBy: { createdAt: "asc" } })
+    : Promise.resolve([]);
+
+// A row migrated from the old profiles table is keyed by the lowercased email; the first real
+// Google login re-keys it to the stable `sub`.
+export const rekeyGoogleSubject = (identityId: string, googleSub: string) =>
+  prisma.loginIdentity.update({ where: { id: identityId }, data: { subject: googleSub } });
+
+export const isUniqueViolation = (e: unknown) =>
+  (e as { code?: string })?.code === "P2002" || /Unique constraint/i.test((e as Error)?.message ?? "");

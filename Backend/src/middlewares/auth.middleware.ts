@@ -1,24 +1,34 @@
 import { RequestHandler } from "express";
 import { isUuid } from "../types/ids";
+import { getAccountView } from "../services/authService";
+import type { AuthRequest } from "../types/express";
 
-export const requireAuth: RequestHandler = (req: any, res, next) => {
-  try {
-    const sessionUser = (req.session as any)?.user;
+const destroySession = (req: AuthRequest) =>
+  new Promise<void>((resolve) => {
+    if (!req.session) return resolve();
+    req.session.destroy(() => resolve());
+  });
 
-    if (!sessionUser || !isUuid(sessionUser.id)) {
-      return res.status(401).json({ error: "Unauthorized" });
+// Builds the guard. `body` is what a 401 returns (/auth/me answers `{ user: null }`).
+export const makeRequireAuth =
+  (body: unknown = { message: "Unauthorized" }): RequestHandler =>
+  async (req: AuthRequest, res, next) => {
+    try {
+      const accountId = req.session?.accountId;
+      if (!isUuid(accountId)) return res.status(401).json(body);
+
+      const view = await getAccountView(accountId);
+      if (!view) {
+        // The account was deleted: this session must not survive it.
+        await destroySession(req);
+        return res.status(401).json(body);
+      }
+
+      req.user = { id: view.id, workspaceId: view.workspaceId, email: view.email, displayName: view.displayName, plan: view.plan };
+      next();
+    } catch (err) {
+      next(err);
     }
+  };
 
-    req.user = {
-      id: String(sessionUser.id),
-      email: sessionUser.email,
-      plan: sessionUser.plan || "free",
-      
-    };
-
-    next();
-  } catch (err) {
-    console.error("attachUser error:", err);
-    return res.status(500).json({ error: "Internal server error" });
-  }
-};
+export const requireAuth = makeRequireAuth();

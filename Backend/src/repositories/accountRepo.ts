@@ -10,3 +10,8 @@ export const create = (data: { displayName?: string }): Promise<Account> =>
 
 export const findById = (id: string): Promise<Account | null> =>
   isUuid(id) ? prisma.account.findUnique({ where: { id } }) : Promise.resolve(null);
+
+// Used to undo a half-finished sign-up; children cascade.
+export const remove = async (id: string): Promise<void> => {
+  if (isUuid(id)) await prisma.account.deleteMany({ where: { id } });
+};
