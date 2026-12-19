@@ -5,10 +5,13 @@ import { mockApi, seededState, test, expect } from "./helpers/mockApi";
 const noOverflow = async (page: import("@playwright/test").Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
-/** Visible interactive controls whose box is shorter than 44 px (the skip link is 1 px until focused and is skipped). */
+/**
+ * Visible interactive controls whose box is shorter than 44 px (the skip link is 1 px until focused and is skipped).
+ * Checkboxes and radios are not measured themselves: their 44 px label is the target.
+ */
 const shortControls = (page: import("@playwright/test").Page) =>
   page
-    .locator('button, a[href], input, select, textarea, [role="button"]')
+    .locator('button, a[href], input:not([type="checkbox"]):not([type="radio"]), select, textarea, [role="button"]')
     .evaluateAll((els) =>
       els
         .map((el) => ({ el: el as HTMLElement, r: el.getBoundingClientRect() }))
@@ -233,7 +236,7 @@ test("@shots shell and gallery screenshots", async ({ page, isMobile }, testInfo
     await page.addInitScript((t) => localStorage.setItem("theme", t), theme);
     await page.goto("/dashboard");
     await expect(page.getByRole("main")).toBeVisible();
-    await expect(page.getByText("Active Labels")).toBeVisible();
+    await expect(page.getByText("Labels in use")).toBeVisible();
     await page.screenshot({ path: `e2e/screenshots/dashboard-${theme}-${name}.png` });
     await page.goto("/dev/ui");
     await expect(page.getByRole("heading", { name: "Components" })).toBeVisible();

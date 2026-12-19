@@ -87,6 +87,8 @@ export interface MockState {
   tagSuggestions: Record<string, string[]>;
   /** Verbs of API calls seen, e.g. "POST /auth/login". Tests assert on this. */
   calls: string[];
+  /** The same calls with their query string, e.g. "GET /email/list?connectionIds=a&page=1". */
+  urls: string[];
   /** Bodies of the requests seen, in order, keyed like `calls`. Tests assert on what the page sent. */
   bodies: Array<{ call: string; body: Record<string, unknown> }>;
   /** Forces an answer for a call, e.g. `{ "POST /auth/login": { status: 429, body: { message } } }` (the rate limiter). */
@@ -118,6 +120,7 @@ export const defaultSchedule = (over: Partial<MockSchedule> = {}): MockSchedule 
 export const ACCOUNT_ID = "11111111-1111-4111-8111-111111111111";
 export const CONN_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 export const CONN_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+export const CONN_C = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 
 /** Empty server: nobody signed in, no data. */
 export const emptyState = (): MockState => ({
@@ -129,6 +132,7 @@ export const emptyState = (): MockState => ({
   jobs: [],
   tagSuggestions: {},
   calls: [],
+  urls: [],
   bodies: [],
   forced: {},
   connectError: null,
@@ -725,7 +729,8 @@ const routes: Array<[string, RegExp, Handler]> = [
       if (c.status === "needs_reconnect") return json(route, 409, RECONNECT_BODY);
       if (params[2] === "mark-important") Object.assign(e, { isImportant: true, action: "needs_action" });
       if (params[2] === "unmark-important") Object.assign(e, { isImportant: false, action: "info" });
-      if (params[2] === "archive") Object.assign(e, { isArchived: true, action: "noise" });
+      // Archiving also removes the star (Backend messageService.archive calls unstar).
+      if (params[2] === "archive") Object.assign(e, { isArchived: true, isImportant: false, action: "noise" });
       if (params[2] === "unarchive") Object.assign(e, { isArchived: false, action: "info" });
       return json(route, 200, { success: true });
     }),
@@ -856,6 +861,7 @@ export async function mockApi(page: Page, state: MockState = emptyState()): Prom
     }
 
     state.calls.push(`${method} ${path}`);
+    state.urls.push(`${method} ${path}${url.search}`);
     let body: Record<string, unknown> = {};
     try {
       body = (request.postDataJSON() as Record<string, unknown>) ?? {};
@@ -884,7 +890,14 @@ export async function mockApi(page: Page, state: MockState = emptyState()): Prom
 export const test = base.extend<{
   consoleErrors: string[];
   expectResponse: (signature: string) => void;
+  /** Declares a browser console error the test provokes on purpose (the message frame's own "blocked by CSP" notes). */
+  expectConsole: (pattern: RegExp) => void;
 }>({
+  // eslint-disable-next-line no-empty-pattern -- Playwright requires the destructuring pattern
+  expectConsole: async ({}, run) => {
+    consolePatterns.length = 0;
+    await run((pattern) => consolePatterns.push(pattern));
+  },
   expectResponse: async ({ page }, run, testInfo) => {
     const set = allowedFor(testInfo.testId);
     page.once("close", () => allowedByTest.delete(testInfo.testId));
@@ -892,13 +905,14 @@ export const test = base.extend<{
   },
   consoleErrors: [
     // expectResponse is requested so its allow-list exists before the listeners start.
-    async ({ page, expectResponse }, run, testInfo) => {
+    async ({ page, expectResponse, expectConsole }, run, testInfo) => {
+      void expectConsole;
       expectResponse("GET /auth/me 401"); // the signed-out probe
       const errors: string[] = [];
       const allowed = allowedFor(testInfo.testId);
       page.on("console", (msg) => {
         // "Failed to load resource" lines are covered (with method and path) by the response listener below.
-        if (msg.type() === "error" && !msg.text().startsWith("Failed to load resource"))
+        if (msg.type() === "error" && !msg.text().startsWith("Failed to load resource") && !consolePatterns.some((p) => p.test(msg.text())))
           errors.push(`console: ${msg.text()}`);
       });
       page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
@@ -919,6 +933,7 @@ export const test = base.extend<{
   ],
 });
 
+const consolePatterns: RegExp[] = [];
 const allowedByTest = new Map<string, Set<string>>();
 function allowedFor(testId: string) {
   let set = allowedByTest.get(testId);

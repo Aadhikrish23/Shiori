@@ -540,7 +540,8 @@ test.describe("session", () => {
 });
 
 test.describe("one account's data never shows for the next", () => {
-  const dashboardNumbers = (page: Page) => page.getByText("Total Emails");
+  // Account B has no mailboxes, so its dashboard is the empty state: nothing of account A may be on it.
+  const dashboardNumbers = (page: Page) => page.getByText("Connect your first mailbox").first();
 
   test("sign out, then sign in as another account", async ({ page }) => {
     const { state } = await mockApi(page, twoAccounts());
@@ -561,7 +562,7 @@ test.describe("one account's data never shows for the next", () => {
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect(page.getByText(OTHER_EMAIL)).toHaveCount(1); // shown from 640 px up, in the DOM always
     await expect(page.getByText("Finance", { exact: true })).toHaveCount(0);
-    await expect(dashboardNumbers(page)).toHaveCount(0); // still loading: no counts at all
+    await expect(page.getByText("asha@example.com")).toHaveCount(0); // none of account A's mailboxes
 
     await spaGo(page, "/labels");
     await expect(page.getByRole("heading", { level: 1, name: "Labels" })).toBeVisible();
@@ -569,7 +570,7 @@ test.describe("one account's data never shows for the next", () => {
     await expect(page.getByText("asha@example.com")).toHaveCount(0);
 
     releaseLabels();
-    await expect(page.getByText("No labels created yet")).toBeVisible();
+    await expect(page.getByText("No labels yet")).toBeVisible();
     releaseDashboard();
     await spaGo(page, "/dashboard");
     await expect(dashboardNumbers(page)).toBeVisible();
@@ -596,7 +597,7 @@ test.describe("one account's data never shows for the next", () => {
     await spaGo(page, "/dashboard");
     await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
     await expect(page.getByText("Finance", { exact: true })).toHaveCount(0);
-    await expect(dashboardNumbers(page)).toHaveCount(0);
+    await expect(page.getByText("asha@example.com")).toHaveCount(0);
     releaseDashboard();
     await expect(dashboardNumbers(page)).toBeVisible();
     await expect(page.getByText("Finance", { exact: true })).toHaveCount(0);
