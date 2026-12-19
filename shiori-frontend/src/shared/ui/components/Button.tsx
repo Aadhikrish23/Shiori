@@ -22,7 +22,8 @@ const variants: Record<Variant, string> = {
 };
 
 const sizes = {
-  sm: "h-9 px-3 text-sm md:h-8",
+  // 44 px touch targets on phones, compact from 768 px up
+  sm: "h-11 px-3 text-sm md:h-8",
   md: "h-11 px-4 text-base md:h-9",
 };
 
@@ -34,23 +35,26 @@ const Button = ({
   disabled,
   className,
   type = "button",
+  onClick,
   ...rest
 }: Props) => (
   <button
     type={type}
-    disabled={disabled || loading}
+    disabled={disabled}
     aria-busy={loading || undefined}
+    // While loading the button stays enabled-looking (full-contrast label) but ignores clicks.
+    onClick={loading ? (e) => e.preventDefault() : onClick}
     className={cn(
       "inline-flex items-center justify-center gap-2 rounded-control font-medium whitespace-nowrap select-none",
       "transition-[background-color,border-color,color,transform] duration-[120ms] ease-out-soft active:translate-y-px",
-      "disabled:cursor-not-allowed disabled:opacity-50",
+      "disabled:cursor-not-allowed disabled:opacity-50 aria-busy:cursor-progress",
       sizes[size],
       variants[variant],
       className,
     )}
     {...rest}
   >
-    {loading && <Spinner size={14} />}
+    {loading && <Spinner decorative size={14} />}
     {children}
   </button>
 );

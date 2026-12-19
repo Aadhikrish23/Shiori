@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Dialog from "../components/Dialog";
 import Navbar from "./Navbar";
 import Sidebar from "./Sidebar";
@@ -10,6 +10,16 @@ import SidebarNav from "./SidebarNav";
  */
 const Layout = ({ children }: { children: React.ReactNode }) => {
   const [menuOpen, setMenuOpen] = useState(false);
+
+  // The drawer only exists below 768 px: close it if the viewport grows past that (rotation, resizing).
+  useEffect(() => {
+    const wide = window.matchMedia("(min-width: 768px)");
+    const onChange = (e: MediaQueryListEvent) => {
+      if (e.matches) setMenuOpen(false);
+    };
+    wide.addEventListener("change", onChange);
+    return () => wide.removeEventListener("change", onChange);
+  }, []);
 
   return (
     <div className="min-h-screen bg-bg md:flex">

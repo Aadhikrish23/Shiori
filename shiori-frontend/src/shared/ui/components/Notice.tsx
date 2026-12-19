@@ -13,6 +13,8 @@ interface Props {
   /** An action, usually a Button size="sm". */
   action?: ReactNode;
   className?: string;
+  /** Set to false when an enclosing live region already announces this notice (toasts). Default true. */
+  announce?: boolean;
 }
 
 const styles: Record<Tone, { box: string; icon: ReactNode }> = {
@@ -23,9 +25,9 @@ const styles: Record<Tone, { box: string; icon: ReactNode }> = {
 };
 
 /** Inline message that stays in the page flow. Errors use role="alert", everything else role="status". */
-const Notice = ({ tone = "info", title, children, action, className }: Props) => (
+const Notice = ({ tone = "info", title, children, action, className, announce = true }: Props) => (
   <div
-    role={tone === "danger" ? "alert" : "status"}
+    role={announce ? (tone === "danger" ? "alert" : "status") : undefined}
     className={cn("flex items-start gap-3 rounded-panel border p-3 text-base", styles[tone].box, className)}
   >
     <span className="mt-0.5 shrink-0" aria-hidden="true">

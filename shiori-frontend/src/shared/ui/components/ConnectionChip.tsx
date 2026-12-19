@@ -29,6 +29,7 @@ const ConnectionChip = ({ connection, compact = false, className }: Props) => {
   return (
     <span
       title={name}
+      role={compact ? "img" : undefined}
       aria-label={compact ? name : undefined}
       style={connectionColorVars(connection.id)}
       className={cn(

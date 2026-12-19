@@ -18,6 +18,33 @@ interface Props {
   hideTitle?: boolean;
 }
 
+// Open dialogs, bottom to top. Only the top one reacts to keys; the ones below it and the app root are inert.
+const stack: HTMLElement[] = [];
+let savedOverflow = "";
+
+const pushDialog = (el: HTMLElement) => {
+  if (stack.length === 0) {
+    savedOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.getElementById("root")?.setAttribute("inert", "");
+  } else {
+    stack[stack.length - 1].inert = true;
+  }
+  stack.push(el);
+};
+
+const popDialog = (el: HTMLElement) => {
+  const i = stack.indexOf(el);
+  if (i === -1) return;
+  stack.splice(i, 1);
+  if (stack.length === 0) {
+    document.body.style.overflow = savedOverflow;
+    document.getElementById("root")?.removeAttribute("inert");
+  } else if (i === stack.length) {
+    stack[stack.length - 1].inert = false;
+  }
+};
+
 const FOCUSABLE =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -26,6 +53,7 @@ const FOCUSABLE =
  * Esc and the scrim close it, focus returns to what opened it, and the page behind does not scroll.
  */
 const Dialog = ({ open, onClose, title, description, children, footer, variant = "center", hideTitle }: Props) => {
+  const layerRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   const titleId = useId();
@@ -38,12 +66,15 @@ const Dialog = ({ open, onClose, title, description, children, footer, variant =
   useEffect(() => {
     if (!open) return;
     const previous = document.activeElement as HTMLElement | null;
+    const layer = layerRef.current!;
     const panel = panelRef.current!;
     const items = () => Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE));
 
+    pushDialog(layer);
     (items().find((el) => el.dataset.autofocus !== undefined) ?? items()[0] ?? panel).focus();
 
     const onKey = (e: KeyboardEvent) => {
+      if (stack[stack.length - 1] !== layer) return; // a dialog opened above this one owns the keyboard
       if (e.key === "Escape") {
         e.stopPropagation();
         onCloseRef.current();
@@ -58,21 +89,20 @@ const Dialog = ({ open, onClose, title, description, children, footer, variant =
       const first = list[0];
       const last = list[list.length - 1];
       const active = document.activeElement;
-      if (e.shiftKey && (active === first || !panel.contains(active))) {
+      // The panel itself (tabIndex -1, reachable by clicking empty space) counts as "before the first" control.
+      if (e.shiftKey && (active === first || active === panel || !panel.contains(active))) {
         e.preventDefault();
         last.focus();
-      } else if (!e.shiftKey && (active === last || !panel.contains(active))) {
+      } else if (!e.shiftKey && (active === last || active === panel || !panel.contains(active))) {
         e.preventDefault();
         first.focus();
       }
     };
 
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     document.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("keydown", onKey, true);
-      document.body.style.overflow = overflow;
+      popDialog(layer);
       previous?.focus?.();
     };
   }, [open]);
@@ -82,7 +112,7 @@ const Dialog = ({ open, onClose, title, description, children, footer, variant =
   const drawer = variant === "drawer";
 
   return createPortal(
-    <div className="fixed inset-0 z-50">
+    <div ref={layerRef} className="fixed inset-0 z-50">
       <div className="motion-fade absolute inset-0 bg-[var(--scrim)]" onClick={onClose} aria-hidden="true" />
       <div
         ref={panelRef}

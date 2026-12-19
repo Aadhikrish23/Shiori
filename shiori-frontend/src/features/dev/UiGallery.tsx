@@ -25,6 +25,7 @@ const connections = [
 /** Development-only page that shows every shared component in one place (route /dev/ui). Not shipped in production. */
 const UiGallery = () => {
   const [open, setOpen] = useState(false);
+  const [nested, setNested] = useState(false);
   const { push } = useToast();
 
   return (
@@ -96,7 +97,7 @@ const UiGallery = () => {
           <EmptyState icon={Mail} title="No messages processed yet" action={<Button>Connect Gmail</Button>}>
             Connect a mailbox, then run processing from Emails.
           </EmptyState>
-          <Card className="space-y-3">
+          <Card id="loading-card" className="space-y-3">
             <p className="text-sm text-muted">Loading</p>
             <Skeleton className="h-4 w-2/3" />
             <Skeleton className="h-4 w-1/2" />
@@ -107,6 +108,7 @@ const UiGallery = () => {
         <div className="flex flex-wrap gap-3">
           <Button variant="secondary" onClick={() => setOpen(true)}>Open dialog</Button>
           <Button variant="secondary" onClick={() => push({ tone: "ok", message: "Schedule saved", detail: "The next run is in 55 minutes." })}>Show toast</Button>
+          <Button variant="secondary" onClick={() => push({ tone: "danger", message: "Could not save the schedule", detail: "Check your connection and save again." })}>Show error toast</Button>
         </div>
 
         <Dialog
@@ -124,7 +126,16 @@ const UiGallery = () => {
           <Field label="Type the address to confirm">
             <Input data-autofocus />
           </Field>
+          <Button variant="ghost" size="sm" className="mt-3" onClick={() => setNested(true)}>Review what is deleted</Button>
         </Dialog>
+
+        <Dialog
+          open={nested}
+          onClose={() => setNested(false)}
+          title="What is deleted"
+          description="Processed message records, labels you opted this mailbox out of, and its schedule."
+          footer={<Button onClick={() => setNested(false)}>Close</Button>}
+        />
       </div>
     </Layout>
   );

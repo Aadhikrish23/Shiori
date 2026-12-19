@@ -2,6 +2,21 @@ import { mockApi, seededState, test, expect } from "./helpers/mockApi";
 
 // The signed-in app shell and the shared components, on the desktop and phone projects.
 
+const noOverflow = async (page: import("@playwright/test").Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+/** Visible interactive controls whose box is shorter than 44 px (the skip link is 1 px until focused and is skipped). */
+const shortControls = (page: import("@playwright/test").Page) =>
+  page
+    .locator('button, a[href], input, select, textarea, [role="button"]')
+    .evaluateAll((els) =>
+      els
+        .map((el) => ({ el: el as HTMLElement, r: el.getBoundingClientRect() }))
+        .filter(({ r }) => r.width > 2 && r.height > 2 && getComputedStyle(els[0].ownerDocument.body).display !== "none")
+        .filter(({ r }) => r.height < 43.5)
+        .map(({ el, r }) => `${el.tagName.toLowerCase()} "${(el.innerText || el.getAttribute("aria-label") || el.id).trim().slice(0, 30)}" ${Math.round(r.height)}px`),
+    );
+
 test.describe("app shell", () => {
   test.beforeEach(async ({ page }) => {
     await mockApi(page, seededState());
@@ -16,11 +31,7 @@ test.describe("app shell", () => {
     await expect(skip).toBeVisible();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("main")).toBeFocused();
-
-    const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    );
-    expect(overflow).toBeLessThanOrEqual(0);
+    expect(await noOverflow(page)).toBeLessThanOrEqual(0);
   });
 
   test("navigation is a rail on desktop and a drawer on phones", async ({ page, isMobile }) => {
@@ -45,12 +56,36 @@ test.describe("app shell", () => {
     await expect(open).toBeFocused();
   });
 
+  test("drawer: Shift+Tab from the panel itself wraps to the last link, and the page behind is inert", async ({ page, isMobile }) => {
+    test.skip(!isMobile, "the drawer only exists on phones");
+    await page.getByRole("button", { name: "Open navigation" }).click();
+    const dialog = page.getByRole("dialog", { name: "Navigation" });
+    await expect(dialog).toBeVisible();
+    await expect(page.locator("#root")).toHaveAttribute("inert", "");
+    await dialog.click({ position: { x: 150, y: 600 } }); // empty panel space: focus lands on the panel
+    await expect(dialog).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(dialog.getByRole("link", { name: "Settings" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#root")).not.toHaveAttribute("inert", "");
+  });
+
+  test("drawer closes when the viewport grows past 768 px", async ({ page, isMobile }) => {
+    test.skip(!isMobile, "the drawer only exists on phones");
+    await page.getByRole("button", { name: "Open navigation" }).click();
+    const dialog = page.getByRole("dialog", { name: "Navigation" });
+    await expect(dialog).toBeVisible();
+    await page.setViewportSize({ width: 900, height: 800 });
+    await expect(dialog).toBeHidden();
+    await expect(page.locator("#root")).not.toHaveAttribute("inert", "");
+    expect(await page.evaluate(() => document.body.style.overflow)).toBe("");
+  });
+
   test("every control is at least 44px tall on phones", async ({ page, isMobile }) => {
     test.skip(!isMobile, "touch target size is checked on the phone project");
-    const sizes = await page
-      .locator("header button, header a, main button, main a")
-      .evaluateAll((els) => els.map((el) => ({ name: (el as HTMLElement).innerText || el.getAttribute("aria-label"), h: el.getBoundingClientRect().height })));
-    for (const s of sizes) expect(s.h, String(s.name)).toBeGreaterThanOrEqual(36);
+    expect(await shortControls(page)).toEqual([]);
   });
 });
 
@@ -59,6 +94,11 @@ test.describe("component gallery", () => {
     await mockApi(page, seededState());
     await page.goto("/dev/ui");
     await expect(page.getByRole("heading", { name: "Components" })).toBeVisible();
+  });
+
+  test("every control is at least 44px tall on phones", async ({ page, isMobile }) => {
+    test.skip(!isMobile, "touch target size is checked on the phone project");
+    expect(await shortControls(page)).toEqual([]);
   });
 
   test("dialog opens with focus inside, traps Tab, closes on Escape and returns focus", async ({ page }) => {
@@ -75,11 +115,77 @@ test.describe("component gallery", () => {
     await expect(opener).toBeFocused();
   });
 
+  test("dialog: Shift+Tab from the panel itself wraps to the last control, Tab on the last wraps to the first", async ({ page }) => {
+    await page.getByRole("button", { name: "Open dialog" }).click();
+    const dialog = page.getByRole("dialog", { name: "Remove studio@example.com" });
+    await dialog.click({ position: { x: 4, y: 4 } }); // padding of the panel: focus lands on the panel
+    await expect(dialog).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(dialog.getByRole("button", { name: "Remove mailbox" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+  });
+
+  test("while a dialog is open the page behind is inert and cannot take focus", async ({ page }) => {
+    const root = page.locator("#root");
+    await page.getByRole("button", { name: "Open dialog" }).click();
+    await expect(root).toHaveAttribute("inert", "");
+    expect(await page.evaluate(() => document.body.style.overflow)).toBe("hidden");
+    // Programmatic focus on a background control does nothing while inert.
+    await page.evaluate(() => (document.querySelector("#root button") as HTMLElement).focus());
+    expect(await page.evaluate(() => !!document.activeElement?.closest("#root"))).toBe(false);
+    await page.keyboard.press("Escape");
+    await expect(root).not.toHaveAttribute("inert", "");
+    expect(await page.evaluate(() => document.body.style.overflow)).toBe("");
+  });
+
+  test("stacked dialogs: Escape closes only the top one, overflow and inert are restored once, at the end", async ({ page }) => {
+    await page.getByRole("button", { name: "Open dialog" }).click();
+    await page.getByRole("button", { name: "Review what is deleted" }).click();
+    const top = page.getByRole("dialog", { name: "What is deleted" });
+    const first = page.getByRole("dialog", { name: "Remove studio@example.com" });
+    await expect(top).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(top).toBeHidden();
+    await expect(first).toBeVisible();
+    await expect(page.locator("#root")).toHaveAttribute("inert", "");
+    expect(await page.evaluate(() => document.body.style.overflow)).toBe("hidden");
+    await expect(page.getByRole("button", { name: "Review what is deleted" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(first).toBeHidden();
+    await expect(page.locator("#root")).not.toHaveAttribute("inert", "");
+    expect(await page.evaluate(() => document.body.style.overflow)).toBe("");
+  });
+
   test("toast announces and can be dismissed", async ({ page }) => {
     await page.getByRole("button", { name: "Show toast" }).click();
-    const toast = page.locator("[aria-live=polite]").getByRole("status").filter({ hasText: "Schedule saved" });
+    const region = page.locator("[aria-live=polite]");
+    const toast = region.getByText("Schedule saved");
     await expect(toast).toBeVisible();
-    await page.getByRole("button", { name: "Dismiss" }).click();
+    await region.getByRole("button", { name: "Dismiss" }).click();
+    await expect(toast).toBeHidden();
+  });
+
+  test("a danger toast is announced by one alert region, not an alert nested in a polite region", async ({ page }) => {
+    await page.getByRole("button", { name: "Show error toast" }).click();
+    const alert = page.getByRole("alert").filter({ hasText: "Could not save the schedule" });
+    await expect(alert).toBeVisible();
+    expect(await page.locator("[aria-live=polite] [role=alert]").count()).toBe(0);
+    expect(await alert.locator("[role=alert], [role=status]").count()).toBe(0);
+  });
+
+  test("toast auto-dismiss pauses on hover", async ({ page }) => {
+    await page.clock.install();
+    await page.goto("/dev/ui");
+    await expect(page.getByRole("heading", { name: "Components" })).toBeVisible();
+    await page.getByRole("button", { name: "Show toast" }).click();
+    const toast = page.locator("[aria-live=polite]").getByText("Schedule saved");
+    await expect(toast).toBeVisible();
+    await toast.hover();
+    await page.clock.fastForward(8000);
+    await expect(toast).toBeVisible();
+    await page.mouse.move(5, 5);
+    await page.clock.fastForward(8000);
     await expect(toast).toBeHidden();
   });
 
@@ -91,9 +197,32 @@ test.describe("component gallery", () => {
     await expect(page.locator(`[id="${describedBy}"]`)).toHaveText("Use at least 8 characters.");
   });
 
-  test("connection chips always include the address in their name", async ({ page }) => {
-    await expect(page.getByTitle(/^studio@example.com, Gmail, needs reconnect$/).first()).toBeVisible();
+  test("connection chips expose the address as their accessible name", async ({ page }) => {
+    // compact chips are role=img with the address in the name
+    await expect(page.getByRole("img", { name: /studio@example\.com, Gmail, needs reconnect/ })).toBeVisible();
+    await expect(page.getByRole("img", { name: /^asha@example\.com, Gmail$/ })).toBeVisible();
+    // full chips show the address and the reconnect words as text
     await expect(page.getByText("Needs reconnect").first()).toBeVisible();
+  });
+
+  test("a loading button keeps a clean accessible name and a readable label", async ({ page }) => {
+    const loading = page.getByRole("button", { name: "Processing" });
+    await expect(loading).toHaveAttribute("aria-busy", "true");
+    await expect(loading.getByRole("status")).toHaveCount(0);
+    const opacity = await loading.evaluate((el) => getComputedStyle(el).opacity);
+    expect(Number(opacity)).toBe(1);
+  });
+
+  test("reduced motion stops the skeleton and the spinner", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const durations = await page.evaluate(() =>
+      ["#loading-card .skeleton", "#loading-card svg.animate-spin"].map((sel) => {
+        const el = document.querySelector(sel)!;
+        const s = getComputedStyle(el);
+        return { sel, name: s.animationName, duration: parseFloat(s.animationDuration) };
+      }),
+    );
+    for (const d of durations) expect(d.name === "none" || d.duration <= 0.001, JSON.stringify(d)).toBe(true);
   });
 });
 

@@ -3,6 +3,9 @@ import { mockApi, test, expect } from "./helpers/mockApi";
 // Smoke test of the signed-out entry page: it renders, is quiet, fits the phone, is keyboard reachable and themeable.
 
 test.describe("login page", () => {
+  // The theme test must not depend on the runner's system theme.
+  test.use({ colorScheme: "light" });
+
   test.beforeEach(async ({ page }) => {
     await mockApi(page);
     await page.goto("/auth/login");
@@ -55,6 +58,17 @@ test.describe("login page", () => {
     await expect(html).toHaveClass(/dark/);
     await page.getByRole("button", { name: /switch to light theme/i }).click();
     await expect(html).toHaveClass(/light/);
+  });
+});
+
+test.describe("system theme", () => {
+  test.use({ colorScheme: "dark" });
+
+  test("follows a dark system theme when nothing is saved", async ({ page }) => {
+    await mockApi(page);
+    await page.goto("/auth/login");
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    await expect(page.getByRole("button", { name: /switch to light theme/i })).toBeVisible();
   });
 });
 

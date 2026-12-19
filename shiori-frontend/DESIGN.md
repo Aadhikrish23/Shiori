@@ -24,7 +24,7 @@ nav item, selected message). Everything else stays plain on purpose.
 Fallbacks: `ui-sans-serif, system-ui, "Segoe UI", sans-serif` and `ui-serif, Georgia, serif`.
 Numbers in tables, counts and times use `font-variant-numeric: tabular-nums`.
 
-Scale (fixed rem, ratio about 1.15, no fluid type):
+Root font size is 100% (the user's browser setting), so every size below scales with it. Scale (fixed rem, ratio about 1.15, no fluid type):
 
 | Token | Size / line | Use |
 |---|---|---|
@@ -85,7 +85,7 @@ Focus ring: 2 px `--accent` outline with 2 px offset (5.3-5.8:1 on bg and rail l
 ## Spacing, radius, elevation
 
 - Spacing: 4 px base. Steps 4, 8, 12, 16, 24, 32, 48, 64. Related items 8-12 px apart, groups 24 px, page sections 32-48 px;
-  more space above a heading than below it. Rows are 40 px tall (36 px compact), controls 36 px, touch controls 44 px on phones.
+  more space above a heading than below it. Rows are 40 px tall (36 px compact), controls 36 px (Button sm 32 px) from 768 px up. Below 768 px every control (Button of any size, Input, Select, icon buttons, nav links) is at least 44 px tall; an e2e test checks every button, link and field in the shell and the component gallery.
 - Radius: 6 px controls and chips, 10 px panels and dialogs, full only for the status dot. One scale, no per-component radii.
 - Elevation: borders, not shadows. Panels are `surface` + 1 px `--border` on `--bg`. Only things that float over the page
   (dialog, toast, menu) get a shadow: `0 8px 24px rgb(0 0 0 / .14)` plus the border. Nothing lifts or scales on hover.
@@ -100,7 +100,7 @@ Focus ring: 2 px `--accent` outline with 2 px offset (5.3-5.8:1 on bg and rail l
 - Motion shows state: a dialog opening, a toast arriving, a skeleton waiting (slow opacity pulse), a button pressed (1 px down).
   There is no page-load choreography, no scroll-triggered reveal, no looping decoration.
 - `prefers-reduced-motion: reduce` removes all transitions and animations (a global rule in `index.css`); the skeleton stays
-  as a static tint.
+  as a static tint and the spinner stops (an e2e test checks both).
 - Theme switching has no animated transition.
 
 ## Voice (copy)
