@@ -50,7 +50,7 @@ export interface MockEmail {
   body: string;
   category: string;
   type: string;
-  action: "needs_action" | "info" | "noise";
+  action: "needs_action" | "waiting" | "info" | "noise";
   confidence: number;
   isArchived: boolean;
   isImportant: boolean;
@@ -69,8 +69,11 @@ export interface MockLabel {
 
 export interface MockJob {
   connectionId: string;
+  /** BullMQ states as the backend reports them: waiting, active, completed, failed, delayed ... or "idle" (job gone). */
   status: string;
   progress: number;
+  /** Not sent to the client: "bulk" jobs block a second bulk run (Backend processBulkEmails). */
+  kind?: "user" | "custom" | "bulk";
 }
 
 export interface MockState {
@@ -80,6 +83,8 @@ export interface MockState {
   emails: MockEmail[];
   labels: MockLabel[];
   jobs: MockJob[];
+  /** What GET /tags/suggestions answers per keyword (lower case); unknown keywords have none. */
+  tagSuggestions: Record<string, string[]>;
   /** Verbs of API calls seen, e.g. "POST /auth/login". Tests assert on this. */
   calls: string[];
   /** Bodies of the requests seen, in order, keyed like `calls`. Tests assert on what the page sent. */
@@ -122,6 +127,7 @@ export const emptyState = (): MockState => ({
   emails: [],
   labels: [],
   jobs: [],
+  tagSuggestions: {},
   calls: [],
   bodies: [],
   forced: {},
@@ -178,7 +184,7 @@ export const seededState = (over: Partial<MockState> = {}): MockState => {
     snippet: `${subject}. Preview text for message ${n}.`,
     body: `<p>${subject}</p>`,
     category,
-    type: action === "noise" ? "promo" : "personal",
+    type: action === "noise" ? "promotion" : "primary",
     action,
     confidence: 0.9,
     isArchived: false,
@@ -214,6 +220,23 @@ const json = (route: Route, status: number, body: unknown) =>
 const origin = (route: Route) => route.request().headers()["origin"] ?? "http://localhost:5173";
 
 const NOT_FOUND = { message: "Not found" };
+
+/** Backend labelConfig.controller readLabelInput: name 1..60 once trimmed, at most 30 tags of 1..40 characters. */
+const labelInput = (body: Record<string, unknown>): { name: string; tags: string[] } | { error: string } => {
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  if (!name || name.length > 60) return { error: "name must be 1 to 60 characters" };
+  const tags = body.tags;
+  if (!Array.isArray(tags) || tags.length > 30) return { error: "tags must be a list of at most 30" };
+  const cleaned = tags.map((t) => (typeof t === "string" ? t.trim() : ""));
+  if (cleaned.some((t) => !t || t.length > 40)) return { error: "each tag must be 1 to 40 characters" };
+  return { name, tags: cleaned };
+};
+
+const withoutOptOuts = (label: MockLabel) => {
+  const copy: Partial<MockLabel> = { ...label };
+  delete copy.optedOutConnectionIds;
+  return copy;
+};
 
 /** A Google consent URL like the backend's; `mock_flow` tells the stand-in consent screen what is being connected. */
 const googleUrl = (flow: "new" | string) =>
@@ -513,25 +536,60 @@ const routes: Array<[string, RegExp, Handler]> = [
   [
     "POST",
     /^\/email\/process-(user|custom|bulk)$/,
-    requireSession(({ route, body, state }) => {
-      const picked = resolveChosen(state, body.connectionIds);
-      if (!picked) return json(route, 404, NOT_FOUND);
-      const ids = picked.filter((c) => c.status === "active").map((c) => c.id);
-      const jobs = ids.map((connectionId) => ({ connectionId, status: "waiting", progress: 0 }));
-      state.jobs.push(...jobs);
-      return json(route, 200, { message: "Job added", jobs, skipped: [] });
+    requireSession(({ route, params, body, state }) => {
+      const kind = params[0] as "user" | "custom" | "bulk";
+      // Backend processCustomRange validates the range before it looks at the connections.
+      if (kind === "custom") {
+        if (!body.startDate || !body.endDate) return json(route, 400, { message: "Missing required fields" });
+        const start = new Date(String(body.startDate));
+        const end = new Date(String(body.endDate));
+        if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end)
+          return json(route, 400, { message: "Invalid date range" });
+      }
+      // Backend resolveTargets: all of the account's connections, or exactly the named ones (at most 20, all owned).
+      const requested = body.connectionIds;
+      let picked: MockConnection[];
+      if (requested === undefined) picked = ownedConnections(state);
+      else {
+        if (!Array.isArray(requested) || requested.some((id) => typeof id !== "string"))
+          return json(route, 400, { message: "connectionIds must be a list of ids" });
+        if (requested.length > 20) return json(route, 400, { message: "At most 20 connections at a time" });
+        const found = [...new Set(requested as string[])].map((id) => ownedConnections(state).find((c) => c.id === id));
+        if (found.some((c) => !c)) return json(route, 404, NOT_FOUND);
+        picked = found as MockConnection[];
+      }
+      const active = picked.filter((c) => c.status === "active");
+      const skipped = picked.filter((c) => c.status !== "active").map((c) => c.id);
+      if (!active.length)
+        return json(route, 400, skipped.length ? { message: "No connected mailbox", skipped } : { message: "No connected mailbox" });
+      if (kind === "bulk" && state.jobs.some((j) => j.kind === "bulk" && ["waiting", "active", "delayed"].includes(j.status) && active.some((c) => c.id === j.connectionId)))
+        return json(route, 400, { message: "Bulk processing already running. Try later." });
+      const jobs = active.map((c) => ({ connectionId: c.id, jobId: `${kind}-${c.id}-1` }));
+      // Each connection remembers its latest job only.
+      state.jobs = state.jobs.filter((j) => !active.some((c) => c.id === j.connectionId));
+      state.jobs.push(...active.map((c) => ({ connectionId: c.id, status: "waiting", progress: 0, kind })));
+      const message = { user: "User job added", custom: "Custom processing job added", bulk: "Bulk processing started" }[kind];
+      return json(route, 200, { message, jobs, skipped });
     }),
   ],
   [
     "GET",
     /^\/email\/job-status$/,
-    requireSession(({ route, state }) => json(route, 200, { jobs: state.jobs })),
+    requireSession(({ route, state }) =>
+      json(route, 200, { jobs: state.jobs.map(({ connectionId, status, progress }) => ({ connectionId, status, progress })) }),
+    ),
   ],
   [
     "POST",
     /^\/email\/cancel-job$/,
     requireSession(({ route, body, state }) => {
-      state.jobs = state.jobs.filter((j) => j.connectionId !== body.connectionId);
+      // Backend cancelJob: unknown or foreign connection 404, no job 400, a job a worker holds cannot be removed (409).
+      const c = typeof body.connectionId === "string" ? ownedConnections(state).find((x) => x.id === body.connectionId) : undefined;
+      if (!c) return json(route, 404, NOT_FOUND);
+      const job = state.jobs.find((j) => j.connectionId === c.id);
+      if (!job) return json(route, 400, { message: "No active job" });
+      if (job.status === "active") return json(route, 409, { message: "Job is already running and cannot be cancelled" });
+      state.jobs = state.jobs.filter((j) => j !== job);
       return json(route, 200, { message: "Job cancelled" });
     }),
   ],
@@ -597,11 +655,14 @@ const routes: Array<[string, RegExp, Handler]> = [
     requireSession(({ route, url, state }) => {
       const conns = chosen(state, url);
       if (!conns) return json(route, 404, NOT_FOUND);
+      // Backend getEmailOverview: a mailbox that needs a reconnect cannot be asked, so it counts no total and is listed.
+      const live = conns.filter((c) => c.status === "active");
       const processed = state.emails.filter((e) => conns.some((c) => c.id === e.connectionId)).length;
+      const processedLive = state.emails.filter((e) => live.some((c) => c.id === e.connectionId)).length;
       return json(route, 200, {
-        totalEmailsFetched: processed + 20 * conns.length,
+        totalEmailsFetched: processedLive + 20 * live.length,
         totalProcessed: processed,
-        totalUnprocessed: 20 * conns.length,
+        totalUnprocessed: 20 * live.length,
         skipped: conns.filter((c) => c.status === "needs_reconnect").map((c) => c.id),
       });
     }),
@@ -614,15 +675,21 @@ const routes: Array<[string, RegExp, Handler]> = [
       const picked = chosen(state, url);
       if (!picked) return json(route, 404, NOT_FOUND);
       const ids = picked.map((c) => c.id);
-      const page = Math.max(1, Number(q.get("page")) || 1);
-      const limit = Math.min(50, Math.max(1, Number(q.get("limit")) || 20)); // the server caps at 50
+      const page = Math.min(10_000, Math.max(1, parseInt(q.get("page") ?? "") || 1));
+      const limit = Math.min(50, Math.max(1, parseInt(q.get("limit") ?? "") || 20)); // the server caps at 50
+      // Backend getEmailList: an unknown action or type is a 400, not "no filter".
+      if (q.get("action") && !["needs_action", "waiting", "info", "noise"].includes(q.get("action")!))
+        return json(route, 400, { message: "Unknown action" });
+      if (q.get("type") && !["primary", "update", "alert", "promotion"].includes(q.get("type")!))
+        return json(route, 400, { message: "Unknown type" });
       let rows = state.emails.filter((e) => ids.includes(e.connectionId));
       if (q.get("action")) rows = rows.filter((e) => e.action === q.get("action"));
       if (q.get("type")) rows = rows.filter((e) => e.type === q.get("type"));
       if (q.get("label")) rows = rows.filter((e) => e.category === q.get("label"));
-      rows = rows.filter((e) => e.isArchived === (q.get("isArchived") === "true"));
+      // Archived messages are listed too unless asked for alone (isArchived=true is "only archived", never "hide them").
+      if (q.get("isArchived") === "true") rows = rows.filter((e) => e.isArchived);
       if (q.get("isImportant") === "true") rows = rows.filter((e) => e.isImportant);
-      rows.sort((a, b) => Date.parse(b.receivedAt) - Date.parse(a.receivedAt));
+      rows.sort((a, b) => Date.parse(b.processedAt) - Date.parse(a.processedAt));
       const data = rows.slice((page - 1) * limit, page * limit).map((e) => emailView(state, e));
       return json(route, 200, {
         data,
@@ -663,32 +730,50 @@ const routes: Array<[string, RegExp, Handler]> = [
       return json(route, 200, { success: true });
     }),
   ],
+  // ---- tags ----
+  [
+    "GET",
+    /^\/tags\/suggestions$/,
+    requireSession(({ route, url, state }) => {
+      const keyword = url.searchParams.get("keyword");
+      if (!keyword) return json(route, 400, { message: "Keyword required" });
+      return json(route, 200, { tags: state.tagSuggestions[keyword.toLowerCase()] ?? [] });
+    }),
+  ],
   // ---- labels ----
   ["GET", /^\/labels$/, requireSession(({ route, state }) => json(route, 200, state.labels.filter((l) => l.accountId === state.sessionAccountId)))],
   [
     "POST",
     /^\/labels$/,
     requireSession(({ route, body, state }) => {
+      const input = labelInput(body);
+      if ("error" in input) return json(route, 400, { message: input.error });
+      // The unique (account, name) index makes a duplicate a thrown error, which the backend turns into a 500.
+      if (state.labels.some((l) => l.accountId === state.sessionAccountId && l.name === input.name.toLowerCase()))
+        return json(route, 500, { error: "Internal Server Error" });
       const label: MockLabel = {
         id: crypto.randomUUID(),
         accountId: state.sessionAccountId!,
-        name: String(body.name ?? ""),
-        tags: (body.tags as string[]) ?? [],
-        description: String(body.description ?? ""),
+        name: input.name.toLowerCase(),
+        tags: input.tags.map((t) => t.toLowerCase()),
+        description: "",
         optedOutConnectionIds: [],
       };
       state.labels.push(label);
-      return json(route, 200, label);
+      // The create answer is the bare label row: no optedOutConnectionIds.
+      return json(route, 200, withoutOptOuts(label));
     }),
   ],
   [
     "PUT",
     /^\/labels\/([^/]+)$/,
     requireSession(({ route, params, body, state }) => {
+      const input = labelInput(body);
+      if ("error" in input) return json(route, 400, { message: input.error });
       const l = state.labels.find((x) => x.id === params[0] && x.accountId === state.sessionAccountId);
       if (!l) return json(route, 404, NOT_FOUND);
-      Object.assign(l, { name: body.name ?? l.name, tags: body.tags ?? l.tags, description: body.description ?? l.description });
-      return json(route, 200, l);
+      Object.assign(l, { name: input.name.toLowerCase(), tags: input.tags.map((t) => t.toLowerCase()) });
+      return json(route, 200, withoutOptOuts(l));
     }),
   ],
   [

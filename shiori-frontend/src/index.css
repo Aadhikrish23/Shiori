@@ -226,6 +226,15 @@
   }
 }
 
+@keyframes shiori-slide-in-right {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
 @keyframes shiori-pulse {
   0%,
   100% {
@@ -246,6 +255,10 @@
 
 .motion-slide-in {
   animation: shiori-slide-in 220ms var(--ease-out-soft) both;
+}
+
+.motion-slide-in-right {
+  animation: shiori-slide-in-right 220ms var(--ease-out-soft) both;
 }
 
 .skeleton {

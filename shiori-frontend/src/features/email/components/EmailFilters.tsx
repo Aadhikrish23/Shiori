@@ -8,7 +8,7 @@ interface Props {
 }
 
 const EmailFilters = ({ filters, setFilters, onBulkArchive }: Props) => {
-  const { configs } = useLabels();
+  const { data: configs = [] } = useLabels();
 
   return (
     <div className="flex items-center justify-between mb-5 flex-wrap gap-4">

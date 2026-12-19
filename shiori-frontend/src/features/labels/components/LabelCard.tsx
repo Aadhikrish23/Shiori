@@ -1,80 +1,68 @@
-// File: LabelCard.tsx
-
+import { Pencil, Trash2 } from "lucide-react";
 import Button from "../../../shared/ui/components/Button";
+import LinkButton from "../../../shared/ui/components/LinkButton";
+import type { Connection } from "../../../services/connectionService";
+import type { Label } from "../../../services/labelService";
+import LabelSwitch from "./LabelSwitch";
 
 interface Props {
-  id: string;
-  name: string;
-  tags: string[];
-  onDelete: () => void;
-  onEdit: () => void;
+  label: Label;
+  connections: Connection[];
+  colors: Record<string, number>;
+  onEdit: (label: Label) => void;
+  onDelete: (label: Label) => void;
 }
 
-const LabelCard = ({ name, tags, onDelete, onEdit }: Props) => {
-  return (
-    <div
-      className="
-        group relative p-5 rounded-xl border
-        bg-[var(--card)] border-[var(--border)]
-        transition-all duration-300
-        hover:shadow-lg hover:scale-[1.02]
-        hover:border-blue-500/30
-        overflow-hidden
-      "
-    >
-      {/* Glow effect */}
-      <div className="
-        absolute inset-0 opacity-0 group-hover:opacity-100
-        bg-gradient-to-r from-blue-500/10 to-purple-500/10
-        transition
-      " />
-
-      {/* HEADER */}
-      <div className="flex justify-between items-start mb-3 relative z-10">
-        <h3 className="text-lg font-semibold text-[var(--text)] capitalize">
-          {name}
-        </h3>
-
-        <div className="
-          opacity-0 group-hover:opacity-100
-          transition flex gap-2
-        ">
-          <Button variant="ghost" onClick={onEdit}>
-            Edit
-          </Button>
-          <Button variant="danger" onClick={onDelete}>
-            Delete
-          </Button>
-        </div>
-      </div>
-
-      {/* TAGS */}
-      <div className="flex gap-2 flex-wrap relative z-10">
-        {tags.slice(0, 5).map((tag) => (
-          <span
-            key={tag}
-            className="
-              px-2 py-1 text-xs rounded-full
-              bg-blue-500/10 text-blue-400
-            "
-          >
-            {tag}
-          </span>
-        ))}
-
-        {tags.length > 5 && (
-          <span className="text-xs text-[var(--muted)]">
-            +{tags.length - 5} more
-          </span>
+/**
+ * One label as a ledger row: name, tags and its actions, then one switch per mailbox. The actions are always on
+ * screen (not revealed on hover), so keyboard and touch reach them.
+ */
+const LabelCard = ({ label, connections, colors, onEdit, onDelete }: Props) => (
+  <li className="px-5 py-4">
+    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+      <div className="min-w-0 flex-1">
+        <h2 className="font-sans text-md font-semibold capitalize text-ink">{label.name}</h2>
+        {label.tags.length > 0 ? (
+          <ul className="mt-2 flex flex-wrap gap-1.5" aria-label={`Tags of ${label.name}`}>
+            {label.tags.map((tag) => (
+              <li key={tag} className="inline-flex h-6 items-center rounded-control border border-line bg-rail px-2 text-xs text-muted">
+                {tag}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-1 text-sm text-muted">No tags yet. Add some so Shiori knows what belongs here.</p>
         )}
       </div>
-
-      {/* FOOTER */}
-      <p className="text-xs text-[var(--muted)] mt-4 relative z-10">
-        {tags.length} keywords
-      </p>
+      <div className="flex items-center gap-2">
+        <Button size="sm" variant="secondary" aria-label={`Edit ${label.name}`} onClick={() => onEdit(label)}>
+          <Pencil size={16} strokeWidth={1.75} aria-hidden="true" />
+          Edit
+        </Button>
+        <Button size="sm" variant="danger-outline" aria-label={`Delete ${label.name}`} onClick={() => onDelete(label)}>
+          <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
+          Delete
+        </Button>
+      </div>
     </div>
-  );
-};
+
+    <div className="mt-3 border-t border-line pt-2">
+      {connections.length > 0 ? (
+        <div className="flex flex-col gap-x-6 sm:flex-row sm:flex-wrap">
+          {connections.map((c) => (
+            <LabelSwitch key={c.id} label={label} connection={c} colorIndex={colors[c.id] ?? 0} />
+          ))}
+        </div>
+      ) : (
+        <p className="py-1 text-sm text-muted">
+          Connect a mailbox to choose where this label applies.{" "}
+          <LinkButton to="/settings" variant="ghost" size="sm" className="-ml-1 text-accent">
+            Open Settings
+          </LinkButton>
+        </p>
+      )}
+    </div>
+  </li>
+);
 
 export default LabelCard;

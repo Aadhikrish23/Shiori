@@ -1,91 +1,89 @@
-// File: src/features/labels/pages/Labels.tsx
-
-import Layout from "../../../shared/ui/layout/Layout";
+import { Plus, Tags } from "lucide-react";
 import { useState } from "react";
-import CreateLabelModal from "../components/CreateLabelModal";
-import LabelCard from "../components/LabelCard";
-import { useLabels } from "../hooks/useLabels";
+import Layout from "../../../shared/ui/layout/Layout";
 import Button from "../../../shared/ui/components/Button";
+import EmptyState from "../../../shared/ui/components/EmptyState";
+import Notice from "../../../shared/ui/components/Notice";
+import SectionHeader from "../../../shared/ui/components/SectionHeader";
+import Skeleton from "../../../shared/ui/components/Skeleton";
+import type { Label } from "../../../services/labelService";
+import { useConnectionColors, useConnections } from "../../connections/hooks/useConnections";
+import DeleteLabelDialog from "../components/DeleteLabelDialog";
+import LabelCard from "../components/LabelCard";
+import LabelFormDialog from "../components/LabelFormDialog";
+import { useLabels } from "../hooks/useLabels";
 
 const Labels = () => {
-  const [open, setOpen] = useState(false);
-  const [editingLabel, setEditingLabel] = useState<any>(null);
+  const labels = useLabels();
+  const connections = useConnections();
+  const colors = useConnectionColors();
+  // `undefined` is closed, `null` is a new label, a Label is being edited.
+  const [editing, setEditing] = useState<Label | null | undefined>(undefined);
+  const [deleting, setDeleting] = useState<Label | null>(null);
 
-  const { configs, deleteConfig } = useLabels();
+  const list = labels.data ?? [];
+  const otherNames = list.filter((l) => l.id !== editing?.id).map((l) => l.name.toLowerCase());
+  const createButton = (
+    <Button onClick={() => setEditing(null)}>
+      <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
+      Create label
+    </Button>
+  );
 
   return (
     <Layout>
-      <div className="space-y-6">
+      <SectionHeader
+        as="h1"
+        title="Labels"
+        subtitle="How Shiori sorts your mail. Switch a label off for any mailbox it should skip."
+        right={list.length > 0 ? createButton : undefined}
+      />
 
-        {/* HEADER */}
-        <div className="flex justify-between items-center">
-          <div>
-            <h1 className="text-2xl font-bold text-[var(--text)]">
-              Labels
-            </h1>
-            <p className="text-sm text-[var(--muted)]">
-              Organize how AI categorizes your emails
-            </p>
-          </div>
-
-          <Button
-            onClick={() => {
-              setEditingLabel(null);
-              setOpen(true);
-            }}
-          >
-            + Create Label
-          </Button>
+      {labels.isPending && (
+        <div role="status" className="space-y-3">
+          <span className="sr-only">Loading labels</span>
+          <Skeleton className="h-28" />
+          <Skeleton className="h-28" />
         </div>
+      )}
 
-        {/* GRID */}
-        {configs.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-20 border border-dashed border-[var(--border)] rounded-xl">
-            <p className="text-[var(--muted)] text-sm">
-              No labels created yet
-            </p>
-
-            <Button
-              className="mt-4"
-              onClick={() => {
-                setEditingLabel(null);
-                setOpen(true);
-              }}
-            >
-              Create your first label
+      {labels.isError && (
+        <Notice
+          tone="danger"
+          title="Could not load your labels"
+          action={
+            <Button size="sm" variant="secondary" onClick={() => void labels.refetch()}>
+              Load labels again
             </Button>
-          </div>
-        ) : (
-          <div className="
-            grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4
-            gap-5
-          ">
-            {configs.map((config) => (
-              <LabelCard
-                key={config.id}
-                id={config.id}
-                name={config.name}
-                tags={config.tags}
-                onDelete={() => deleteConfig(config.id)}
-                onEdit={() => {
-                  setEditingLabel(config);
-                  setOpen(true);
-                }}
-              />
-            ))}
-          </div>
-        )}
+          }
+        >
+          Check your connection and try again.
+        </Notice>
+      )}
 
-        {/* MODAL */}
-        <CreateLabelModal
-          open={open}
-          onClose={() => {
-            setOpen(false);
-            setEditingLabel(null);
-          }}
-          initialData={editingLabel}
-        />
-      </div>
+      {labels.data && list.length === 0 && (
+        <EmptyState icon={Tags} title="No labels yet" action={createButton}>
+          A label is a name and a few tags, like “invoices” with “receipt” and “due”. Shiori sorts each message into the best fitting one.
+        </EmptyState>
+      )}
+
+      {list.length > 0 && (
+        <ul className="divide-y divide-line overflow-hidden rounded-panel border border-line bg-surface">
+          {list.map((label) => (
+            <LabelCard
+              key={label.id}
+              label={label}
+              connections={connections.data ?? []}
+              colors={colors}
+              onEdit={setEditing}
+              onDelete={setDeleting}
+            />
+          ))}
+        </ul>
+      )}
+
+      <LabelFormDialog open={editing !== undefined} label={editing ?? null} otherNames={otherNames} onClose={() => setEditing(undefined)} />
+      <DeleteLabelDialog label={deleting} onClose={() => setDeleting(null)} />
     </Layout>
   );
 };

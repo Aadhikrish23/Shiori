@@ -1,9 +1,7 @@
 import API from "./api";
 
-export const getTagSuggestions = async (keyword: string) => {
-  const res = await API.get("/tags/suggestions", {
-    params: { keyword },
-  });
-
+/** Tags other people used for a label name (Backend tag.controller). The keyword is required. */
+export const getTagSuggestions = async (keyword: string): Promise<string[]> => {
+  const res = await API.get<{ tags: string[] }>("/tags/suggestions", { params: { keyword } });
   return res.data.tags;
 };

@@ -12,8 +12,10 @@ interface Props {
   children?: ReactNode;
   /** Buttons row, aligned right. */
   footer?: ReactNode;
-  /** "drawer" slides in from the left (used for the phone navigation). */
-  variant?: "center" | "drawer";
+  /** "drawer" slides in from the left (the phone navigation); "side" slides in from the right (a message). */
+  variant?: "center" | "drawer" | "side";
+  /** Width of a centred dialog: "md" 28rem (default), "lg" 36rem. */
+  size?: "md" | "lg";
   /** Hide the visible title (it still labels the dialog for screen readers). */
   hideTitle?: boolean;
 }
@@ -52,7 +54,7 @@ const FOCUSABLE =
  * Accessible modal: role="dialog" + aria-modal, labelled by its title, focus moves in on open, Tab stays inside,
  * Esc and the scrim close it, focus returns to what opened it, and the page behind does not scroll.
  */
-const Dialog = ({ open, onClose, title, description, children, footer, variant = "center", hideTitle }: Props) => {
+const Dialog = ({ open, onClose, title, description, children, footer, variant = "center", size = "md", hideTitle }: Props) => {
   const layerRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
@@ -110,6 +112,7 @@ const Dialog = ({ open, onClose, title, description, children, footer, variant =
   if (!open) return null;
 
   const drawer = variant === "drawer";
+  const side = variant === "side";
 
   return createPortal(
     <div ref={layerRef} className="fixed inset-0 z-50">
@@ -125,7 +128,12 @@ const Dialog = ({ open, onClose, title, description, children, footer, variant =
           "absolute flex flex-col border border-line bg-surface shadow-[var(--shadow-float)]",
           drawer
             ? "motion-slide-in inset-y-0 left-0 w-72 max-w-[85vw] rounded-r-panel border-l-0"
-            : "motion-rise left-1/2 top-[max(1rem,10vh)] max-h-[85vh] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 rounded-panel",
+            : side
+              ? "motion-slide-in-right inset-y-0 right-0 w-full max-w-2xl border-y-0 border-r-0 md:rounded-l-panel"
+              : cn(
+                  "motion-rise left-1/2 top-[max(1rem,10vh)] max-h-[85vh] w-[calc(100%-2rem)] -translate-x-1/2 rounded-panel",
+                  size === "lg" ? "max-w-xl" : "max-w-md",
+                ),
         )}
       >
         <div className={cn("flex items-start justify-between gap-3 px-5", drawer && hideTitle ? "absolute right-1 top-1 z-10 px-0 pt-0" : "pb-2 pt-5")}>
