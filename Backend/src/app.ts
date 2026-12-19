@@ -6,6 +6,8 @@ import { rateLimit } from "express-rate-limit";
 import { config } from "./config";
 import { errorHandler } from "./middlewares/errorHandler";
 import { createAuthRoutes } from "./routes/authRoutes";
+import { createConnectionRoutes } from "./routes/connectionRoutes";
+import { requireAuth } from "./middlewares/auth.middleware";
 
 export type CreateAppOptions = {
   // Mount the email, tag, label and schedule routers (they load the Gmail and queue code).
@@ -62,6 +64,7 @@ export const createApp = (options: CreateAppOptions = {}) => {
   const limiters = rateLimitOption ? { login: makeLimiter(true), register: makeLimiter(false) } : undefined;
 
   app.use("/api/auth", createAuthRoutes({ limiters }));
+  app.use("/api/connections", requireAuth, createConnectionRoutes());
 
   if (legacyRoutes) {
     // Loaded lazily: these modules import the queue and Gmail code.
