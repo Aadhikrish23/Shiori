@@ -1,5 +1,5 @@
 import type { gmail_v1 } from "googleapis";
-import { MailProvider, ProviderMessage, ReconnectRequired } from "./types";
+import { MailProvider, MessageNotFound, ProviderMessage, ReconnectRequired } from "./types";
 
 // Labels removed when a message is archived (same set as the old archiveEmail).
 const ARCHIVE_REMOVE_LABELS = ["INBOX", "CATEGORY_PERSONAL", "CATEGORY_UPDATES"];
@@ -59,6 +59,7 @@ export class GmailProvider implements MailProvider {
         }
         throw err instanceof ReconnectRequired ? err : new ReconnectRequired();
       }
+      if (statusOf(err) === 404) throw new MessageNotFound();
       throw err;
     }
   }

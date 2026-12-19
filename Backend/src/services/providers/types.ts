@@ -25,6 +25,14 @@ export interface MailProvider {
   unstar(externalId: string): Promise<void>;
 }
 
+// Thrown when the mailbox says the message does not exist (deleted there, or a wrong id).
+export class MessageNotFound extends Error {
+  constructor() {
+    super("Message not found");
+    this.name = "MessageNotFound";
+  }
+}
+
 // Thrown when Google says the grant is gone (invalid_grant, or 401 after a refresh).
 export class ReconnectRequired extends Error {
   constructor() {

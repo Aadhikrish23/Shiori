@@ -4,7 +4,13 @@ import { decrypt } from "../utils/crypto";
 import { getProvider } from "./messageService";
 import * as messageService from "./messageService";
 import { resolveOwnedConnections } from "./connectionScope";
-import { ReconnectRequired } from "./providers";
+import { MessageNotFound, ReconnectRequired } from "./providers";
+import { EmailAction, EmailType } from "../generated/prisma/enums";
+
+// A filter value the API does not know is a client mistake, not "no filter".
+export class BadFilter extends Error {}
+
+const MAX_PAGE = 10_000;
 
 // Every read here is over the connections the request names (all of the account's by default),
 // each checked against the account first; see connectionScope.
@@ -18,15 +24,28 @@ export const getDashboard = async (accountId: string, connectionIds?: unknown) =
 
 const text = (v: unknown) => (typeof v === "string" && v ? v : undefined);
 
+const oneOf = <T extends string>(name: string, v: unknown, allowed: readonly T[]): T | undefined => {
+  const given = text(v);
+  if (given === undefined) {
+    if (v !== undefined && v !== "") throw new BadFilter(`Unknown ${name}`);
+    return undefined;
+  }
+  if (!allowed.includes(given as T)) throw new BadFilter(`Unknown ${name}`);
+  return given as T;
+};
+
 export const getEmailList = async (accountId: string, query: Record<string, unknown>) => {
   const connections = await resolveOwnedConnections(accountId, query.connectionIds);
 
-  const page = Math.max(parseInt(String(query.page)) || 1, 1);
+  const type = oneOf("type", query.type, Object.values(EmailType));
+  const action = oneOf("action", query.action, Object.values(EmailAction));
+
+  const page = Math.min(Math.max(parseInt(String(query.page)) || 1, 1), MAX_PAGE);
   const limit = Math.min(Math.max(parseInt(String(query.limit)) || 20, 1), 50);
 
   const { emails, total } = await processedMessageRepo.list(ids(connections), {
-    action: text(query.action),
-    type: text(query.type),
+    action,
+    type,
     label: text(query.label),
     isArchived: query.isArchived === "true",
     isImportant: query.isImportant === "true",
@@ -34,10 +53,24 @@ export const getEmailList = async (accountId: string, query: Record<string, unkn
     limit,
   });
 
-  // 🔐 decrypt snippet
+  // An explicit field list: workspaceId and originalLabels stay on the server.
   const data = emails.map((email) => ({
-    ...email,
-    snippet: email.snippet ? decrypt(email.snippet) : "",
+    id: email.id,
+    connectionId: email.connectionId,
+    connection: email.connection,
+    externalId: email.externalId,
+    messageId: email.externalId,
+    subject: email.subject,
+    from: email.from,
+    snippet: email.snippet ? decrypt(email.snippet) : "", // 🔐
+    category: email.category,
+    type: email.type,
+    action: email.action,
+    confidence: email.confidence,
+    isArchived: email.isArchived,
+    isImportant: email.isImportant,
+    processedAt: email.processedAt,
+    receivedAt: email.receivedAt,
   }));
 
   return {
@@ -80,13 +113,15 @@ export const getEmailOverview = async (accountId: string, connectionIds?: unknow
 };
 
 // Archives the unarchived noise of the chosen connections, one provider call per message.
-// Mailboxes that need a reconnect are left alone.
+// Mailboxes that need a reconnect are left alone. A message that no longer exists at the provider is
+// skipped but still marked archived here, so it stops coming back as noise to archive.
 export const archiveNoiseEmails = async (accountId: string, connectionIds?: unknown) => {
   const connections = (await resolveOwnedConnections(accountId, connectionIds)).filter(
     (c) => c.status === "active",
   );
 
   let archived = 0;
+  let skipped = 0;
   for (const c of connections) {
     const noise = await processedMessageRepo.findUnarchivedNoise([c.id]);
     if (!noise.length) continue;
@@ -100,12 +135,19 @@ export const archiveNoiseEmails = async (accountId: string, connectionIds?: unkn
     for (const email of noise) {
       try {
         await messageService.archive(c.id, email.externalId, provider);
+        archived++;
       } catch (err) {
-        if (err instanceof ReconnectRequired) break; // the grant died midway: the rest stays noise
-        throw err;
+        if (err instanceof MessageNotFound) {
+          await processedMessageRepo.saveArchived(c.id, email.externalId, email.originalLabels);
+          await processedMessageRepo.setImportant(c.id, email.externalId, false);
+          skipped++;
+        } else if (err instanceof ReconnectRequired) {
+          break; // the grant died midway: the rest stays noise
+        } else {
+          throw err;
+        }
       }
-      archived++;
     }
   }
-  return archived;
+  return { archived, skipped };
 };

@@ -7,7 +7,7 @@ import * as connectionRepo from "../repositories/connectionRepo";
 import * as msgRepo from "../repositories/processedMessageRepo";
 import * as labelRepo from "../repositories/labelConfigRepo";
 import { setProviderFactory } from "../services/messageService";
-import { ReconnectRequired } from "../services/providers";
+import { MessageNotFound, ReconnectRequired } from "../services/providers";
 import type { MailProvider } from "../services/providers";
 import { setLabelDescriber } from "../services/labelService";
 import { setMailTransport } from "../services/mailer";
@@ -246,7 +246,7 @@ test("an account with no connection gets empty lists and zero totals, not an err
   assert.deepEqual((await c.get("/api/email/dashboard")).json.labels, []);
   assert.equal((await c.get("/api/email/overview")).json.totalEmailsFetched, 0);
   const archived = await c.post("/api/email/archiveall", {});
-  assert.deepEqual(archived.json, { success: true, archived: 0 });
+  assert.deepEqual(archived.json, { success: true, archived: 0, skipped: 0 });
 });
 
 // ---------------------------------------------------------------- single message and actions
@@ -341,10 +341,11 @@ test("archiving a starred message unstars it; archive and star touch only that c
   assert.equal((await msgRepo.findByMessage(b.id, "b1"))!.isArchived, false);
 });
 
-test("unarchive of a message that was never archived is an error, not a silent success", async () => {
+test("unarchive of a message that was never archived is the plain 404, not a 500", async () => {
   const { c, a } = await twoConnections();
   const r = await c.post(`/api/email/${a.id}/never-seen/unarchive`);
-  assert.equal(r.status, 500);
+  assert.equal(r.status, 404);
+  assert.deepEqual(r.json, NOT_FOUND);
   assert.deepEqual(stubFor(a.id).calls, []);
 });
 
@@ -474,7 +475,7 @@ test("archiveall archives only noise of the caller's connections and leaves anot
   await msgRepo.markAsProcessed(theirs.id, "z1", data({ action: "noise" }));
 
   const r = await mine.c.post("/api/email/archiveall", {});
-  assert.deepEqual(r.json, { success: true, archived: 2 });
+  assert.deepEqual(r.json, { success: true, archived: 2, skipped: 0 });
   assert.equal((await msgRepo.findByMessage(mine.a.id, "a2"))!.isArchived, true);
   assert.equal((await msgRepo.findByMessage(mine.b.id, "b2"))!.isArchived, true);
   assert.equal((await msgRepo.findByMessage(mine.a.id, "a1"))!.isArchived, false, "non-noise is kept");
@@ -484,7 +485,7 @@ test("archiveall archives only noise of the caller's connections and leaves anot
   assert.ok(stubFor(mine.b.id).calls.includes("archive b2"));
 
   // nothing left to do the second time
-  assert.deepEqual((await mine.c.post("/api/email/archiveall", {})).json, { success: true, archived: 0 });
+  assert.deepEqual((await mine.c.post("/api/email/archiveall", {})).json, { success: true, archived: 0, skipped: 0 });
 });
 
 test("archiveall with connectionIds limits it; a foreign id is the same 404 and archives nothing; needs_reconnect is skipped", async () => {
@@ -503,12 +504,12 @@ test("archiveall with connectionIds limits it; a foreign id is the same 404 and 
   assert.equal((await msgRepo.findByMessage(mine.a.id, "a2"))!.isArchived, false);
 
   const onlyA = await mine.c.post("/api/email/archiveall", { connectionIds: [mine.a.id] });
-  assert.deepEqual(onlyA.json, { success: true, archived: 1 });
+  assert.deepEqual(onlyA.json, { success: true, archived: 1, skipped: 0 });
   assert.equal((await msgRepo.findByMessage(mine.b.id, "b2"))!.isArchived, false);
 
   await connectionRepo.markNeedsReconnect(mine.b.id);
   const rest = await mine.c.post("/api/email/archiveall", {});
-  assert.deepEqual(rest.json, { success: true, archived: 0 });
+  assert.deepEqual(rest.json, { success: true, archived: 0, skipped: 0 });
   assert.equal((await msgRepo.findByMessage(mine.b.id, "b2"))!.isArchived, false, "left alone, still noise");
 });
 
@@ -587,7 +588,9 @@ test("labels stay account scoped: another account cannot update or delete my lab
   const upd = await other.c.put(`/api/labels/${label.id}`, { name: "x", tags: ["y"] });
   assert.equal(upd.status, 404);
   assert.deepEqual(upd.json, NOT_FOUND);
-  await other.c.delete(`/api/labels/${label.id}`);
+  const del = await other.c.delete(`/api/labels/${label.id}`);
+  assert.equal(del.status, 404);
+  assert.deepEqual(del.json, NOT_FOUND);
   assert.ok(await prisma.label.findUnique({ where: { id: label.id } }));
   assert.equal((await other.c.get("/api/labels")).json.length, 0);
 });
@@ -630,4 +633,189 @@ test("label routes do not print the account id or the labels", async () => {
     console.log = original;
   }
   assert.deepEqual(seen, []);
+});
+
+// ---------------------------------------------------------------- review fixes
+
+test("delete label: foreign, unknown and malformed ids are the identical 404; a real delete still succeeds", async () => {
+  const mine = await user();
+  const other = await user();
+  const theirs = await makeLabel(other.accountId, `${run}-d1`);
+  const own = await makeLabel(mine.accountId, `${run}-d2`);
+
+  const results: Awaited<ReturnType<typeof mine.c.delete>>[] = [];
+  for (const id of [theirs.id, FOREIGN_ID, "not-a-uuid"]) results.push(await mine.c.delete(`/api/labels/${id}`));
+  for (const r of results) {
+    assert.equal(r.status, 404);
+    assert.deepEqual(r.json, NOT_FOUND);
+  }
+  assert.ok(results.every((r) => r.text === results[0].text));
+  assert.ok(await prisma.label.findUnique({ where: { id: theirs.id } }));
+
+  assert.deepEqual((await mine.c.delete(`/api/labels/${own.id}`)).json, { success: true });
+  assert.equal(await prisma.label.findUnique({ where: { id: own.id } }), null);
+  assert.equal((await mine.c.delete(`/api/labels/${own.id}`)).status, 404, "second delete");
+});
+
+test("list: a huge page number is an empty page, not a 500; limit is clamped", async () => {
+  const { c } = await twoConnections();
+  const r = await c.get("/api/email/list?page=999999999999999999&limit=50");
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.data, []);
+  assert.equal(r.json.pagination.page, 10000);
+  assert.equal(r.json.pagination.total, 5);
+  const odd = await c.get("/api/email/list?page=-4&limit=100000");
+  assert.equal(odd.json.pagination.page, 1);
+  assert.equal(odd.json.pagination.limit, 50);
+});
+
+test("list: an unknown type or action is a 400, a known one filters", async () => {
+  const { c, a, b } = await twoConnections();
+  await msgRepo.markAsProcessed(a.id, "a9", data({ type: "alert", subject: "An alert" }));
+  for (const q of ["type=bogus", "action=nope", "type=primary,alert", "type=ALERT"]) {
+    const r = await c.get(`/api/email/list?${q}`);
+    assert.equal(r.status, 400, q);
+    assert.equal(typeof r.json.message, "string");
+  }
+  assert.equal((await c.get("/api/email/list?type=bogus&type=alert")).status, 400, "repeated value");
+  const alerts = await c.get("/api/email/list?type=alert");
+  assert.equal(alerts.status, 200);
+  assert.equal(alerts.json.pagination.total, 1);
+  assert.equal(alerts.json.data[0].subject, "An alert");
+  assert.equal((await c.get("/api/email/list?type=")).json.pagination.total, 6, "empty value means no filter");
+  assert.equal((await c.get(`/api/email/list?action=noise&connectionIds=${b.id}`)).json.pagination.total, 1);
+});
+
+test("list: isArchived=true and isImportant=true show only those; the flags are exact", async () => {
+  const { c, a, b } = await twoConnections();
+  await c.post(`/api/email/${a.id}/a1/archive`);
+  await c.post(`/api/email/${b.id}/b1/mark-important`);
+
+  const archived = await c.get("/api/email/list?isArchived=true");
+  assert.deepEqual(archived.json.data.map((i: any) => i.externalId), ["a1"]);
+  assert.equal(archived.json.data[0].isArchived, true);
+  const important = await c.get("/api/email/list?isImportant=true");
+  assert.deepEqual(important.json.data.map((i: any) => i.externalId), ["b1"]);
+  assert.equal(important.json.data[0].isImportant, true);
+  // "false" and anything else but "true" is no filter
+  assert.equal((await c.get("/api/email/list?isArchived=false")).json.pagination.total, 5);
+  assert.equal((await c.get(`/api/email/list?isImportant=true&connectionIds=${a.id}`)).json.pagination.total, 0);
+});
+
+test("list items have an explicit shape: no workspaceId, no originalLabels", async () => {
+  const { c, a } = await twoConnections();
+  await c.post(`/api/email/${a.id}/a1/archive`); // fills originalLabels on the row
+  const r = await c.get(`/api/email/list?connectionIds=${a.id}`);
+  assert.equal(r.status, 200);
+  for (const item of r.json.data) {
+    assert.deepEqual(Object.keys(item).sort(), [
+      "action", "category", "confidence", "connection", "connectionId", "externalId", "from", "id",
+      "isArchived", "isImportant", "messageId", "processedAt", "receivedAt", "snippet", "subject", "type",
+    ]);
+    assert.equal(item.messageId, item.externalId);
+  }
+  assert.ok(!r.text.includes("workspaceId"));
+  assert.ok(!r.text.includes("originalLabels"));
+});
+
+test("create and update validate name and tags before any AI call", async () => {
+  const { c, accountId } = await user().then(async (s) => ({ c: s.c, accountId: s.accountId }));
+  let described = 0;
+  setLabelDescriber(async () => {
+    described++;
+    return "d";
+  });
+  const label = await makeLabel(accountId, `${run}-v1`);
+  const long = (n: number) => "x".repeat(n);
+  const bad: unknown[] = [
+    {},
+    { name: "", tags: ["a"] },
+    { name: "   ", tags: ["a"] },
+    { name: 5, tags: ["a"] },
+    { name: long(61), tags: ["a"] },
+    { name: "ok" },
+    { name: "ok", tags: "a" },
+    { name: "ok", tags: [""] },
+    { name: "ok", tags: [5] },
+    { name: "ok", tags: [long(41)] },
+    { name: "ok", tags: Array.from({ length: 31 }, (_, i) => `t${i}`) },
+  ];
+  for (const body of bad) {
+    const post = await c.post("/api/labels", body);
+    assert.equal(post.status, 400, JSON.stringify(body));
+    assert.equal(typeof post.json.message, "string");
+    const put = await c.put(`/api/labels/${label.id}`, body);
+    assert.equal(put.status, 400, JSON.stringify(body));
+  }
+  assert.equal(described, 0, "the AI was never called");
+  assert.equal((await c.get("/api/labels")).json.length, 1, "nothing was created");
+
+  const edge = await c.post("/api/labels", {
+    name: long(60),
+    tags: Array.from({ length: 30 }, () => long(40)),
+  });
+  assert.equal(edge.status, 200);
+  assert.equal(described, 1);
+});
+
+test("archiveall: a message gone at the provider is skipped but marked archived; the run goes on", async () => {
+  const { c, a, b } = await twoConnections();
+  await msgRepo.markAsProcessed(a.id, "a3", data({ action: "noise" }));
+  const pa = stubFor(a.id);
+  const realArchive = pa.archive.bind(pa);
+  pa.archive = async (id: string) => {
+    if (id === "a2") throw new MessageNotFound();
+    return realArchive(id);
+  };
+
+  const r = await c.post("/api/email/archiveall", {});
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json, { success: true, archived: 2, skipped: 1 }); // a3 and b2 archived, a2 gone
+  for (const [conn, id] of [[a.id, "a2"], [a.id, "a3"], [b.id, "b2"]] as const) {
+    assert.equal((await msgRepo.findByMessage(conn, id))!.isArchived, true, id);
+  }
+  assert.deepEqual((await c.post("/api/email/archiveall", {})).json, { success: true, archived: 0, skipped: 0 });
+});
+
+test("archiveall: a revoked grant skips only that connection", async () => {
+  const { c, a, b } = await twoConnections();
+  stubFor(a.id).archive = async () => {
+    throw new ReconnectRequired();
+  };
+  const r = await c.post("/api/email/archiveall", {});
+  assert.deepEqual(r.json, { success: true, archived: 1, skipped: 0 });
+  assert.equal((await msgRepo.findByMessage(a.id, "a2"))!.isArchived, false);
+  assert.equal((await msgRepo.findByMessage(b.id, "b2"))!.isArchived, true);
+});
+
+test("a single archive of a message that is gone at the provider is the plain 404 and leaves the row alone", async () => {
+  const { c, a } = await twoConnections();
+  stubFor(a.id).archive = async () => {
+    throw new MessageNotFound();
+  };
+  const r = await c.post(`/api/email/${a.id}/a1/archive`);
+  assert.equal(r.status, 404);
+  assert.deepEqual(r.json, NOT_FOUND);
+  assert.equal((await msgRepo.findByMessage(a.id, "a1"))!.isArchived, false);
+});
+
+test("an action under connection B with a message id of connection A leaves A's row untouched", async () => {
+  const { c, a, b } = await twoConnections(); // a1 belongs to a; b has no a1
+  const other = await user();
+  const theirs = await makeConnection(other.accountId, `${run}-x1@x.test`);
+  const snapshot = async () => JSON.stringify(await msgRepo.findByMessage(a.id, "a1"));
+  const before = await snapshot();
+
+  for (const action of ["mark-important", "unmark-important", "archive"]) {
+    assert.equal((await c.post(`/api/email/${b.id}/a1/${action}`)).status, 200, action);
+    assert.equal(await snapshot(), before, `${action} under the other connection`);
+    // a foreign connection never gets that far
+    assert.equal((await c.post(`/api/email/${theirs.id}/a1/${action}`)).status, 404, action);
+    assert.equal(await snapshot(), before);
+  }
+  // the archive above made a record under b only; unarchiving it restores that one, never a's
+  assert.equal((await c.post(`/api/email/${b.id}/a1/unarchive`)).status, 200);
+  assert.equal(await snapshot(), before);
+  assert.equal((await msgRepo.findByMessage(b.id, "a1"))!.isArchived, false);
+  assert.equal((await msgRepo.findByMessage(theirs.id, "a1")), null);
 });

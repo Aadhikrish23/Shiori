@@ -6,7 +6,7 @@ import * as connectionRepo from "../repositories/connectionRepo";
 import { encrypt, decrypt } from "../utils/crypto";
 import { GmailProvider } from "../services/providers/gmailProvider";
 import { providerFor } from "../services/providers";
-import { ReconnectRequired } from "../services/providers/types";
+import { MessageNotFound, ReconnectRequired } from "../services/providers/types";
 
 // No call here reaches Google: the gmail client is a fake.
 
@@ -194,6 +194,13 @@ test("a 401 becomes ReconnectRequired; other errors pass through untouched", asy
   const b = makeProvider({ failWith: boom });
   await assert.rejects(() => b.provider.star("m1"), (e) => e === boom);
   assert.equal(b.reconnects(), 0);
+});
+
+test("a 404 becomes MessageNotFound without flagging the connection", async () => {
+  const p = makeProvider({ failWith: Object.assign(new Error("Requested entity was not found."), { code: 404 }) });
+  await assert.rejects(() => p.provider.archive("gone"), MessageNotFound);
+  await assert.rejects(() => p.provider.getMessage("gone"), MessageNotFound);
+  assert.equal(p.reconnects(), 0);
 });
 
 test("a failing onReconnectRequired callback never masks ReconnectRequired", async () => {

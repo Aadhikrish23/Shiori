@@ -5,6 +5,14 @@ import type { MailProvider } from "./providers";
 // Archive / star orchestration for one message of one connection: talk to the mailbox through its
 // provider, then record the result. Callers that already hold the provider (the job) pass it in;
 // everyone else gets one built from the connection.
+// There is no record that this message was archived by us, so there is nothing to restore.
+export class NoArchivedRecord extends Error {
+  constructor() {
+    super("No archived record found for this message");
+    this.name = "NoArchivedRecord";
+  }
+}
+
 type ProviderFactory = (connectionId: string) => Promise<MailProvider>;
 
 // Tests swap in a fake mailbox here; production always uses the real provider.
@@ -42,7 +50,7 @@ export async function archive(connectionId: string, externalId: string, provider
 export async function unarchive(connectionId: string, externalId: string, provider?: MailProvider) {
   const record = await processedMessageRepo.findByMessage(connectionId, externalId);
   if (!record) {
-    throw new Error("No archived record found for this message");
+    throw new NoArchivedRecord();
   }
   const p = await providerOr(connectionId, provider);
   await p.unarchive(externalId, record.originalLabels || []);

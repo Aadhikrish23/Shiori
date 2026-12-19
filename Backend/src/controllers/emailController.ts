@@ -3,7 +3,9 @@ import * as emailService from "../services/emailServices";
 import * as messageService from "../services/messageService";
 import * as processedMessageRepo from "../repositories/processedMessageRepo";
 import { UnknownConnection } from "../services/connectionScope";
-import { ReconnectRequired } from "../services/providers";
+import { BadFilter } from "../services/emailServices";
+import { NoArchivedRecord } from "../services/messageService";
+import { MessageNotFound, ReconnectRequired } from "../services/providers";
 import {
   NOT_FOUND_BODY,
   type OwnedConnectionRequest,
@@ -12,15 +14,21 @@ import { AuthRequest } from "../types/express";
 
 type Handler = (req: AuthRequest, res: Response) => Promise<unknown>;
 
-// Wraps a handler: a connection that is not the caller's is the usual 404, a mailbox whose grant is
+// Wraps a handler: a connection or message that is not there for the caller is the usual 404, a bad filter a 400, a mailbox whose grant is
 // gone is a 409 the UI turns into "Reconnect", anything else goes to the error handler.
 const handle =
   (fn: Handler) => async (req: Request, res: Response, next: NextFunction) => {
     try {
       await fn(req as AuthRequest, res);
     } catch (err) {
-      if (err instanceof UnknownConnection) {
+      if (
+        err instanceof UnknownConnection ||
+        err instanceof NoArchivedRecord ||
+        err instanceof MessageNotFound
+      ) {
         res.status(404).json(NOT_FOUND_BODY);
+      } else if (err instanceof BadFilter) {
+        res.status(400).json({ message: err.message });
       } else if (err instanceof ReconnectRequired) {
         res.status(409).json({ message: "Reconnect required", code: "needs_reconnect" });
       } else {
@@ -96,6 +104,9 @@ export const unarchiveController = handle(async (req, res) => {
 });
 
 export const archiveNoise = handle(async (req, res) => {
-  const archived = await emailService.archiveNoiseEmails(req.user!.id, req.body?.connectionIds);
-  res.json({ success: true, archived });
+  const { archived, skipped } = await emailService.archiveNoiseEmails(
+    req.user!.id,
+    req.body?.connectionIds,
+  );
+  res.json({ success: true, archived, skipped });
 });
