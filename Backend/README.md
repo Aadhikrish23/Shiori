@@ -38,3 +38,10 @@ Every user-owned table also carries a `workspaceId` (default `"default"`) for Hi
 - The scheduler uses an atomic `updateMany` on `isRunning` as its run lock; keep that pattern if you change it.
 - Unknown email `type` or `action` values from the AI fall back to `primary` and `info`.
 - Sessions are in memory, so everyone is signed out when the server restarts.
+
+## Accounts and connections
+- An **account** is the person. They sign in with email + password (verification link; printed to the server console until an email sender is configured) or with Google (identity scopes only).
+- A **connection** is one mailbox (Gmail now) connected to an account: `GET /api/connections/google/start` begins the Gmail grant, which is separate from sign-in. An account can hold any number of connections; each has its own schedule and run state.
+- Env: `FRONTEND_URL`, `BACKEND_URL`, `GOOGLE_LOGIN_REDIRECT_URI` and `GOOGLE_CONNECT_REDIRECT_URI` (both must be registered on the Google OAuth client), see `.env.example`.
+- Every route that takes a `connectionId` returns the same 404 for someone else's mailbox as for one that does not exist.
+- Tests run serially (`--test-concurrency=1`) because they share one Postgres; Redis is not needed (queue, worker and pub/sub are injected as fakes). `npm run typecheck` and `npm test` are what CI runs.
