@@ -96,22 +96,31 @@ export async function createScratch(): Promise<Scratch> {
   let client: PrismaClient | null = null;
   let disposed = false;
 
+  // Each step has its own try/catch so one failure does not skip the rest; the first error is rethrown at the end.
   const dispose = async (): Promise<void> => {
     if (disposed) return;
     disposed = true;
-    try {
-      bindDb(bound); // never leave the seam on a client that is about to close
-      if (client) await client.$disconnect().catch(() => {});
-      if (rolePool) await rolePool.end().catch(() => {});
-      await admin.query(`drop schema if exists ${q(schema)} cascade`);
+    let failure: unknown;
+    const step = async (fn: () => Promise<unknown>) => {
+      try {
+        await fn();
+      } catch (e) {
+        failure ??= e;
+      }
+    };
+    bindDb(bound); // never leave the seam on a client that is about to close
+    if (client) await step(() => client!.$disconnect());
+    if (rolePool) await step(() => rolePool!.end().catch(() => {})); // the adapter may have ended it already
+    await step(() => admin.query(`drop schema if exists ${q(schema)} cascade`));
+    await step(async () => {
       const exists = await admin.query("select 1 from pg_roles where rolname = $1", [role]);
       if (exists.rowCount) {
         await admin.query(`drop owned by ${q(role)}`);
         await admin.query(`drop role ${q(role)}`);
       }
-    } finally {
-      await admin.end().catch(() => {});
-    }
+    });
+    await step(() => admin.end());
+    if (failure) throw failure;
   };
 
   try {

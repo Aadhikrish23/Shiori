@@ -158,11 +158,11 @@ test("rls: an insert carrying another workspace's id is refused", { skip }, asyn
     s.as(WS_A, () =>
       prisma.processedMessage.create({ data: { workspaceId: WS_B, connectionId: b.connectionId, externalId: "evil", originalLabels: [] } }),
     ),
-    /row-level security|violates|policy|permission/i,
+    /row-level security/,
   );
   await assert.rejects(
     s.as(WS_A, () => prisma.label.create({ data: { workspaceId: WS_B, accountId: a.accountId, name: "evil" } })),
-    /row-level security|violates|policy|permission/i,
+    /row-level security/,
   );
   // Updates and deletes cannot reach the other workspace either.
   const moved = await s.as(WS_A, () => prisma.processedMessage.updateMany({ where: { connectionId: b.connectionId }, data: { subject: "x" } }));
@@ -181,7 +181,7 @@ test("rls: a query outside any workspace sees no rows", { skip }, async () => {
     assert.deepEqual(await prisma.connection.findMany(), []);
     assert.deepEqual(await prisma.processedMessage.findMany(), []);
     assert.equal(await prisma.account.findUnique({ where: { id: a.accountId } }), null);
-    await assert.rejects(prisma.account.create({ data: { displayName: "nobody" } }), /row-level security|violates|policy|permission/i);
+    await assert.rejects(prisma.account.create({ data: { displayName: "nobody" } }), /row-level security/);
   });
 });
 
@@ -221,6 +221,12 @@ async function inOwnScratch(fn: () => Promise<void>): Promise<void> {
   }
 }
 
+const OLD_GLOBAL_INDEX = "connections_provider_provider_account_id_key";
+const indexNames = async () =>
+  (
+    await s.admin.query<{ indexname: string }>(`select indexname from pg_indexes where schemaname = $1 and tablename = 'connections'`, [s.schema])
+  ).rows.map((r) => r.indexname);
+
 test("migration: the new migration applied twice is a no-op", { skip }, () =>
   inOwnScratch(async () => {
     await seed(WS_A, "mig-new");
@@ -233,14 +239,25 @@ test("migration: the new migration applied twice is a no-op", { skip }, () =>
       [s.schema],
     );
     assert.ok(idx.rows.some((r) => /workspace_id, provider, provider_account_id/.test(r.indexdef)), "per-workspace unique index exists");
+    assert.ok(!(await indexNames()).includes(OLD_GLOBAL_INDEX), "the old global index is gone");
   }),
 );
 
-test("migration: 20261219120000 applied again after it is a no-op", { skip }, () =>
+// NOT a no-op: 20261219120000 ends with `CREATE UNIQUE INDEX IF NOT EXISTS "connections_provider_provider_account_id_key"`,
+// so replaying it after the newer migration puts the old GLOBAL index back. It cannot be edited (applied migrations are
+// immutable), and Hina's migration ledger never replays an applied migration, so this only matters for a hand replay.
+// The test pins what does happen: no error and no rows lost (the scratch data has no address in two workspaces, which
+// would make the old index fail to build), and the old index reappears next to the per-workspace one.
+test("migration: replaying 20261219120000 after the new one does not fail or lose rows, and brings the old global index back", { skip }, () =>
   inOwnScratch(async () => {
     await seed(WS_A, "mig-old");
+    await s.applyMigration(NEW_MIGRATION);
+    assert.ok(!(await indexNames()).includes(OLD_GLOBAL_INDEX), "before the replay the old index is absent");
     const before = await rowCounts();
     await s.applyMigration(OLD_MIGRATION);
     assert.deepEqual(await rowCounts(), before);
+    const names = await indexNames();
+    assert.ok(names.includes(OLD_GLOBAL_INDEX), "the old global index is back");
+    assert.ok(names.includes("connections_workspace_id_provider_provider_account_id_key"), "the per-workspace index is still there");
   }),
 );

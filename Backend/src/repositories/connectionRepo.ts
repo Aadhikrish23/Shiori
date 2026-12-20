@@ -95,7 +95,8 @@ export const createGmail = async (
       });
     });
   } catch (e) {
-    // Another instance of the app won the race despite the lock, or this workspace already has the address.
+    // The per-workspace unique index refused the insert (this workspace already has the address, e.g. a row the lookup
+    // could not see). The advisory lock is database-wide, so it already serializes several app instances.
     if (e instanceof AlreadyConnected) throw e;
     if (isUniqueViolation(e)) throw new AlreadyConnected();
     throw e;
