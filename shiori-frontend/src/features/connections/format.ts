@@ -27,13 +27,13 @@ export const absoluteTime = (iso: string): string =>
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
-/** One line that says when a mailbox is processed: "Runs every hour", "Runs every 2 days at 08:30", "Automatic processing is off". */
-export const describeSchedule = (s: Pick<ScheduleView, "enabled" | "type" | "intervalMinutes" | "dailyInterval" | "dailyTime">): string => {
+/**
+ * One line that says when a mailbox is processed: "Runs every hour", "Runs every day at 08:30 IST (UTC+05:30)", "Automatic processing is off".
+ * The backend runs a daily schedule every day (it ignores `dailyInterval`) and reads the time on a UTC+05:30 clock, so that is what is said.
+ */
+export const describeSchedule = (s: Pick<ScheduleView, "enabled" | "type" | "intervalMinutes" | "dailyTime">): string => {
   if (!s.enabled) return "Automatic processing is off";
-  if (s.type === "daily") {
-    const days = s.dailyInterval;
-    return `Runs ${days === 1 ? "every day" : `every ${days} days`} at ${s.dailyTime}`;
-  }
+  if (s.type === "daily") return `Runs every day at ${s.dailyTime} IST (UTC+05:30)`;
   const minutes = s.intervalMinutes;
   if (minutes % 60 === 0) {
     const hours = minutes / 60;

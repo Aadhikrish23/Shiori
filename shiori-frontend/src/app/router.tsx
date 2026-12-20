@@ -5,7 +5,6 @@ import Login from "../features/auth/pages/Login";
 import Register from "../features/auth/pages/Register";
 import Dashboard from "../features/dashboard/pages/Dashboard";
 import Labels from "../features/labels/pages/Labels";
-// import Processing from "../features/email/pages/Processing";
 import Emails from "../features/email/pages/Emails";
 import Settings from "../features/settings/pages/Settings";
 
@@ -83,6 +82,9 @@ const AppRouter = () => {
             </ProtectedRoute>
           }
         />
+
+        {/* An unknown path leads to the dashboard; signed out, the guard sends it on to sign in. */}
+        <Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes>
   );
 };

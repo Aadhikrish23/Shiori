@@ -11,7 +11,7 @@ export const providerIcons: Record<string, LucideIcon> = {
   sms: MessageSquare,
 };
 
-export const providerLabels: Record<string, string> = {
+const providerLabels: Record<string, string> = {
   gmail: "Gmail",
   telegram: "Telegram",
   slack: "Slack",

@@ -6,7 +6,7 @@ import { getTagSuggestions } from "../../../services/tagService";
 import { useAuthStore } from "../../../store/authStore";
 
 /** Query keys carry the account id, so a second account on the same browser can never be served the first one's labels. */
-export const labelKeys = {
+const labelKeys = {
   list: (accountId: string | undefined) => ["labels", accountId] as const,
   tags: (accountId: string | undefined, keyword: string) => ["tags", accountId, keyword] as const,
 };

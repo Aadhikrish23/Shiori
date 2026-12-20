@@ -581,18 +581,54 @@ test.describe("schedule", () => {
     await expect(r.getByText("Schedule saved")).toHaveCount(0);
   });
 
-  test("saves a daily schedule with days and a time", async ({ page }) => {
+  test("saves a daily schedule: always every day, with a time that is labelled IST", async ({ page }) => {
     const { state } = await open(page);
     const { r } = await disclose(page, A);
     await r.getByLabel("Unit").selectOption("days");
-    await r.getByLabel("Every", { exact: true }).fill("2");
+    // there is no count to choose: the field shows 1, is disabled and says why
+    const every = r.getByLabel("Every", { exact: true });
+    await expect(every).toHaveValue("1");
+    await expect(every).toBeDisabled();
+    await expect(r.getByText("Daily runs happen every day.")).toBeVisible();
+    await expect(r.getByLabel("Run at (IST, UTC+05:30)")).toBeVisible();
     await r.getByLabel("Run at").fill("08:30");
     await r.getByRole("button", { name: "Save schedule" }).click();
     await expect(r.getByText("Schedule saved")).toBeVisible();
     expect(putBodies(state, CONN_A)).toEqual([
-      { enabled: true, type: "daily", dailyInterval: 2, dailyTime: "08:30" },
+      { enabled: true, type: "daily", dailyInterval: 1, dailyTime: "08:30" },
     ]);
-    await expect(r.getByRole("button", { name: /^Schedule/ })).toContainText("every 2 days at 08:30");
+    await expect(r.getByRole("button", { name: /^Schedule/ })).toContainText("every day at 08:30 IST (UTC+05:30)");
+    await expect(r.getByRole("button", { name: /^Schedule/ })).not.toContainText(/every \d+ days/);
+  });
+
+  test("a stored dailyInterval above 1 is shown as every day and saved as 1", async ({ page }) => {
+    const state = seededState();
+    state.connections[0].schedule = defaultSchedule({ enabled: true, type: "daily", dailyInterval: 3, dailyTime: "07:15" });
+    await open(page, state);
+    const { r } = await disclose(page, A);
+    const toggle = r.getByRole("button", { name: /^Schedule/ });
+    await expect(toggle).toContainText("every day at 07:15 IST (UTC+05:30)");
+    await expect(toggle).not.toContainText("3 days");
+    await expect(r.getByLabel("Unit")).toHaveValue("days");
+    await expect(r.getByLabel("Every", { exact: true })).toHaveValue("1");
+    await expect(r.getByLabel("Run at")).toHaveValue("07:15");
+    await r.getByRole("button", { name: "Save schedule" }).click();
+    await expect(r.getByText("Schedule saved")).toBeVisible();
+    expect(putBodies(state, CONN_A)).toEqual([
+      { enabled: true, type: "daily", dailyInterval: 1, dailyTime: "07:15" },
+    ]);
+  });
+
+  test("leaving days for hours starts again from 1, and the count field is editable again", async ({ page }) => {
+    await open(page);
+    const { r } = await disclose(page, A);
+    await r.getByLabel("Unit").selectOption("days");
+    await r.getByLabel("Unit").selectOption("hours");
+    const every = r.getByLabel("Every", { exact: true });
+    await expect(every).toBeEnabled();
+    await expect(every).toHaveValue("1");
+    await expect(r.getByText("Daily runs happen every day.")).toHaveCount(0);
+    await expect(r.getByLabel("Run at")).toHaveCount(0);
   });
 
   test("turning automation on and off", async ({ page }) => {
@@ -616,8 +652,6 @@ test.describe("schedule", () => {
     ["minutes", "1.5", "minutes", /whole number/],
     ["minutes", "", "minutes", /whole number/],
     ["hours", "169", "hours", /1 to 168/],
-    ["days", "366", "days", /1 to 365/],
-    ["days", "0", "days", /1 to 365/],
   ];
   for (const [unit, value, , message] of invalid) {
     test(`rejects ${value || "an empty value"} ${unit} before sending`, async ({ page }) => {
@@ -642,13 +676,13 @@ test.describe("schedule", () => {
       await r.getByRole("button", { name: "Save schedule" }).click();
       await expect(r.getByText("Schedule saved")).toBeVisible();
     }
-    await r.getByLabel("Unit").selectOption("days");
-    for (const v of ["1", "365"]) {
+    await r.getByLabel("Unit").selectOption("hours");
+    for (const v of ["1", "168"]) {
       await r.getByLabel("Every", { exact: true }).fill(v);
       await r.getByRole("button", { name: "Save schedule" }).click();
       await expect(r.getByText("Schedule saved")).toBeVisible();
     }
-    expect(putBodies(state, CONN_A).map((b) => b.intervalMinutes ?? b.dailyInterval)).toEqual([1, 10080, 1, 365]);
+    expect(putBodies(state, CONN_A).map((b) => b.intervalMinutes)).toEqual([1, 10080, 60, 10080]);
   });
 
   test("a daily schedule needs a time", async ({ page }) => {
@@ -897,7 +931,7 @@ test.describe("screenshots @shots", () => {
 
       await row(page, A).getByRole("button", { name: /^Schedule/ }).click();
       await snap("schedule");
-      await row(page, A).getByLabel("Unit").selectOption("days");
+      await row(page, A).getByLabel("Unit").selectOption("hours");
       await row(page, A).getByLabel("Every", { exact: true }).fill("0");
       await row(page, A).getByRole("button", { name: "Save schedule" }).click();
       await snap("schedule-error");

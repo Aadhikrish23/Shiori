@@ -7,9 +7,9 @@
  * shifts the colours of the ones created after it. Colour is a scanning aid only: the chip always also shows the
  * provider icon and the address.
  */
-export const CONNECTION_PALETTE_SIZE = 8;
+const CONNECTION_PALETTE_SIZE = 8;
 
-export const connectionColorIndex = (connectionId: string): number => {
+const connectionColorIndex = (connectionId: string): number => {
   let hash = 0x811c9dc5; // FNV-1a
   for (let i = 0; i < connectionId.length; i++) {
     hash ^= connectionId.charCodeAt(i);

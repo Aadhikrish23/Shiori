@@ -638,6 +638,133 @@ test.describe("one account's data never shows for the next", () => {
   });
 });
 
+test.describe("unknown paths", () => {
+  test("a signed-in visit to an unknown path lands on the dashboard", async ({ page }) => {
+    await mockApi(page, seededState());
+    await page.goto("/no/such/page?x=1");
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+    await spaGo(page, "/also-nothing");
+    await expect(page).toHaveURL(/\/dashboard$/);
+  });
+
+  test("signed out, an unknown path ends on the sign in page", async ({ page }) => {
+    await mockApi(page, signedOut());
+    await page.goto("/no/such/page");
+    await expect(page).toHaveURL(/\/auth\/login$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Sign in to Shiori" })).toBeVisible();
+  });
+});
+
+test.describe("a late 401 belongs to the session that sent it", () => {
+  test("account A's slow request fails with 401 after B signed in: B stays signed in", async ({ page, expectResponse }) => {
+    expectResponse("GET /labels 401");
+    const { state } = await mockApi(page, twoAccounts());
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/api/labels", async (route) => {
+      await gate; // A's request is on its way; the server answers only after B has signed in
+      await route.fulfill({ status: 401, json: { message: "Unauthorized" } });
+    });
+
+    await page.goto("/labels"); // A asks for its labels and waits
+    await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page).toHaveURL(/\/auth\/login$/);
+    await fillLogin(page, OTHER_EMAIL);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    expect(state.sessionAccountId).toBe(OTHER_ID);
+
+    const late = page.waitForResponse((r) => r.url().endsWith("/api/labels") && r.status() === 401);
+    release();
+    await late;
+    await settle(page);
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+    await expect(page.getByText(OTHER_EMAIL)).toHaveCount(1);
+  });
+
+  test("a 401 for the signed-in account's own request still ends its session", async ({ page, expectResponse }) => {
+    expectResponse("GET /connections 401");
+    const { state } = await mockApi(page, twoAccounts());
+    await page.goto("/dashboard");
+    await expect(page.getByText("Finance", { exact: true })).toBeVisible();
+    state.sessionAccountId = null;
+    await spaGo(page, "/settings").catch((err: Error) => {
+      if (!/Execution context was destroyed/.test(err.message)) throw err;
+    });
+    await expect(page).toHaveURL(/\/auth\/login$/);
+  });
+});
+
+test.describe("another tab changes the session", () => {
+  /** Makes the app believe the throttle window has passed, without touching its timers. */
+  const later = (page: Page) =>
+    page.evaluate(() => {
+      const real = Date.now.bind(Date);
+      Date.now = () => real() + 60_000;
+    });
+  const tabBack = (page: Page) =>
+    page.evaluate(() => {
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  const meCalls = (calls: string[]) => calls.filter((c) => c === "GET /auth/me").length;
+
+  test("another tab signed out: coming back to this one sends it to sign in", async ({ page }) => {
+    const { state } = await mockApi(page, twoAccounts());
+    await page.goto("/dashboard");
+    await expect(page.getByText("Finance", { exact: true })).toBeVisible();
+    state.sessionAccountId = null;
+    await later(page);
+    await tabBack(page);
+    await expect(page).toHaveURL(/\/auth\/login$/);
+    await expect(page.getByText("Finance", { exact: true })).toHaveCount(0);
+  });
+
+  test("another tab signed in as someone else: this tab forgets the old account", async ({ page }) => {
+    const { state } = await mockApi(page, twoAccounts());
+    await page.goto("/dashboard");
+    await expect(page.getByText("Finance", { exact: true })).toBeVisible();
+    state.sessionAccountId = OTHER_ID;
+    await later(page);
+    await tabBack(page);
+    await expect(page).toHaveURL(/\/auth\/login$/);
+    await expect(page.getByText("Finance", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("asha@example.com")).toHaveCount(0);
+  });
+
+  test("the same account: nothing changes, and a burst of events asks the server once", async ({ page }) => {
+    const { state } = await mockApi(page, seededState());
+    await page.goto("/dashboard");
+    await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+    const before = meCalls(state.calls);
+    await later(page);
+    for (let i = 0; i < 4; i++) await tabBack(page);
+    await expect.poll(() => meCalls(state.calls)).toBe(before + 1);
+    await settle(page);
+    expect(meCalls(state.calls)).toBe(before + 1);
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  });
+
+  test("a failed check (server error) does not sign anyone out", async ({ page, expectResponse }) => {
+    expectResponse("GET /auth/me 500");
+    const { state } = await mockApi(page, seededState());
+    await page.goto("/dashboard");
+    await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+    state.forced["GET /auth/me"] = { status: 500, body: { message: "boom" } };
+    const before = meCalls(state.calls);
+    await later(page);
+    await tabBack(page);
+    await expect.poll(() => meCalls(state.calls)).toBe(before + 1);
+    await settle(page);
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  });
+});
+
 test.describe("socket", () => {
   // Playwright does not report fully mocked sockets as "websocket" events, so the page records its own sockets.
   const watchSockets = (page: Page) =>

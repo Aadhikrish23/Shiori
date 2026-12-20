@@ -12,8 +12,10 @@ import type { ScheduleUpdate } from "../../../services/scheduleService";
 
 type Unit = "minutes" | "hours" | "days";
 
-// The server accepts intervalMinutes 1..10080 and dailyInterval 1..365 (Backend scheduleService.validateSchedule).
-const MAX: Record<Unit, number> = { minutes: 10080, hours: 168, days: 365 };
+// The server accepts intervalMinutes 1..10080. A daily run happens every day: the backend ignores dailyInterval, so it is
+// always shown as 1 and sent as 1. The daily time is read on a UTC+05:30 clock, whatever the viewer's own clock says.
+const MAX: Record<Unit, number> = { minutes: 10080, hours: 168, days: 1 };
+const DAILY_HINT = "Daily runs happen every day.";
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 interface Draft {
@@ -24,7 +26,7 @@ interface Draft {
 }
 
 const toDraft = (s: ScheduleView): Draft => {
-  if (s.type === "daily") return { enabled: s.enabled, unit: "days", amount: String(s.dailyInterval), time: s.dailyTime };
+  if (s.type === "daily") return { enabled: s.enabled, unit: "days", amount: "1", time: s.dailyTime };
   const wholeHours = s.intervalMinutes >= 60 && s.intervalMinutes % 60 === 0;
   return {
     enabled: s.enabled,
@@ -37,12 +39,14 @@ const toDraft = (s: ScheduleView): Draft => {
 /** What would be sent, or what is wrong. Switched off sends only `enabled: false`. */
 const check = (d: Draft): { update?: ScheduleUpdate; amountError?: string; timeError?: string } => {
   if (!d.enabled) return { update: { enabled: false } };
+  if (d.unit === "days") {
+    if (!TIME_RE.test(d.time)) return { timeError: "Enter a time like 09:30." };
+    return { update: { enabled: true, type: "daily", dailyInterval: 1, dailyTime: d.time } };
+  }
   const n = /^\d+$/.test(d.amount.trim()) ? Number(d.amount) : NaN;
   const amountError =
     Number.isInteger(n) && n >= 1 && n <= MAX[d.unit] ? undefined : `Enter a whole number of ${d.unit} from 1 to ${MAX[d.unit]}.`;
-  const timeError = d.unit === "days" && !TIME_RE.test(d.time) ? "Enter a time like 09:30." : undefined;
-  if (amountError || timeError) return { amountError, timeError };
-  if (d.unit === "days") return { update: { enabled: true, type: "daily", dailyInterval: n, dailyTime: d.time } };
+  if (amountError) return { amountError };
   return { update: { enabled: true, type: "interval", intervalMinutes: d.unit === "hours" ? n * 60 : n } };
 };
 
@@ -70,7 +74,12 @@ const ScheduleForm = ({ connectionId, schedule, onGone }: FormProps) => {
   const saving = save.isPending;
   const edit = (patch: Partial<Draft>) => {
     if (saving) return;
-    setDraft((d) => ({ ...d, ...patch }));
+    setDraft((d) => {
+      const next = { ...d, ...patch };
+      // "days" has no count to choose; going back to minutes or hours starts from 1 rather than a stale number.
+      if (patch.unit && patch.unit !== d.unit && (patch.unit === "days" || d.unit === "days")) next.amount = "1";
+      return next;
+    });
     setSaved(false);
     setFailure(null);
   };
@@ -97,6 +106,7 @@ const ScheduleForm = ({ connectionId, schedule, onGone }: FormProps) => {
   };
 
   const off = !draft.enabled;
+  const daily = draft.unit === "days";
 
   return (
     <form onSubmit={submit} noValidate className="flex flex-col gap-4">
@@ -121,11 +131,11 @@ const ScheduleForm = ({ connectionId, schedule, onGone }: FormProps) => {
               id={`${uid}-amount`}
               inputMode="numeric"
               autoComplete="off"
-              value={draft.amount}
-              disabled={off}
+              value={daily ? "1" : draft.amount}
+              disabled={off || daily}
               readOnly={saving}
               aria-invalid={showAmountError ? true : undefined}
-              aria-describedby={showAmountError ? `${uid}-amount-error` : undefined}
+              aria-describedby={showAmountError ? `${uid}-amount-error` : daily ? `${uid}-daily-hint` : undefined}
               onChange={(e) => edit({ amount: e.target.value })}
             />
           </div>
@@ -136,13 +146,13 @@ const ScheduleForm = ({ connectionId, schedule, onGone }: FormProps) => {
             <Select id={`${uid}-unit`} value={draft.unit} disabled={off} aria-disabled={saving || undefined} onChange={(e) => edit({ unit: e.target.value as Unit })}>
               <option value="minutes">minutes</option>
               <option value="hours">hours</option>
-              <option value="days">days</option>
+              <option value="days">day</option>
             </Select>
           </div>
-          {draft.unit === "days" && (
-            <div className="flex w-36 flex-col gap-1.5">
+          {daily && (
+            <div className="flex w-48 flex-col gap-1.5">
               <label htmlFor={`${uid}-time`} className="text-base font-medium text-ink">
-                Run at
+                Run at (IST, UTC+05:30)
               </label>
               <Input
                 id={`${uid}-time`}
@@ -157,6 +167,11 @@ const ScheduleForm = ({ connectionId, schedule, onGone }: FormProps) => {
             </div>
           )}
         </div>
+        {daily && (
+          <p id={`${uid}-daily-hint`} className="-mt-2 text-sm text-muted">
+            {DAILY_HINT} The time is India Standard Time (UTC+05:30), not your local time.
+          </p>
+        )}
         {/* Errors sit under the whole row, so they get the full width instead of the width of one field. */}
         {showAmountError && (
           <p id={`${uid}-amount-error`} className="-mt-2 text-sm text-danger">
