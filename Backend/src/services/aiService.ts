@@ -1,7 +1,7 @@
 import { BatchEmailInput, BatchEmailOutput, EmailInput, EmailOutput } from "../types/email";
 import type { AxiosInstance } from "axios";
 import axios from "axios";
-import { AiBadAnswer, AiUnavailable } from "./aiErrors";
+import { AiBadAnswer, AiRejected, AiUnavailable } from "./aiErrors";
 import type { Tone } from "../utils/replyText";
 
 // The client refuses to load without AI_SERVICE_URL, so it is loaded when first used.
@@ -38,7 +38,7 @@ const replyTimeoutMs = () => Number(process.env.AI_REPLY_TIMEOUT_MS) || 45000;
 // Asks the AI service for one reply. Sends exactly {email:{subject,sender,body}, tone} and nothing else.
 // No answer, a timeout or a 5xx is AiUnavailable; a 200 without text, or the service's own 502 (it got
 // nothing usable from the model), is AiBadAnswer; a 4xx is our bug and
-// is rethrown as is; a cancel (opts.signal) is rethrown so the caller can ignore it.
+// becomes AiRejected (the status number only); a cancel (opts.signal) is rethrown so the caller can ignore it.
 export async function suggestReply(
   data: ReplyAiInput,
   opts: { signal?: AbortSignal; timeoutMs?: number; http?: { post: AxiosInstance["post"] } } = {},
@@ -48,7 +48,8 @@ export async function suggestReply(
   try {
     res = await http.post(
       "/ai/email/suggest-reply",
-      { email: data.email, tone: data.tone },
+      // Rebuilt field by field: whatever else sits on the objects handed in never goes out.
+      { email: { subject: data.email.subject, sender: data.email.sender, body: data.email.body }, tone: data.tone },
       { timeout: opts.timeoutMs ?? replyTimeoutMs(), signal: opts.signal },
     );
   } catch (err) {
@@ -58,6 +59,7 @@ export async function suggestReply(
       // The AI service answers 502 when the model said nothing usable (its contract), which is not "down".
       if (status === 502) throw new AiBadAnswer();
       if (status === undefined || status >= 500) throw new AiUnavailable(); // refused, DNS, timeout, 5xx
+      throw new AiRejected(status); // 4xx: only the number is kept
     }
     throw err;
   }

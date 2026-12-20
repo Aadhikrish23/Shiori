@@ -4,8 +4,12 @@ import {
   TONES,
   capForModel,
   cleanModelText,
+  extractAddress,
+  flattenHeaderText,
   isTone,
+  isValidAddress,
   prepareEmailForModel,
+  replySubject,
   stripInvisible,
   toPlainText,
 } from "../utils/replyText";
@@ -134,4 +138,204 @@ test("cleanModelText: the cap is by code point", () => {
 
 test("cleanModelText keeps markup as words (R9): nothing is rendered or interpreted", () => {
   assert.equal(cleanModelText("<b>bold</b> [link](https://x.test) **x**"), "<b>bold</b> [link](https://x.test) **x**");
+});
+
+// ---------- hostile input: every helper stays linear ----------
+// A hostile email is untrusted text of any size and the event loop is shared, so each helper must finish in
+// well under a second on a megabyte of the worst shape. The 200 ms limit is generous (they take a few ms).
+// T3_HOSTILE_BYTES lets the same cases run smaller against old, slower code.
+
+const HOSTILE = Number(process.env.T3_HOSTILE_BYTES) || 1_000_000;
+const LIMIT_MS = 200;
+
+// Passes when any of up to three runs is under the limit: a quadratic helper is slow every time (seconds),
+// while a busy machine only slows one run down. No sleeps.
+const timed = <T>(label: string, fn: () => T): T => {
+  let out!: T;
+  let best = Infinity;
+  for (let attempt = 0; attempt < 3 && best >= LIMIT_MS; attempt++) {
+    const t0 = performance.now();
+    out = fn();
+    best = Math.min(best, performance.now() - t0);
+  }
+  assert.ok(best < LIMIT_MS, `${label}: ${best.toFixed(0)} ms (limit ${LIMIT_MS})`);
+  return out;
+};
+
+const fill = (unit: string, bytes = HOSTILE) => unit.repeat(Math.ceil(bytes / unit.length));
+
+const HTML_BOMBS: [string, string][] = [
+  ["<a x N", fill("<a")],
+  ["<a x N then >", fill("<a") + ">"],
+  ["<style> x N", fill("<style>")],
+  ["<script> x N", fill("<script>")],
+  ["<style (no >) x N", fill("<style")],
+  ["<head> x N", fill("<head>")],
+  ["<!-- x N", fill("<!--")],
+  ["<!-- --> x N", fill("<!-- c -->")],
+  ["<! x N", fill("<!")],
+  ["</ x N", fill("</")],
+  ["< x N", fill("<")],
+  ["<<>> x N", fill("<<>>")],
+  ["& x N", fill("&")],
+  ["&# x N", fill("&#")],
+  ["&#x x N", fill("&#x")],
+  ["&aaaa x N", fill("&aaaaaaaa")],
+  ["&aaaa... one long run", "&" + "a".repeat(HOSTILE)],
+  ["</p + spaces", "<p></p" + " ".repeat(HOSTILE)],
+  ["<br + spaces", "<br" + " ".repeat(HOSTILE)],
+  ["<p> + spaces + \\n", "<p>" + " ".repeat(HOSTILE) + "x"],
+  ["spaces and newlines", "<b>" + fill(" \n")],
+  ["<style>x</style> x N", fill("<style>x</style>")],
+  ["<a href=...> x N", fill('<a href="https://x.test/p?q=1">link</a> ')],
+  ["<p> x N", fill("<p>")],
+  ["<STYLE>x</STYLE> and no close", "<STYLE>" + "x".repeat(HOSTILE)],
+];
+
+for (const [name, html] of HTML_BOMBS) {
+  test(`hostile html (${name}, ${HOSTILE} chars) is processed in under ${LIMIT_MS} ms`, () => {
+    toPlainText(html.slice(0, 20_000)); // warm-up: the first run of a shape includes JIT and regex compile
+    const text = timed("toPlainText", () => toPlainText(html));
+    assert.equal(typeof text, "string");
+    const prepared = timed("prepareEmailForModel", () =>
+      prepareEmailForModel({ subject: "s", from: "f", body: html, snippet: "" }),
+    );
+    assert.ok(prepared.body.length <= 6000 + "\n[...truncated]".length);
+  });
+}
+
+test("hostile html: normal-size results stay correct next to the hostile shapes", () => {
+  assert.equal(toPlainText("<style>x{}</style>keep"), "keep");
+  assert.equal(toPlainText("a<style>x{}"), "a", "an unclosed style block drops to the end");
+  assert.equal(toPlainText("a<STYLE>x{}</Style>b"), "a b");
+  assert.equal(toPlainText("a<script>1</script >b"), "a b");
+  assert.equal(toPlainText("a<head><title>t</title></head>b"), "a b");
+  assert.equal(toPlainText("<header>H</header>text"), "H\ntext", "<header> is not <head>");
+  assert.equal(toPlainText("a<!-- hidden -->b"), "a b");
+  assert.equal(toPlainText("a<!-- never closed <p>x</p>"), "a");
+  assert.equal(toPlainText("<p>a</p><p>b</p>"), "a\nb");
+  assert.equal(toPlainText("x<br>y<BR/>z<br />w"), "x\ny\nz\nw");
+  assert.equal(toPlainText("<p>1 < 2</p><p>3</p>"), "1 < 2\n3", "a stray < is text and later tags still work");
+  assert.equal(toPlainText("<p>a < b</p>"), "a < b");
+  assert.equal(toPlainText('<a href="x>y">link</a>'), 'y">link', "a > inside an attribute ends the tag, as before");
+  assert.equal(toPlainText("<p>&amp;lt; &AMP; &unknown; &#0; &#xD800;</p>"), "&lt; & &unknown; &#0; &#xD800;");
+});
+
+test("a tag that does not close within 2000 characters is text, a short one is a tag", () => {
+  assert.equal(toPlainText("<p>ok</p><a " + "x".repeat(3000) + ">tail"), "ok\n<a " + "x".repeat(3000) + ">tail");
+  assert.equal(toPlainText('<a href="' + "x".repeat(1500) + '">link</a>'), "link");
+});
+
+test("html is cut to 400 KB before anything runs, and the text before the cut is kept", () => {
+  const html = "<p>first</p>" + "<p>filler</p>".repeat(100_000);
+  const text = timed("toPlainText", () => toPlainText(html));
+  assert.ok(text.startsWith("first\nfiller"));
+  assert.ok(text.length < 400_000);
+});
+
+const ADDRESS_BOMBS: [string, string][] = [
+  ['"\\" x N', fill('"\\"')],
+  ["\" x N", fill('"')],
+  ["\\\" x N", fill('\\"')],
+  ['"a\\"b x N', fill('"a\\"b')],
+  ["( x N", fill("(")],
+  [") x N", fill(")")],
+  ["(\\) x N", fill("(\\)")],
+  ["< x N", fill("<")],
+  ["> x N", fill(">")],
+  ["<a@x.test> x N", fill("<a@x.test>")],
+  ["a@x.test, x N", fill("a@x.test, ")],
+  [", x N", fill(",")],
+  ["<a, x N", fill("<a,")],
+  [": ; x N", fill(":;")],
+  ["spaces then name", " ".repeat(HOSTILE) + "a@x.test"],
+  ["one huge local part", "a".repeat(HOSTILE) + "@x.test"],
+  ["dots", fill("a.")],
+  ["@ x N", fill("@")],
+];
+
+for (const [name, value] of ADDRESS_BOMBS) {
+  test(`hostile address header (${name}, ${HOSTILE} chars) is rejected in under ${LIMIT_MS} ms`, () => {
+    assert.equal(timed("extractAddress", () => extractAddress(value)), null);
+    assert.equal(timed("isValidAddress", () => isValidAddress(value)), false);
+  });
+}
+
+test("extractAddress: a header value over 2 KB has no address, 2 KB exactly still parses", () => {
+  const ok = "a@x.test" + " ".repeat(2048 - "a@x.test".length);
+  assert.equal(ok.length, 2048);
+  assert.equal(extractAddress(ok), "a@x.test");
+  assert.equal(extractAddress(ok + " "), null);
+  assert.equal(extractAddress("a@x.test," + " ".repeat(3000)), null);
+});
+
+test("extractAddress: a 2 KB worst case of every shape still finishes fast and normal results hold", () => {
+  for (const [, v] of ADDRESS_BOMBS) timed("2KB", () => extractAddress(v.slice(0, 2048)));
+  assert.equal(extractAddress('"x" <a@x.test>'), "a@x.test");
+  assert.equal(extractAddress('"a\\"b" (c) <a@x.test>'), "a@x.test");
+});
+
+test("subjects, senders and model text of any shape are linear", () => {
+  for (const [name, v] of [
+    ["spaces", " ".repeat(HOSTILE) + "x"],
+    ["re: spaces", "re" + " ".repeat(HOSTILE)],
+    ["re re re", fill("re ")],
+    ["re: re: re:", fill("Re:")],
+    ["newlines", fill("\n")],
+    ["tabs and spaces", fill(" \t")],
+  ] as const) {
+    timed(`replySubject ${name}`, () => replySubject(v));
+    timed(`flattenHeaderText ${name}`, () => flattenHeaderText(v));
+    const p = timed(`prepare ${name}`, () => prepareEmailForModel({ subject: v, from: v, body: "b", snippet: "" }));
+    assert.ok(Array.from(p.subject).length <= 300 && Array.from(p.sender).length <= 200);
+    timed(`cleanModelText ${name}`, () => cleanModelText(v));
+  }
+  for (const [name, v] of [
+    ["fences", fill("```\n")],
+    ["tilde fences", fill("~~~\n")],
+    ["space lines", fill("  \n")],
+    ["subject lines", fill("Subject: x\n")],
+    ["one long line", "a".repeat(HOSTILE)],
+    ["emoji", fill("😀")],
+    ["spaces", " ".repeat(HOSTILE)],
+    ["spaces then x", " ".repeat(HOSTILE) + "x"],
+  ] as const) {
+    timed(`cleanModelText ${name}`, () => cleanModelText(v));
+    timed(`stripInvisible ${name}`, () => stripInvisible(v));
+    timed(`capForModel ${name}`, () => capForModel(v, 6000));
+  }
+});
+
+test("replySubject and the model subject cap still count code points after the early cut", () => {
+  const long = "😀".repeat(5000);
+  assert.equal(Array.from(replySubject(long)).length, 300);
+  assert.equal(Array.from(prepareEmailForModel({ subject: long, from: long, body: "", snippet: "" }).subject).length, 300);
+  assert.equal(Array.from(prepareEmailForModel({ subject: long, from: long, body: "", snippet: "" }).sender).length, 200);
+  assert.equal(replySubject("Re: " + "x".repeat(10_000)).length, 300);
+  assert.equal(replySubject("RE: Re: Aw: hi"), "Re: hi");
+});
+
+// ---------- fix round 1: smaller items ----------
+
+test("capForModel: cut decisions and emoji boundaries are right near and far from the cap", () => {
+  assert.equal(capForModel("😀".repeat(5), 5), "😀".repeat(5), "exactly max code points is not cut");
+  assert.equal(capForModel("😀".repeat(6), 5), "😀".repeat(5) + "\n[...truncated]");
+  assert.equal(capForModel("a😀".repeat(3), 5), "a😀a😀a" + "\n[...truncated]");
+  assert.equal(capForModel("😀".repeat(1_000_000), 6000), "😀".repeat(6000) + "\n[...truncated]");
+  assert.equal(capForModel("x".repeat(11) + "😀", 11), "x".repeat(11) + "\n[...truncated]");
+  assert.equal(capForModel("x".repeat(10) + "😀", 11), "x".repeat(10) + "😀");
+});
+
+test("prepareEmailForModel decodes entities in the snippet fallback", () => {
+  const out = prepareEmailForModel({ subject: "s", from: "f", body: "", snippet: "It&#39;s &amp; more &lt;3 &quot;q&quot; &nbsp;x" });
+  assert.equal(out.body, `It's & more <3 "q"  x`);
+});
+
+test("cleanModelText: ~~~ fences, whitespace-only lines count as blank, trailing spaces go", () => {
+  assert.equal(cleanModelText("~~~\nHello\n~~~"), "Hello");
+  assert.equal(cleanModelText("~~~text\nHello\n~~~\n"), "Hello");
+  assert.equal(cleanModelText("a\n   \n \t \n\n\nb"), "a\n\nb");
+  assert.equal(cleanModelText("a  \nb\t\n\nc "), "a\nb\n\nc");
+  assert.equal(cleanModelText("  ```js\nx\n  ```"), "x");
+  assert.equal(cleanModelText("Hi\n\n   \n   \n   \nBye"), "Hi\n\nBye");
 });

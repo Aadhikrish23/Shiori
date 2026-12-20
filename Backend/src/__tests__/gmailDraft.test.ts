@@ -643,3 +643,38 @@ test("References ids with a line breaker or NUL inside are dropped, valid ones s
   assert.equal(d.headers.get("references"), "<r1@x.test> <r6@x.test> <me@x.test>");
   assert.ok(!/[\u2028\u2029\u0085\0]/.test(d.text));
 });
+
+// ---------- hostile headers stay fast ----------
+
+test("1 MB headers: the draft is still built in well under a second", async () => {
+  const big = (unit: string) => unit.repeat(Math.ceil(1_000_000 / unit.length));
+  const { gmail, calls } = makeFake({
+    headers: [
+      h("From", "Pat <pat@x.test>"),
+      h("Reply-To", big('"\\"')),
+      h("Subject", big("re ") + "\u{1F389}"),
+      h("Message-ID", "<" + "a".repeat(1_000_000) + ">"),
+      h("References", big("<r@x.test> ") + "<last@x.test>"),
+    ],
+  });
+  const t0 = performance.now();
+  const out = await new GmailProvider(gmail).saveReplyDraft!("m1", { body: "b" });
+  const ms = performance.now() - t0;
+  assert.ok(ms < 1000, `${ms.toFixed(0)} ms`);
+  assert.equal(out.to, "pat@x.test", "a hostile Reply-To has no address; From is used");
+  const d = sentRaw(calls);
+  assert.equal(d.headers.has("in-reply-to"), false, "an oversized Message-ID is dropped");
+  assert.equal(d.headers.has("references"), false, "and with it References");
+  for (const line of d.rawLines) assert.ok(line.length <= 998, "RFC 5322 hard line limit");
+  assert.equal(Array.from(decodeValue(d.headers.get("subject")!)).length, 300);
+
+  const ok = makeFake({
+    headers: [h("From", "p@x.test"), h("Message-ID", "<me@x.test>"), h("References", big("<r@x.test> ") + "<last@x.test>")],
+  });
+  const t1 = performance.now();
+  await new GmailProvider(ok.gmail).saveReplyDraft!("m1", { body: "b" });
+  assert.ok(performance.now() - t1 < 1000);
+  const refs = sentRaw(ok.calls).headers.get("references")!.split(" ");
+  assert.equal(refs.length, 10);
+  assert.deepEqual(refs.slice(-2), ["<last@x.test>", "<me@x.test>"]);
+});

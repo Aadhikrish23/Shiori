@@ -2,7 +2,7 @@ import type { Connection } from "../repositories/connectionRepo";
 import * as messageService from "./messageService";
 import { AiBadAnswer } from "./aiErrors";
 import type { ReplyAiInput } from "./aiService";
-import { cleanModelText, prepareEmailForModel, replySubject } from "../utils/replyText";
+import { cleanModelText, isTone, prepareEmailForModel, replySubject } from "../utils/replyText";
 import type { Tone } from "../utils/replyText";
 
 // Reply suggestions. Callers (controllers, routes) go through here and never name a provider.
@@ -26,6 +26,9 @@ export async function suggest(
   tone: Tone = "neutral",
   signal?: AbortSignal,
 ): Promise<{ suggestion: { subject: string; body: string }; canDraft: boolean }> {
+  // The controller validates the tone; a bad one here is a bug, and guessing a tone would hide it.
+  // Only an omitted tone means neutral.
+  if (!isTone(tone)) throw new Error("Invalid tone");
   const provider = await messageService.getProvider(connection.id);
   const message = await provider.getMessage(externalId);
 

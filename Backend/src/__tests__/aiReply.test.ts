@@ -2,7 +2,8 @@ import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import axios from "axios";
 import { suggestReply } from "../services/aiService";
-import { AiBadAnswer, AiUnavailable, isCanceled } from "../services/aiErrors";
+import { inspect } from "node:util";
+import { AiBadAnswer, AiRejected, AiUnavailable, isCanceled } from "../services/aiErrors";
 import { startFakeAi, UPSTREAM_ERROR_TEXT } from "./helpers/fakeAi";
 import type { FakeAi } from "./helpers/fakeAi";
 
@@ -30,7 +31,12 @@ const waitFor = async (cond: () => boolean, ms = 3000) => {
 test("ai request holds only {email:{subject,sender,body},tone} on POST /ai/email/suggest-reply", async () => {
   fake.answer("Sure, Friday works.");
   // Extra properties on the input object must not travel.
-  const polluted = { ...input, token: "secret-token", extra: { a: 1 } } as typeof input;
+  const polluted = {
+    ...input,
+    token: "secret-token",
+    extra: { a: 1 },
+    email: { ...input.email, access: "ACCESS-SECRET", messageId: "m-123", headers: { Bcc: "x" } },
+  } as typeof input;
   const out = await suggestReply(polluted, { http: client() });
   assert.deepEqual(out, { body: "Sure, Friday works." });
   assert.equal(fake.requests.length, 1);
@@ -39,6 +45,7 @@ test("ai request holds only {email:{subject,sender,body},tone} on POST /ai/email
   assert.deepEqual(Object.keys(r.body).sort(), ["email", "tone"]);
   assert.deepEqual(Object.keys(r.body.email).sort(), ["body", "sender", "subject"]);
   assert.deepEqual(r.body, input);
+  assert.ok(!JSON.stringify(r.body).includes("ACCESS-SECRET"));
 });
 
 test("ai down: refused, timeout (timeoutMs 50 vs hang) and upstream 503 are all AiUnavailable and the message holds no upstream text", async () => {
@@ -65,21 +72,40 @@ test("ai down: refused, timeout (timeoutMs 50 vs hang) and upstream 503 are all 
       return e instanceof AiUnavailable;
     });
   }
+  assert.equal(errs.length, 5);
   for (const e of errs) {
     assert.equal(e.message, "The reply assistant is not available right now.");
-    assert.ok(!e.message.includes(UPSTREAM_ERROR_TEXT));
-    assert.ok(!JSON.stringify(e).includes(UPSTREAM_ERROR_TEXT), "nothing upstream is kept on the error object");
-    assert.ok(!JSON.stringify(e).includes("Friday"), "nor the email");
+    assert.equal((e as any).cause, undefined, "no upstream error is chained");
+    assert.deepEqual(Object.getOwnPropertyNames(e).filter((n) => n !== "stack").sort(), ["message", "name"]);
+    // Everything a log line or a response could print from the error: message, stack, own properties.
+    const shown = [e.message, e.stack ?? "", inspect(e, { depth: 6, showHidden: true })].join("\n");
+    for (const secret of [UPSTREAM_ERROR_TEXT, "Friday", "pat@x.test", "Lunch?"]) {
+      assert.ok(!shown.includes(secret), `${secret} must not appear`);
+    }
   }
 });
 
-test("upstream 422 is not AiUnavailable (rethrown as the axios error)", async () => {
-  fake.status(422);
-  await assert.rejects(suggestReply(input, { http: client() }), (e: any) => {
-    return !(e instanceof AiUnavailable) && !(e instanceof AiBadAnswer) && axios.isAxiosError(e) && e.response?.status === 422;
-  });
-  fake.status(400);
-  await assert.rejects(suggestReply(input, { http: client() }), (e: any) => axios.isAxiosError(e) && e.response?.status === 400);
+test("an upstream 4xx is AiRejected and carries only the status number", async () => {
+  for (const code of [400, 404, 422, 429]) {
+    fake.status(code);
+    await assert.rejects(suggestReply(input, { http: client() }), (thrown: unknown) => {
+      assert.ok(thrown instanceof AiRejected);
+      assert.ok(!(thrown instanceof AiUnavailable) && !(thrown instanceof AiBadAnswer));
+      assert.ok(!axios.isAxiosError(thrown));
+      const e: any = thrown;
+      assert.equal(e.status, code);
+      assert.deepEqual(Object.getOwnPropertyNames(e).filter((n) => n !== "stack").sort(), ["message", "name", "status"]);
+      assert.equal(e.cause, undefined);
+      assert.equal(e.config, undefined);
+      assert.equal(e.response, undefined);
+      assert.equal(e.request, undefined);
+      const shown = [e.message, e.stack ?? "", inspect(e, { depth: 6, showHidden: true })].join("\n");
+      for (const secret of [UPSTREAM_ERROR_TEXT, "Friday", "pat@x.test", "Lunch?", fake.url]) {
+        assert.ok(!shown.includes(secret), `${secret} must not appear`);
+      }
+      return true;
+    });
+  }
 });
 
 test("empty model answer is AiBadAnswer", async () => {
@@ -118,7 +144,34 @@ test("an already aborted signal sends nothing and is a cancel", async () => {
   assert.equal(fake.requests.length, 0);
 });
 
-test("the default timeout is AI_REPLY_TIMEOUT_MS or 45000 (a short env value times out)", async () => {
+test("the timeout passed to the client is 45000 by default, AI_REPLY_TIMEOUT_MS when valid, timeoutMs first", async () => {
+  const seen: unknown[] = [];
+  const spy = {
+    post: (async (_path: string, _data: unknown, cfg: any) => {
+      seen.push(cfg.timeout);
+      return { data: { body: "ok" } };
+    }) as any,
+  };
+  const before = process.env.AI_REPLY_TIMEOUT_MS;
+  try {
+    delete process.env.AI_REPLY_TIMEOUT_MS;
+    await suggestReply(input, { http: spy });
+    process.env.AI_REPLY_TIMEOUT_MS = "1234";
+    await suggestReply(input, { http: spy });
+    process.env.AI_REPLY_TIMEOUT_MS = "not a number";
+    await suggestReply(input, { http: spy });
+    process.env.AI_REPLY_TIMEOUT_MS = "0";
+    await suggestReply(input, { http: spy });
+    process.env.AI_REPLY_TIMEOUT_MS = "1234";
+    await suggestReply(input, { http: spy, timeoutMs: 77 });
+  } finally {
+    if (before === undefined) delete process.env.AI_REPLY_TIMEOUT_MS;
+    else process.env.AI_REPLY_TIMEOUT_MS = before;
+  }
+  assert.deepEqual(seen, [45000, 1234, 45000, 45000, 77]);
+});
+
+test("a short AI_REPLY_TIMEOUT_MS really times out against a hanging service", async () => {
   fake.hang();
   const before = process.env.AI_REPLY_TIMEOUT_MS;
   process.env.AI_REPLY_TIMEOUT_MS = "60";

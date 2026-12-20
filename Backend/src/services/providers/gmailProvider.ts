@@ -23,6 +23,8 @@ const incoming = (headers: gmail_v1.Schema$MessagePartHeader[] | undefined, name
     .replace(/[\r\n\0]+/g, " ")
     .trim();
 
+// How much of a References header is read: far more than MAX_REFERENCES ids of any normal length.
+const REFERENCES_SCAN_CHARS = 16_384;
 const REPLY_HEADERS = ["From", "Reply-To", "Subject", "Message-ID", "References"];
 const MAX_REFERENCES = 10;
 
@@ -228,7 +230,10 @@ export class GmailProvider implements MailProvider {
       const messageId = incoming(headers, "Message-ID");
       const inReplyTo = isValidMessageId(messageId) ? messageId : undefined;
       const references = [
-        ...(incoming(headers, "References").match(/<[^<>\s]{1,200}>/g) ?? []).filter(isValidMessageId),
+        // Only the tail matters (the last ids are kept), so a huge header is cut before it is scanned.
+        ...(incoming(headers, "References").slice(-REFERENCES_SCAN_CHARS).match(/<[^<>\s]{1,200}>/g) ?? []).filter(
+          isValidMessageId,
+        ),
         ...(inReplyTo ? [inReplyTo] : []),
       ].slice(-MAX_REFERENCES);
 

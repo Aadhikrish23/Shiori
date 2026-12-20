@@ -87,6 +87,16 @@ test("omitted tone is neutral", async () => {
   );
 });
 
+test("an unknown tone is an error and the AI is never asked; only an omitted tone means neutral", async () => {
+  for (const bad of [null, "angry", "NEUTRAL", "", 3, {}, ["formal"], false] as unknown[]) {
+    await assert.rejects(suggest(connection, "m1", bad as any), /Invalid tone/, JSON.stringify(bad));
+  }
+  assert.equal(captured.length, 0);
+  assert.equal(stub.draftCalls, 0);
+  await suggest(connection, "m1", undefined);
+  assert.equal(captured[0].tone, "neutral");
+});
+
 test("suggest returns the cleaned text, a Re: subject and canDraft from the provider", async () => {
   answer = "```\r\nSubject: ignore\r\nHi Pat,\r\n\r\n\r\n\r\nFriday works.\r\n```";
   const out = await suggest(connection, "m1", "friendly");
