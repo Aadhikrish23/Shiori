@@ -94,6 +94,7 @@ export class FakeQueue implements EmailQueue {
 
 export class FakeProvider implements MailProvider {
   readonly provider = "gmail" as const;
+  readonly capabilities = { canDraft: false };
   calls: string[] = [];
   constructor(
     private readonly batches: ProviderMessage[][],

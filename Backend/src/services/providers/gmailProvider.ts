@@ -1,5 +1,14 @@
 import type { gmail_v1 } from "googleapis";
-import { MailProvider, MessageNotFound, ProviderMessage, ReconnectRequired } from "./types";
+import { extractAddress, replySubject } from "../../utils/replyText";
+import { buildReplyMime, isValidMessageId } from "./gmailReplyMime";
+import {
+  MailProvider,
+  MessageNotFound,
+  NoReplyAddress,
+  ProviderMessage,
+  ReconnectRequired,
+  SavedReplyDraft,
+} from "./types";
 
 // Labels removed when a message is archived (same set as the old archiveEmail).
 const ARCHIVE_REMOVE_LABELS = ["INBOX", "CATEGORY_PERSONAL", "CATEGORY_UPDATES"];
@@ -7,6 +16,15 @@ const STREAM_PAGE_SIZE = 50;
 
 const header = (headers: gmail_v1.Schema$MessagePartHeader[] | undefined, name: string) =>
   headers?.find((h) => h.name === name)?.value || "";
+
+// Header lookup for text that came from the sender: names match in any case, values lose CR/LF/NUL.
+const incoming = (headers: gmail_v1.Schema$MessagePartHeader[] | undefined, name: string) =>
+  (headers?.find((h) => h.name?.toLowerCase() === name.toLowerCase())?.value || "")
+    .replace(/[\r\n\0]+/g, " ")
+    .trim();
+
+const REPLY_HEADERS = ["From", "Reply-To", "Subject", "Message-ID", "References"];
+const MAX_REFERENCES = 10;
 
 function extractBody(payload: any): string {
   if (!payload) return "";
@@ -40,10 +58,13 @@ const needsReconnect = (err: any): boolean => {
 
 export class GmailProvider implements MailProvider {
   readonly provider = "gmail" as const;
+  readonly capabilities = { canDraft: true };
 
   constructor(
     private readonly gmail: gmail_v1.Gmail,
     private readonly onReconnectRequired: () => void | Promise<void> = () => {},
+    // Only used to build the link that opens the draft in the right Gmail window.
+    private readonly mailboxAddress = "",
   ) {}
 
   // Turns grant failures into ReconnectRequired (and tells the owner once); everything else passes through.
@@ -183,6 +204,77 @@ export class GmailProvider implements MailProvider {
 
   unstar(externalId: string): Promise<void> {
     return this.modify(externalId, { removeLabelIds: ["STARRED"] });
+  }
+
+  // Saves `draft.body` as a text/plain reply draft in the original's thread. Never sends (R2): only
+  // users.drafts.create / users.drafts.update are used, both covered by the gmail.modify scope.
+  saveReplyDraft(
+    externalId: string,
+    draft: { body: string },
+    existingDraftId?: string,
+  ): Promise<SavedReplyDraft> {
+    return this.guard(async () => {
+      const original = await this.gmail.users.messages.get({
+        userId: "me",
+        id: externalId,
+        format: "metadata",
+        metadataHeaders: REPLY_HEADERS,
+      });
+      const headers = original.data.payload?.headers || [];
+
+      const to = extractAddress(incoming(headers, "Reply-To")) ?? extractAddress(incoming(headers, "From"));
+      if (!to) throw new NoReplyAddress();
+
+      const messageId = incoming(headers, "Message-ID");
+      const inReplyTo = isValidMessageId(messageId) ? messageId : undefined;
+      const references = [
+        ...(incoming(headers, "References").match(/<[^<>\s]{1,200}>/g) ?? []).filter(isValidMessageId),
+        ...(inReplyTo ? [inReplyTo] : []),
+      ].slice(-MAX_REFERENCES);
+
+      const raw = Buffer.from(
+        buildReplyMime({
+          to,
+          subject: replySubject(incoming(headers, "Subject")),
+          body: draft.body,
+          inReplyTo,
+          references: inReplyTo ? references : [],
+        }),
+        "utf-8",
+      ).toString("base64url");
+      const message = { raw, threadId: original.data.threadId || undefined };
+
+      let updated = false;
+      let saved: gmail_v1.Schema$Draft | undefined;
+      if (existingDraftId) {
+        try {
+          saved = (
+            await this.gmail.users.drafts.update({
+              userId: "me",
+              id: existingDraftId,
+              requestBody: { id: existingDraftId, message },
+            })
+          ).data;
+          updated = true;
+        } catch (err) {
+          // The draft was sent or deleted in Gmail: make a new one instead.
+          if (statusOf(err) !== 404) throw err;
+        }
+      }
+      if (!saved) {
+        saved = (await this.gmail.users.drafts.create({ userId: "me", requestBody: { message } })).data;
+      }
+
+      const draftId = saved.id;
+      if (!draftId) throw new Error("Gmail returned no draft id");
+      return { draftId, openUrl: this.openUrl(saved.message?.id), to, updated };
+    });
+  }
+
+  private openUrl(draftMessageId: string | null | undefined): string | null {
+    if (!draftMessageId) return null;
+    const authuser = this.mailboxAddress ? `?authuser=${encodeURIComponent(this.mailboxAddress)}` : "";
+    return `https://mail.google.com/mail/${authuser}#drafts?compose=${encodeURIComponent(draftMessageId)}`;
   }
 
   private modify(externalId: string, requestBody: gmail_v1.Schema$ModifyMessageRequest): Promise<void> {
