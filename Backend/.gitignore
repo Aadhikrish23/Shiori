@@ -9,3 +9,4 @@ src/storage/token.json
 .env
 test.http
 src/generated/
+web/dist/

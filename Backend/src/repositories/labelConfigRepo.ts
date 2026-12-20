@@ -1,4 +1,4 @@
-import { prisma } from "../db/prisma";
+import { prisma } from "../module/db";
 import { isUuid } from "../types/ids";
 import { Label } from "../generated/prisma/client";
 import { updateTagLibrary } from "./tagLibraryRepo";

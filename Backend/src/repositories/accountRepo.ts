@@ -1,4 +1,4 @@
-import { prisma } from "../db/prisma";
+import { prisma } from "../module/db";
 import { Account } from "../generated/prisma/client";
 import { isUuid } from "../types/ids";
 

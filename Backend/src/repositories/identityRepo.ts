@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { prisma } from "../db/prisma";
+import { prisma } from "../module/db";
 import { LoginIdentity } from "../generated/prisma/client";
 import { LoginKind } from "../generated/prisma/enums";
 import { isUuid } from "../types/ids";

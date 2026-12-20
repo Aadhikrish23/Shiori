@@ -1,4 +1,4 @@
-import { prisma } from "../db/prisma";
+import { prisma } from "../module/db";
 
 export const getTopTags = async (keyword: string, limit = 8) => {
   const rows = await prisma.tagCount.findMany({
