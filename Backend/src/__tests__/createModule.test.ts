@@ -7,18 +7,26 @@ import { prisma } from "../db/prisma";
 import { createModule } from "../hina";
 import { createModule as createModuleDirect } from "../module/createModule";
 import { DbNotBound, schemaName } from "../module/db";
-import { RuntimeNotBound, runtime } from "../module/runtime";
+import { RuntimeNotBound, bindRuntime, runtime } from "../module/runtime";
 import { QueueNotBound, getEmailQueue } from "../queue/emailQueue";
 import { RunJobsQueue } from "../queue/runJobsQueue";
 import { publish, setPublisher } from "../queue/publish";
 import * as runJobRepo from "../repositories/runJobRepo";
 import * as connectionRepo from "../repositories/connectionRepo";
 import { PROCESS_JOB, TICK_JOB, runProcessJob } from "../jobs/registerJobs";
+import type { Timers } from "../jobs/registerJobs";
+import express from "express";
+import { randomUUID } from "node:crypto";
+import type { Server } from "node:http";
+import { createServer } from "node:http";
+import * as replyLimits from "../module/replyLimits";
+import { errorHandler } from "../middlewares/errorHandler";
+import type { AuthRequest } from "../types/express";
 import { processEmailsJob } from "../jobs/processEmailsJob";
 import { routeJob } from "../queue/worker";
 import { AiUnavailable } from "../services/aiErrors";
 import { classifyEmailsBatch } from "../services/aiService";
-import { FakeProvider, cleanupAccounts, makeAccount, makeConnection, makeLabel, msg, newRun } from "./helpers/fakes";
+import { FakeProvider, cleanupAccounts, listen, makeAccount, makeConnection, makeLabel, msg, newRun } from "./helpers/fakes";
 import { rebindBootstrap } from "./helpers/bootstrap";
 import { testContext } from "./helpers/ctx";
 
@@ -195,4 +203,137 @@ test("createModule: a ctx with no AI_SERVICE_URL reports ai not_configured and c
   } finally {
     await set.down();
   }
+});
+
+test("createModule: onShutdown stops every run timer, and a heartbeat tick after it is silent (no unhandled rejection)", async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (e: unknown) => void unhandled.push(e);
+  process.on("unhandledRejection", onUnhandled);
+  const m = await up();
+  try {
+    const account = await makeAccount();
+    accounts.push(account.id);
+    const conn = await makeConnection(account.id, `${run}-${n++}@x.test`);
+    const queue = getEmailQueue();
+    const { id: jobKey } = await queue.add(PROCESS_JOB, { connectionId: conn.id, accountId: account.id, jobType: "free" });
+
+    const live = new Set<unknown>();
+    const ticks: (() => void)[] = [];
+    const timers: Timers = {
+      set: (fn) => {
+        const h = {};
+        ticks.push(fn);
+        live.add(h);
+        return h;
+      },
+      clear: (h) => void live.delete(h),
+      after: () => {
+        const h = {};
+        live.add(h);
+        return h;
+      },
+      cancel: (h) => void live.delete(h),
+    };
+    let release!: () => void;
+    const gate: typeof routeJob = () => new Promise((resolve) => (release = () => resolve(undefined)));
+    const p = { jobKey: jobKey!, connectionId: conn.id, workspaceId: conn.workspaceId };
+    const running = runProcessJob(p, { db: m.ctx.db, handle: gate, timers, heartbeatMs: 5 });
+    for (let i = 0; i < 1000 && live.size < 2; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(ticks.length, 1, "the run started its heartbeat");
+    assert.equal(live.size, 2, "heartbeat and time limit are live");
+
+    await m.mod.onShutdown();
+    assert.equal(live.size, 0, "no timer is left");
+    ticks[0]!(); // a tick that was already due fires into an unbound runtime and database
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+
+    release();
+    await running.catch(() => {}); // the run itself may fail: the module it ran in is gone
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+    await m.standaloneDb.close();
+  }
+});
+
+// The module's router in a bare express app, the way the host mounts it: the host's identity middleware sets req.user from
+// a header (here), the module's own authenticated step turns it into the account.
+const mounted = async (m: { mod: { router: unknown } }) => {
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    const [workspaceId, id] = String(req.headers["x-who"] ?? "").split("/");
+    if (id) (req as AuthRequest).user = { id, workspaceId, email: null, displayName: null, plan: "free" } as never;
+    next();
+  });
+  app.use(m.mod.router as never);
+  app.use(errorHandler);
+  const server: Server = createServer(app);
+  const base = await listen(server);
+  return { base, close: () => void server.close() };
+};
+
+test("createModule: the module limits suggest-reply per user (21st is 429), not other users, and forgets on shutdown", async () => {
+  const reset = mock.fn();
+  const real = replyLimits.createReplyLimits;
+  mock.method(replyLimits, "createReplyLimits", () => {
+    const r = real();
+    return { ...r, reset: () => (reset(), r.reset()) };
+  });
+  const m = await up();
+  const h = await mounted(m);
+  try {
+    const ws = randomUUID();
+    const alice = `${ws}/${randomUUID()}`;
+    const bob = `${ws}/${randomUUID()}`;
+    accounts.push(alice.split("/")[1]!, bob.split("/")[1]!);
+    const foreign = `/api/email/${randomUUID()}/${randomUUID()}`;
+    const call = (who: string, path: string) => fetch(h.base + foreign + path, { method: "POST", headers: { "x-who": who, "content-type": "application/json" }, body: "{}" });
+
+    for (let i = 1; i <= 20; i++) assert.equal((await call(alice, "/suggest-reply")).status, 404, `request ${i} reaches the route`);
+    const over = await call(alice, "/suggest-reply");
+    assert.equal(over.status, 429);
+    assert.deepEqual(await over.json(), { message: "Too many reply requests. Try again in a few minutes.", code: "rate_limited" });
+    assert.ok(Number(over.headers.get("retry-after")) >= 1);
+    assert.equal(over.headers.get("ratelimit-policy"), "20;w=600");
+    assert.equal((await call(bob, "/suggest-reply")).status, 404, "another user of the workspace is unaffected");
+    assert.equal((await call(alice, "/reply-draft")).status, 404, "drafts have their own count");
+    assert.equal((await fetch(h.base + foreign + "/suggest-reply", { method: "POST" })).status, 401, "no identity: refused before any count");
+  } finally {
+    h.close();
+    await m.mod.onShutdown();
+    await m.standaloneDb.close();
+  }
+  assert.equal(reset.mock.callCount(), 1, "shutdown forgets every count");
+});
+
+test("replyLimits: counted per workspace/user pair on the module's clock, a window expires", () => {
+  const limits = replyLimits.createReplyLimits();
+  let now = new Date("2026-01-01T00:00:00Z");
+  bindRuntime({ ...runtime(), now: () => now });
+  const req = (workspaceId: string, id: string) => ({ user: { id, workspaceId } }) as never;
+  const status: number[] = [];
+  const res = () => {
+    const r: any = { headers: {}, setHeader: (k: string, v: string) => ((r.headers[k] = v), r), status: (c: number) => ((status.push(c), r)), json: () => r };
+    return r;
+  };
+  const hit = (workspaceId: string, id: string) => {
+    let passed = false;
+    limits.suggestLimiter(req(workspaceId, id), res(), () => (passed = true));
+    return passed;
+  };
+  for (let i = 0; i < 20; i++) assert.ok(hit("w1", "u1"));
+  assert.equal(hit("w1", "u1"), false);
+  assert.ok(hit("w2", "u1"), "the same user id in another workspace has its own count");
+  assert.ok(hit("w1", "u2"));
+  now = new Date(now.getTime() + 10 * 60 * 1000 + 1);
+  assert.ok(hit("w1", "u1"), "the window has passed");
+  let drafts = 0;
+  for (let i = 0; i < 60; i++) limits.draftLimiter(req("w1", "u1"), res(), () => drafts++);
+  assert.equal(drafts, 60);
+  let draftPassed = false;
+  limits.draftLimiter(req("w1", "u1"), res(), () => (draftPassed = true));
+  assert.equal(draftPassed, false, "60 drafts per window");
+  limits.reset();
+  assert.ok(hit("w1", "u1") && draftPassed === false);
 });

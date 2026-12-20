@@ -11,7 +11,8 @@ import { buildTools } from "../module/tools";
 // needs a database or a running Hina.
 
 const backend = path.join(__dirname, "..", "..");
-const SCHEMA_FILE = path.join("E:", "Hina", "packages", "contract", "schemas", "hina-module.schema.json");
+// HINA_SCHEMA (a path to hina-module.schema.json) overrides the default checkout location; without the file the test skips.
+const SCHEMA_FILE = process.env.HINA_SCHEMA || path.join("E:", "Hina", "packages", "contract", "schemas", "hina-module.schema.json");
 
 interface Tool {
   name: string;

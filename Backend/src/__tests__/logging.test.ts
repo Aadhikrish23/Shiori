@@ -1,5 +1,5 @@
 import "express-session";
-import { test, after } from "node:test";
+import { test, after, mock } from "node:test";
 import assert from "node:assert/strict";
 import type { Request, Response } from "express";
 import { prisma } from "../db/prisma";
@@ -286,4 +286,39 @@ test("logging: standalone logger delegates to console with the same message", as
     { sink: "error", args: ["grandchild", { module: "shiori", e: 5, f: 6 }] },
     { sink: "warn", args: ["only the tag", { module: "shiori" }] },
   ]);
+});
+
+// What a failing request may leave in the log: the error's name and code, never its message (a Prisma, Google or AI message
+// can carry query arguments, addresses or tokens).
+test("errorHandler: a 500 answers the fixed body and logs no part of the error's message", async () => {
+  const { errorHandler } = await import("../middlewares/errorHandler");
+  const secret = "SELECT * FROM connections WHERE access_token='s3cr3t-token' for ada@example.test";
+  const err = Object.assign(new Error(secret), { code: "P2010", meta: { query: secret } });
+  const logged = mock.method(console, "error", () => {});
+  let status = 0;
+  let body: unknown;
+  try {
+    errorHandler(
+      err,
+      {} as never,
+      { headersSent: false, status: (s: number) => ((status = s), { json: (b: unknown) => (body = b) }) } as never,
+      () => {},
+    );
+  } finally {
+    logged.mock.restore();
+  }
+  assert.equal(status, 500);
+  assert.deepEqual(body, { message: "Something went wrong" });
+  assert.ok(logged.mock.callCount() >= 1);
+  const text = (v: unknown, seen = new Set<unknown>()): string => {
+    if (typeof v === "string") return v;
+    if (v === null || typeof v !== "object" || seen.has(v)) return String(v);
+    seen.add(v);
+    const own = v instanceof Error ? [v.message, v.stack ?? ""] : [];
+    return [...own, ...Reflect.ownKeys(v).map((k) => text((v as Record<PropertyKey, unknown>)[k], seen))].join(" ");
+  };
+  const everything = logged.mock.calls.map((c) => c.arguments.map((a) => text(a)).join(" ")).join("\n");
+  assert.ok(!everything.includes("s3cr3t-token") && !everything.includes("ada@example.test"), "the message never reaches the log");
+  assert.match(everything, /request failed/);
+  assert.match(everything, /P2010/);
 });

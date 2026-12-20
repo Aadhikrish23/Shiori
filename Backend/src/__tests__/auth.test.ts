@@ -726,7 +726,8 @@ test("register: a failing mailer neither fails nor slows the response, and the l
     assert.equal(r.status, 201);
     await new Promise((resolve) => setImmediate(resolve));
     const logged = err.mock.calls.map((c) => c.arguments.join(" ")).join("\n");
-    assert.match(logged, /Verification mail failed: smtp down/);
+    assert.match(logged, /Verification mail failed/);
+    assert.doesNotMatch(logged, /smtp down/, "the error message is never logged");
     assert.doesNotMatch(logged, /token=|verify\?/);
   } finally {
     err.mock.restore();

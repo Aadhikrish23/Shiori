@@ -1,4 +1,4 @@
-// Startup check, called by `startServer` (never at import, so tests that import the app are
+// Startup check, called by `startStandalone` (never at import, so tests that import the app are
 // unaffected). Reports every problem in one error and never includes a value.
 
 const NEEDED = [

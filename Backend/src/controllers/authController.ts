@@ -1,3 +1,5 @@
+import { errorFields } from "../utils/logFields";
+import { consoleLogger } from "../standalone/logger";
 import crypto from "crypto";
 import { Request, Response, NextFunction } from "express";
 import { config } from "../config";
@@ -119,7 +121,7 @@ export const googleCallback = async (req: Request, res: Response) => {
     await startSession(req, account.id);
     res.redirect(`${config.frontendUrl}/dashboard`);
   } catch (err) {
-    if (!(err instanceof AuthError)) console.error("Google login failed:", (err as Error)?.message);
+    if (!(err instanceof AuthError)) consoleLogger.error("Google login failed", errorFields(err));
     fail();
   }
 };

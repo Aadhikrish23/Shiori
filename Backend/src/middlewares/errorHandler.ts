@@ -1,4 +1,6 @@
 import { Request, Response, NextFunction } from "express";
+import { errorFields } from "../utils/logFields";
+import { consoleLogger } from "../standalone/logger";
 
 const CLIENT_MESSAGES: Record<number, string> = {
   400: "Malformed request",
@@ -41,6 +43,7 @@ export function errorHandler(
   if (BODY_PARSER_TYPES.has(err?.type) && Number.isInteger(status) && status >= 400 && status < 500) {
     return res.status(status).json({ message: CLIENT_MESSAGES[status] ?? "Bad request" });
   }
-  console.error(err?.message || err);
+  // Name and code only: a Prisma, Google or AI message can carry query arguments, addresses or tokens.
+  consoleLogger.error("request failed", errorFields(err));
   res.status(500).json({ message: "Something went wrong" });
 }

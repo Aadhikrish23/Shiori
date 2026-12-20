@@ -10,7 +10,7 @@ import { RunJobsQueue } from "../queue/runJobsQueue";
 import { setPublisher } from "../queue/publish";
 import { routeJob } from "../queue/worker";
 import { runSchedulerTick } from "../cron/scheduler";
-import { PROCESS_JOB, STALE_AFTER_MS, STALE_WAITING_MS, TICK_JOB, reapStale, registerJobs, runProcessJob } from "../jobs/registerJobs";
+import { PROCESS_JOB, STALE_AFTER_MS, STALE_WAITING_MS, TICK_JOB, inFlightCount, reapStale, registerJobs, runProcessJob } from "../jobs/registerJobs";
 import type { Timers } from "../jobs/registerJobs";
 import type { JobsApi, ModuleDb } from "../module/contract";
 import { cleanupAccounts, makeAccount, makeConnection, newRun } from "./helpers/fakes";
@@ -704,4 +704,100 @@ test("heartbeat: the timer keeps the run's workspace scope under row-level secur
   };
   await runProcessJob({ jobKey, connectionId: A.connectionId, workspaceId: A.workspaceId }, { db: hostDb([A.workspaceId], (ws, fn) => s!.as(ws, fn)), handle: longRun, heartbeatMs: 30 });
   assert.ok(Number(age) < 60, `heartbeat refreshed updated_at inside the workspace scope (age ${age}s)`);
+});
+
+// ---------------------------------------------------------------- time limit
+
+// Timers a test drives by hand: nothing is real.
+const manualTimers = () => {
+  const intervals: { fn: () => void; ms: number }[] = [];
+  const afters: { fn: () => void; ms: number }[] = [];
+  const live = new Set<unknown>();
+  const timers: Timers = {
+    set: (fn, ms) => {
+      const h = { fn, ms };
+      intervals.push(h);
+      live.add(h);
+      return h;
+    },
+    clear: (h) => void live.delete(h),
+    after: (fn, ms) => {
+      const h = { fn, ms };
+      afters.push(h);
+      live.add(h);
+      return h;
+    },
+    cancel: (h) => void live.delete(h),
+  };
+  return { timers, intervals, afters, live };
+};
+const until = async (cond: () => boolean) => {
+  for (let i = 0; i < 1000 && !cond(); i++) await new Promise((r) => setTimeout(r, 5));
+  assert.ok(cond(), "condition was not reached");
+};
+
+test("limit: a handler that outlives maxRunMs ends the run failed job_failed, releases the lock and the key; a late settlement changes nothing", async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (e: unknown) => void unhandled.push(e);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    capture();
+    for (const how of ["resolves late", "rejects late"] as const) {
+      const { account, conn } = await fresh();
+      await prisma.connection.update({ where: { id: conn.id }, data: { isRunning: true, runningType: "manual" } });
+      const { queue } = dispatcher();
+      const p = await queued(queue, conn.id, account.id, conn.workspaceId);
+      const t = manualTimers();
+      const before = inFlightCount();
+      let settle!: () => void;
+      const hung: typeof routeJob = () =>
+        new Promise((resolve, reject) => {
+          settle = () => (how === "resolves late" ? resolve(undefined) : reject(new Error("late failure")));
+        });
+
+      const running = runProcessJob(p, { db: hostDb([conn.workspaceId]), handle: hung, timers: t.timers, heartbeatMs: 5, maxRunMs: 1234 });
+      await until(() => t.afters.length === 1);
+      assert.equal(t.afters[0]!.ms, 1234);
+      assert.equal(inFlightCount(), before + 1);
+      assert.equal((await stateOf(p.jobKey)).state, "active");
+
+      t.afters[0]!.fn(); // the limit
+      await running; // does not throw: retrying a hang would only hang again
+      const row = await stateOf(p.jobKey);
+      assert.equal(row.state, "failed", how);
+      assert.equal(row.errorCode, "job_failed");
+      assert.equal((await connectionRepo.findById(conn.id))!.isRunning, false, "the connection's run lock is released");
+      assert.equal(inFlightCount(), before, "the key is no longer in flight");
+      assert.equal(t.live.size, 0, "heartbeat and limit timers are gone");
+      assert.ok(events.some((e) => e.channel === "job-complete" && e.payload.error === true && e.payload.connectionId === conn.id));
+
+      settle(); // the abandoned handler finishes after all
+      for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+      const after = await stateOf(p.jobKey);
+      assert.equal(after.state, "failed");
+      assert.equal(after.errorCode, "job_failed");
+      // And nothing can turn a finished run back: finish only updates active rows.
+      await runJobRepo.finish(p.jobKey, "completed");
+      assert.equal((await stateOf(p.jobKey)).state, "failed");
+
+      // A second delivery for the same connection claims a fresh run and completes it.
+      const again = await queued(queue, conn.id, account.id, conn.workspaceId);
+      await runProcessJob(again, { db: hostDb([conn.workspaceId]), handle: okHandle() });
+      assert.equal((await stateOf(again.jobKey)).state, "completed");
+    }
+    assert.deepEqual(unhandled, [], "no unhandled rejection");
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
+
+test("limit: a run that ends in time clears its limit timer and never times out afterwards", async () => {
+  const { account, conn } = await fresh();
+  const { queue } = dispatcher();
+  const p = await queued(queue, conn.id, account.id, conn.workspaceId);
+  const t = manualTimers();
+  await runProcessJob(p, { db: hostDb([conn.workspaceId]), handle: okHandle(), timers: t.timers, maxRunMs: 50 });
+  assert.equal((await stateOf(p.jobKey)).state, "completed");
+  assert.equal(t.afters.length, 1);
+  assert.equal(t.live.size, 0);
 });

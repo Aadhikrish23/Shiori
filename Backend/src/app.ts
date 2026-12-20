@@ -39,7 +39,7 @@ const resolveSessionSecret = (given?: string) => {
 };
 
 // Builds the HTTP app without touching Redis, the queue, the scheduler or sockets, so tests can
-// mount it. `startServer` (server.ts) adds those. The session middleware is returned so socket.io
+// mount it. `startStandalone` (standalone.ts, called by server.ts) adds those. The session middleware is returned so socket.io
 // can read the same session.
 export const createApp = (options: CreateAppOptions = {}) => {
   const { legacyRoutes = true, rateLimit: rateLimitOption = true } = options;
@@ -80,7 +80,7 @@ export const createApp = (options: CreateAppOptions = {}) => {
     });
   const limiters = rateLimitOption ? { login: makeLimiter(true), register: makeLimiter(false) } : undefined;
 
-  // Reply routes: counted per signed-in account (never per address), so one account cannot use up another's turns.
+  // Reply routes of the default router: counted per signed-in account (never per address), so one account cannot use up another's turns.
   const replyLimiter = (given: CreateAppOptions["suggestRateLimit"], dflt: { limit: number; windowMs: number }) => {
     const chosen = given === undefined ? (rateLimitOption === false ? false : dflt) : given;
     if (!chosen) return undefined;
@@ -116,12 +116,6 @@ export const createApp = (options: CreateAppOptions = {}) => {
   // Job, schedule and message routes only reach the queue through `getEmailQueue`, which throws QueueNotBound until a queue is
   // installed (standalone's startup or the host), so mounting them is safe in tests.
   const passThrough: RequestHandler = (_req, _res, next) => next();
-  if (options.router) {
-    // An injected router (the module) brings no limiter of this app, so they sit in front of the two reply routes here: the
-    // same per-account limits, counted before the route looks at the request, behind the guard above.
-    if (replyLimiters.suggestLimiter) app.post("/api/email/:connectionId/:id/suggest-reply", replyLimiters.suggestLimiter);
-    if (replyLimiters.draftLimiter) app.post("/api/email/:connectionId/:id/reply-draft", replyLimiters.draftLimiter);
-  }
   app.use(options.router ?? createShioriRouter({ authenticated: passThrough, tags: legacyRoutes, replyLimiters }));
 
   app.get("/", (_req: Request, res: Response) => {

@@ -11,8 +11,9 @@ import { createShioriRouter } from "./router";
 import { setEmailQueue } from "../queue/emailQueue";
 import { setPublisher } from "../queue/publish";
 import { RunJobsQueue } from "../queue/runJobsQueue";
-import { registerJobs } from "../jobs/registerJobs";
+import { registerJobs, stopRunTimers } from "../jobs/registerJobs";
 import { Budget } from "./budget";
+import { createReplyLimits } from "./replyLimits";
 import { buildTools } from "./tools";
 
 // Shiori as a Hina module. Everything it needs comes from `ctx` (config, logger, database, identity, jobs, clock); it
@@ -23,6 +24,7 @@ import { buildTools } from "./tools";
 export const createModule: CreateModule = async (ctx: ModuleContext): Promise<HinaModule> => {
   const settings = settingsFrom(ctx.config);
   const budget = new Budget();
+  const replyLimits = createReplyLimits();
   const pool = ctx.db.createPool(pg.Pool);
   const client = new PrismaClient({ adapter: new PrismaPg(pool, { schema: ctx.db.schema }) });
 
@@ -30,7 +32,10 @@ export const createModule: CreateModule = async (ctx: ModuleContext): Promise<Hi
     await client.$disconnect().catch(() => {});
     // On a normal shutdown the host ends the pools it handed out. A module that never got that far ends its own.
     if (endPool && !pool.ended) await pool.end().catch(() => {});
+    // Timers of runs still in flight must not fire into an unbound runtime and database.
+    stopRunTimers();
     budget.reset();
+    replyLimits.reset();
     unbindDb();
     unbindRuntime();
     setEmailQueue(null);
@@ -45,7 +50,11 @@ export const createModule: CreateModule = async (ctx: ModuleContext): Promise<Hi
     setEmailQueue(new RunJobsQueue({ enqueue: ctx.jobs.enqueue.bind(ctx.jobs) }));
     registerJobs({ jobs: ctx.jobs, db: ctx.db, now: ctx.clock });
 
-    router = createShioriRouter({ authenticated: createAuthenticated(ctx.auth.getAuth), tags: true });
+    router = createShioriRouter({
+      authenticated: createAuthenticated(ctx.auth.getAuth),
+      tags: true,
+      replyLimiters: replyLimits,
+    });
   } catch (err) {
     await unwind(true);
     throw err;

@@ -26,11 +26,17 @@ export const MAX_ATTEMPTS = 3;
 export const STALE_WAITING_MS = 5 * 60 * 1000;
 // How often a run in progress bumps its heartbeat even when it has no progress event to report.
 export const HEARTBEAT_MS = 60_000;
+// A run that has not ended after this long is given up on: failed, its lock released, the key no longer in flight. The handler
+// itself cannot be cancelled and may still settle later; nothing it does then is allowed to change the finished run.
+export const MAX_RUN_MS = 30 * 60 * 1000;
 
 // Timers behind a seam so tests can prove every heartbeat timer is cleared.
 export interface Timers {
   set(fn: () => void, everyMs: number): unknown;
   clear(handle: unknown): void;
+  // One-shot timer for the run's time limit (setTimeout / clearTimeout when a test does not supply them).
+  after?(fn: () => void, ms: number): unknown;
+  cancel?(handle: unknown): void;
 }
 const realTimers: Timers = {
   set: (fn, everyMs) => {
@@ -39,11 +45,61 @@ const realTimers: Timers = {
     return t;
   },
   clear: (handle) => clearInterval(handle as NodeJS.Timeout),
+  after: (fn, ms) => {
+    const t = setTimeout(fn, ms);
+    t.unref();
+    return t;
+  },
+  cancel: (handle) => clearTimeout(handle as NodeJS.Timeout),
 };
+
+// Every timer a run has live (heartbeat, time limit), so shutting the module down can stop them all at once: a tick that
+// fired after the runtime and the database were unbound would have nothing left to talk to.
+interface LiveTimer {
+  stop(): void;
+}
+const liveTimers = new Set<LiveTimer>();
+const register = (clear: () => void): LiveTimer => {
+  const timer: LiveTimer = {
+    stop() {
+      liveTimers.delete(timer);
+      try {
+        clear();
+      } catch {
+        /* already cleared */
+      }
+    },
+  };
+  liveTimers.add(timer);
+  return timer;
+};
+const startTimer = (timers: Timers, fn: () => void, everyMs: number): LiveTimer => {
+  const handle = timers.set(fn, everyMs);
+  return register(() => timers.clear(handle));
+};
+const startLimit = (timers: Timers, fn: () => void, ms: number): LiveTimer => {
+  const handle = (timers.after ?? realTimers.after!)(fn, ms);
+  return register(() => (timers.cancel ?? realTimers.cancel!)(handle));
+};
+/** Stops every timer of every run this process has in flight (createModule's shutdown calls it). */
+export const stopRunTimers = (): void => {
+  for (const timer of [...liveTimers]) timer.stop();
+};
+
+// The time limit was reached; never leaves this file.
+class RunTimedOut extends Error {
+  constructor() {
+    super("run timed out");
+    this.name = "RunTimedOut";
+  }
+}
 
 // Runs this process is inside right now ("workspace:jobKey"). The reaper leaves them alone: a laptop that slept longer than
 // the stale limit wakes with an old heartbeat but a live worker. A crash empties the set, so real strands are still reaped.
 const inFlight = new Set<string>();
+
+/** How many runs this process is inside right now (tests). */
+export const inFlightCount = (): number => inFlight.size;
 
 export interface RegisterDeps {
   jobs: JobsApi;
@@ -52,6 +108,7 @@ export interface RegisterDeps {
   handle?: typeof routeJob;
   tick?: typeof runSchedulerTick;
   heartbeatMs?: number;
+  maxRunMs?: number;
   timers?: Timers;
 }
 
@@ -69,12 +126,17 @@ const payloadOf = (p: unknown): ProcessPayload | null => {
   return { jobKey: o.jobKey, connectionId: o.connectionId, workspaceId: o.workspaceId };
 };
 
-// A failure in the progress write must not fail the mail run: the heartbeat is best effort.
-const safely = async (what: string, ids: Record<string, unknown>, fn: () => Promise<unknown>) => {
+// A failure in the progress write must not fail the mail run: the heartbeat is best effort. Never throws, not even when the
+// module was shut down meanwhile (the logger is unbound then, and there is nobody left to tell).
+const safely = async (what: string, ids: Record<string, unknown>, fn: () => Promise<unknown>): Promise<void> => {
   try {
     await fn();
   } catch (err) {
-    log().warn(what, { ...ids, ...errorFields(err) });
+    try {
+      log().warn(what, { ...ids, ...errorFields(err) });
+    } catch {
+      /* the runtime is gone */
+    }
   }
 };
 
@@ -83,7 +145,7 @@ const isNeedsReconnect = (err: unknown) => err instanceof UnrecoverableError || 
 // One delivery of a run. Safe to run twice: only the delivery that claims the waiting row does the work.
 export async function runProcessJob(
   p: ProcessPayload,
-  d: Pick<RegisterDeps, "db" | "handle" | "heartbeatMs" | "timers">,
+  d: Pick<RegisterDeps, "db" | "handle" | "heartbeatMs" | "maxRunMs" | "timers">,
 ): Promise<void> {
   const ids = { jobKey: p.jobKey, connectionId: p.connectionId, workspaceId: p.workspaceId };
 
@@ -95,7 +157,11 @@ export async function runProcessJob(
     if (workspaceId !== p.workspaceId) return;
     scoped = true;
     try {
-      await runInScope(p, d.handle ?? routeJob, d.heartbeatMs ?? HEARTBEAT_MS, d.timers ?? realTimers);
+      await runInScope(p, d.handle ?? routeJob, {
+        heartbeatMs: d.heartbeatMs ?? HEARTBEAT_MS,
+        maxRunMs: d.maxRunMs ?? MAX_RUN_MS,
+        timers: d.timers ?? realTimers,
+      });
     } catch (error) {
       failure = { error };
     }
@@ -105,7 +171,11 @@ export async function runProcessJob(
 }
 
 // Runs inside the run's workspace. Throws only when the runner should try again.
-async function runInScope(p: ProcessPayload, handle: typeof routeJob, heartbeatMs: number, timers: Timers): Promise<void> {
+async function runInScope(
+  p: ProcessPayload,
+  handle: typeof routeJob,
+  { heartbeatMs, maxRunMs, timers }: { heartbeatMs: number; maxRunMs: number; timers: Timers },
+): Promise<void> {
   const ids = { jobKey: p.jobKey, connectionId: p.connectionId, workspaceId: p.workspaceId };
 
   // Claim first: of any number of deliveries of one key, exactly one gets the row. null = a duplicate, a run that is
@@ -120,9 +190,14 @@ async function runInScope(p: ProcessPayload, handle: typeof routeJob, heartbeatM
   // fresh even when the mailbox scan has no progress event to report (all batches already processed, a slow AI call).
   const flightKey = `${p.workspaceId}:${p.jobKey}`;
   inFlight.add(flightKey);
-  const heartbeat = timers.set(() => {
-    void safely("heartbeat not saved", ids, () => runJobRepo.progress(p.connectionId, {}));
-  }, heartbeatMs);
+  const heartbeat = startTimer(
+    timers,
+    () => void safely("heartbeat not saved", ids, () => runJobRepo.progress(p.connectionId, {})),
+    heartbeatMs,
+  );
+  let limit: LiveTimer | undefined;
+  // Set once the run was given up on: whatever the abandoned handler still reports is dropped.
+  let abandoned = false;
   try {
     let accountId: string | undefined;
     try {
@@ -144,6 +219,7 @@ async function runInScope(p: ProcessPayload, handle: typeof routeJob, heartbeatM
 
       // Progress events also keep the run's row current (the status the UI polls, and the heartbeat the reaper reads).
       const track: Publish = async (channel, payload) => {
+        if (abandoned) return;
         if (channel === "job-progress") {
           const e = payload as { stage?: unknown; fetched?: unknown; processed?: unknown };
           await safely("progress not saved", ids, () =>
@@ -158,8 +234,25 @@ async function runInScope(p: ProcessPayload, handle: typeof routeJob, heartbeatM
       };
 
       try {
-        await handle({ id: p.jobKey, name: PROCESS_JOB, data: row.payload }, { publish: track });
+        const running = handle({ id: p.jobKey, name: PROCESS_JOB, data: row.payload }, { publish: track });
+        // The handler cannot be cancelled: if the limit wins, its late rejection must not become an unhandled one.
+        running.catch(() => {});
+        const expired = new Promise<never>((_resolve, reject) => {
+          limit = startLimit(timers, () => reject(new RunTimedOut()), maxRunMs);
+        });
+        await Promise.race([running, expired]);
       } catch (err) {
+        if (err instanceof RunTimedOut) {
+          abandoned = true;
+          heartbeat.stop();
+          log().error("run timed out", { ...ids, attempts: row.attempts });
+          // Only an active row changes, so a late settlement of the handler cannot overwrite this.
+          await runJobRepo.finish(p.jobKey, "failed", "job_failed");
+          await connectionRepo.resetRunLock(p.connectionId);
+          await announce("job-complete", { ...done, error: true });
+          await tidy(p.connectionId);
+          return;
+        }
         // The mailbox needs a new login: retrying cannot help.
         if (isNeedsReconnect(err)) {
           log().error("run needs reconnect", { ...ids, ...errorFields(err) });
@@ -187,7 +280,8 @@ async function runInScope(p: ProcessPayload, handle: typeof routeJob, heartbeatM
       await tidy(p.connectionId);
     }
   } finally {
-    timers.clear(heartbeat);
+    heartbeat.stop();
+    limit?.stop();
     inFlight.delete(flightKey);
   }
 }

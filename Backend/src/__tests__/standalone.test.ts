@@ -1,10 +1,7 @@
 import { test, after, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import express from "express";
-import { createServer, type Server } from "node:http";
 import { io as connect, type Socket } from "socket.io-client";
 import { prisma } from "../db/prisma";
-import { createApp } from "../app";
 import { startStandalone } from "../standalone";
 import type { StandaloneServer } from "../standalone";
 import type { RedisBus } from "../standalone/socketRelay";
@@ -15,7 +12,7 @@ import { setMailTransport } from "../services/mailer";
 import { setGoogleConnectClient, setOnConnectionRemoved } from "../services/connectionService";
 import * as runJobRepo from "../repositories/runJobRepo";
 import { PROCESS_JOB, TICK_JOB } from "../jobs/registerJobs";
-import { Client, captureMail, cleanupAccounts, listen, makeConnection, newRun, signIn } from "./helpers/fakes";
+import { Client, captureMail, cleanupAccounts, makeConnection, newRun, signIn } from "./helpers/fakes";
 import { rebindBootstrap } from "./helpers/bootstrap";
 import { fakeJobs, testEnvironment } from "./helpers/ctx";
 
@@ -174,25 +171,18 @@ test("standalone: a start that fails half way unwinds what it bound", async () =
   await assert.rejects(startStandalone({ env: { DATABASE_URL: "x" }, port: 0, bus: new FakeBus(), jobs: fakeJobs() }), /Invalid configuration/);
 });
 
-test("standalone: the per-account reply limits still apply in front of an injected router", async () => {
+test("standalone: the per-account reply limits (the module's own) apply once: 21st suggest-reply is 429, another account and the 401 are unaffected", async () => {
   captureMail();
-  const inner = express.Router();
-  inner.post("/api/email/:connectionId/:id/suggest-reply", (_req, res) => void res.json({ ok: true }));
-  inner.post("/api/email/:connectionId/:id/reply-draft", (_req, res) => void res.json({ ok: true }));
-  const { app } = createApp({ rateLimit: false, router: inner, suggestRateLimit: { limit: 1, windowMs: 60_000 }, draftRateLimit: false });
-  const server: Server = createServer(app);
-  const base = await listen(server);
-  try {
-    const { c, accountId } = await signIn(() => base, `${run}-${n++}@test.local`);
-    accounts.push(accountId);
-    const id = "11111111-2222-4333-8444-555555555555";
-    assert.equal((await c.post(`/api/email/${id}/${id}/suggest-reply`)).status, 200);
-    const limited = await c.post(`/api/email/${id}/${id}/suggest-reply`);
-    assert.equal(limited.status, 429);
-    assert.equal(limited.json.code, "rate_limited");
-    assert.equal((await c.post(`/api/email/${id}/${id}/reply-draft`)).status, 200);
-    assert.equal((await new Client(() => base).post(`/api/email/${id}/${id}/suggest-reply`)).status, 401, "no session: the guard answers first");
-  } finally {
-    server.close();
-  }
+  const { base } = await boot();
+  const a = await signIn(() => base, `${run}-${n++}@test.local`);
+  const b = await signIn(() => base, `${run}-${n++}@test.local`);
+  accounts.push(a.accountId, b.accountId);
+  const id = "11111111-2222-4333-8444-555555555555";
+  const url = `/api/email/${id}/${id}/suggest-reply`;
+  for (let i = 1; i <= 20; i++) assert.equal((await a.c.post(url)).status, 404, `request ${i} is counted once and reaches the route`);
+  const limited = await a.c.post(url);
+  assert.equal(limited.status, 429);
+  assert.deepEqual(limited.json, { message: "Too many reply requests. Try again in a few minutes.", code: "rate_limited" });
+  assert.equal((await b.c.post(url)).status, 404, "another account is not limited");
+  assert.equal((await new Client(() => base).post(url)).status, 401, "no session: the guard answers first");
 });
