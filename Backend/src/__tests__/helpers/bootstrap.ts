@@ -1,6 +1,7 @@
 // Preloaded by `npm test` (--require): binds the module's database seam to the dev database and the module's runtime
 // (settings, logger, clock) from the environment, for every test process.
 import { bindStandaloneDb } from "../../standalone/bindStandaloneDb";
+import { bindDb } from "../../module/db";
 import { bindRuntime } from "../../module/runtime";
 import { consoleLogger } from "../../standalone/logger";
 import { settingsFrom } from "../../module/settings";
@@ -10,7 +11,7 @@ export const bound = bindStandaloneDb();
 // CI sets all of these. A developer machine whose .env predates the rename (GMAIL_* / GOOGLE_REDIRECT_URI) may lack the
 // Google ones; the tests stub Google, so inert placeholders keep them running. CRYPTO_SECRET has no fallback.
 const env = process.env;
-bindRuntime({
+const bootRuntime = () => ({
   settings: settingsFrom({
     CRYPTO_SECRET: env.CRYPTO_SECRET,
     GOOGLE_CLIENT_ID: env.GOOGLE_CLIENT_ID || "test-client-id",
@@ -23,3 +24,11 @@ bindRuntime({
   now: () => new Date(),
   random: Math.random,
 });
+bindRuntime(bootRuntime());
+
+// Puts the seams back the way this file left them, for a test that bound its own (createModule / startStandalone unbind
+// them on shutdown).
+export const rebindBootstrap = (): void => {
+  bindDb(bound);
+  bindRuntime(bootRuntime());
+};

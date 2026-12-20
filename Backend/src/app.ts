@@ -6,7 +6,7 @@ import { rateLimit } from "express-rate-limit";
 import { config } from "./config";
 import { errorHandler } from "./middlewares/errorHandler";
 import { createAuthRoutes } from "./routes/authRoutes";
-import { createStandaloneConnectRoutes } from "./routes/connectionRoutes";
+import { createStandaloneConnectRoutes } from "./routes/standaloneConnectRoutes";
 import { createShioriRouter } from "./module/router";
 import { makeRequireAuth, requireAuth } from "./middlewares/auth.middleware";
 import { requireSameOrigin } from "./middlewares/originCheck";
@@ -116,6 +116,12 @@ export const createApp = (options: CreateAppOptions = {}) => {
   // Job, schedule and message routes only reach the queue through `getEmailQueue`, which throws QueueNotBound until a queue is
   // installed (standalone's startup or the host), so mounting them is safe in tests.
   const passThrough: RequestHandler = (_req, _res, next) => next();
+  if (options.router) {
+    // An injected router (the module) brings no limiter of this app, so they sit in front of the two reply routes here: the
+    // same per-account limits, counted before the route looks at the request, behind the guard above.
+    if (replyLimiters.suggestLimiter) app.post("/api/email/:connectionId/:id/suggest-reply", replyLimiters.suggestLimiter);
+    if (replyLimiters.draftLimiter) app.post("/api/email/:connectionId/:id/reply-draft", replyLimiters.draftLimiter);
+  }
   app.use(options.router ?? createShioriRouter({ authenticated: passThrough, tags: legacyRoutes, replyLimiters }));
 
   app.get("/", (_req: Request, res: Response) => {

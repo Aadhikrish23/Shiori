@@ -1,5 +1,6 @@
 import { Request } from "express";
 import { UserId } from "./ids";
+import type { ConnectState } from "../services/connectionService";
 
 // `id` is the accountId (the session holds it); every mailbox route additionally takes a connectionId.
 export interface AuthUser {
@@ -18,5 +19,7 @@ declare module "express-session" {
   interface SessionData {
     accountId?: string;
     googleState?: string;
+    // Set by the standalone connect flow (controllers/standaloneConnectController.ts); the module itself never reads a session.
+    connectState?: ConnectState;
   }
 }

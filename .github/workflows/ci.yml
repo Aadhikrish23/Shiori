@@ -53,6 +53,8 @@ jobs:
       - run: npm run typecheck
       # Redis is not needed: the queue, worker and pub/sub are injected as fakes in tests.
       - run: npm test
+      # Everything reachable from src/hina.ts (what Hina loads) must be free of env, console, sessions, sockets, Redis and cron.
+      - run: npm run check:module
 
   frontend:
     runs-on: ubuntu-latest

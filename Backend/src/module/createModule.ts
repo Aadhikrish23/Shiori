@@ -1,0 +1,55 @@
+import pg from "pg";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { PrismaClient } from "../generated/prisma/client";
+import type { CreateModule, HinaModule, ModuleContext } from "./contract";
+import { bindDb, unbindDb } from "./db";
+import { withoutBatching } from "./noBatching";
+import { bindRuntime, unbindRuntime } from "./runtime";
+import { settingsFrom } from "./settings";
+import { createAuthenticated } from "./auth";
+import { createShioriRouter } from "./router";
+import { setEmailQueue } from "../queue/emailQueue";
+import { setPublisher } from "../queue/publish";
+import { RunJobsQueue } from "../queue/runJobsQueue";
+import { registerJobs } from "../jobs/registerJobs";
+
+// Shiori as a Hina module. Everything it needs comes from `ctx` (config, logger, database, identity, jobs, clock); it
+// reads no environment, opens no connection of its own beyond the pool the host hands out, and starts no server, worker
+// or timer: ctx.jobs does the scheduling. Standalone Shiori calls this same function with a context built from its env.
+//
+// Binds process-wide seams (database, runtime, queue); onShutdown unbinds every one of them.
+export const createModule: CreateModule = async (ctx: ModuleContext): Promise<HinaModule> => {
+  const settings = settingsFrom(ctx.config);
+  const pool = ctx.db.createPool(pg.Pool);
+  const client = new PrismaClient({ adapter: new PrismaPg(pool, { schema: ctx.db.schema }) });
+
+  bindDb({ prisma: withoutBatching(client), schema: ctx.db.schema });
+  bindRuntime({ settings, logger: ctx.logger, now: ctx.clock, random: ctx.random });
+  setEmailQueue(new RunJobsQueue({ enqueue: ctx.jobs.enqueue.bind(ctx.jobs) }));
+  registerJobs({ jobs: ctx.jobs, db: ctx.db, now: ctx.clock });
+
+  const router = createShioriRouter({ authenticated: createAuthenticated(ctx.auth.getAuth), tags: true });
+
+  return {
+    router,
+    // Filled by the tool task; the manifest declares none yet.
+    tools: {},
+    async health() {
+      try {
+        await client.$queryRawUnsafe("select 1");
+        return { ok: true, details: { ai: settings.aiServiceUrl ? "configured" : "not_configured" } };
+      } catch {
+        // No message: a driver error can carry the connection string.
+        return { ok: false };
+      }
+    },
+    async onShutdown() {
+      // The host ends the pools it created; the client only lets go of what it holds.
+      await client.$disconnect().catch(() => {});
+      unbindDb();
+      unbindRuntime();
+      setEmailQueue(null);
+      setPublisher(null);
+    },
+  };
+};

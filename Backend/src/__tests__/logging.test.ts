@@ -11,7 +11,7 @@ import { processEmailsJob } from "../jobs/processEmailsJob";
 import type { JobDeps } from "../jobs/processEmailsJob";
 import { handleJob } from "../queue/worker";
 import { completeGoogleConnect, setGoogleConnectClient } from "../services/connectionService";
-import { googleCallback } from "../controllers/connectionController";
+import { googleCallback } from "../controllers/standaloneConnectController";
 import { suggestReplyController } from "../controllers/emailController";
 import * as replyService from "../services/replyService";
 import { providerFor } from "../services/providers";

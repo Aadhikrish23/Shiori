@@ -1,5 +1,5 @@
 // Publishing job events (progress, completion) behind a seam. The default does nothing: inside Hina the status the UI polls
-// lives in the database, and standalone installs the Redis publisher at startup (see standalone/bullQueue.ts).
+// lives in the database, and standalone installs the Redis publisher at startup (see standalone.ts).
 export type Publish = (channel: string, payload: unknown) => Promise<void>;
 
 const noPublish: Publish = async () => {};

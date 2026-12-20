@@ -6,8 +6,6 @@ import labelConfigRoutes from "../routes/labelConfig.routes";
 import scheduleRoutes from "../routes/schedule.routes";
 import { meHandler } from "./auth";
 
-export { createStandaloneConnectRoutes } from "../routes/connectionRoutes";
-
 export interface RouterOptions {
   // Puts the caller's account on `req.user` (Hina: createAuthenticated(ctx.auth.getAuth); standalone: the session guards
   // that app.ts mounts in front, so a pass-through here). A request it refuses never reaches a Shiori route.

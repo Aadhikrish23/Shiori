@@ -17,12 +17,6 @@ export const setConnectClock = (fn: (() => number) | null) => {
   now = fn ?? (() => Date.now());
 };
 
-declare module "express-session" {
-  interface SessionData {
-    connectState?: ConnectState;
-  }
-}
-
 export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.modify";
 export const EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email";
 
