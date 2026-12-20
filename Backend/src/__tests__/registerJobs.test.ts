@@ -10,7 +10,8 @@ import { RunJobsQueue } from "../queue/runJobsQueue";
 import { setPublisher } from "../queue/publish";
 import { routeJob } from "../queue/worker";
 import { runSchedulerTick } from "../cron/scheduler";
-import { PROCESS_JOB, STALE_AFTER_MS, TICK_JOB, reapStale, registerJobs, runProcessJob } from "../jobs/registerJobs";
+import { PROCESS_JOB, STALE_AFTER_MS, STALE_WAITING_MS, TICK_JOB, reapStale, registerJobs, runProcessJob } from "../jobs/registerJobs";
+import type { Timers } from "../jobs/registerJobs";
 import type { JobsApi, ModuleDb } from "../module/contract";
 import { cleanupAccounts, makeAccount, makeConnection, newRun } from "./helpers/fakes";
 import { createScratch, failInCiWithoutRls, rlsAvailable, rlsSkipReason, type Scratch } from "./helpers/rls";
@@ -429,4 +430,278 @@ test("handler: under row-level security a run is processed only in its own works
   await runProcessJob({ jobKey, connectionId: A.connectionId, workspaceId: A.workspaceId }, { db: hostDb([B.workspaceId, A.workspaceId], scoped), handle: okHandle(calls) });
   assert.deepEqual(calls, [jobKey]);
   assert.deepEqual(await status(), { state: "completed", attempts: 1 });
+});
+
+// ---------------------------------------------------------------- fix round 1: robustness
+
+const setUpdatedAt = (jobKey: string, at: Date, extra: Record<string, unknown> = {}) =>
+  prisma.runJob.updateMany({ where: { jobKey }, data: { updatedAt: at, ...extra } });
+const ago = (ms: number) => new Date(Date.now() - ms);
+const noJobs = (enqueued: Enqueued[]): JobsApi => ({ handle: () => {}, schedule: () => {}, enqueue: async (name, payload) => void enqueued.push({ name, payload }) });
+
+test("reaper: a stale run that is still in flight in this process is left alone", async () => {
+  const { account, conn } = await fresh();
+  const { queue } = dispatcher();
+  const p = await queued(queue, conn.id, account.id, conn.workspaceId);
+  await prisma.connection.update({ where: { id: conn.id }, data: { isRunning: true, runningType: "cron" } });
+  const enqueued: Enqueued[] = [];
+  let reapedMidRun = -1;
+  const sleeping: typeof routeJob = async () => {
+    // The laptop slept: the heartbeat is old, but this process is still inside the run.
+    await setUpdatedAt(p.jobKey, ago(STALE_AFTER_MS + 60_000));
+    reapedMidRun = await reapStale({ jobs: noJobs(enqueued), now: () => new Date() }, conn.workspaceId);
+    assert.equal((await stateOf(p.jobKey)).state, "active");
+    return undefined;
+  };
+  await runProcessJob(p, { db: hostDb([conn.workspaceId]), handle: sleeping });
+  assert.equal(reapedMidRun, 0);
+  assert.deepEqual(enqueued, []);
+  assert.equal((await stateOf(p.jobKey)).state, "completed");
+
+  // Once the process is out of the run, an old active run (a crash) is reaped again.
+  const second = await queued(queue, conn.id, account.id, conn.workspaceId);
+  await prisma.runJob.updateMany({ where: { jobKey: second.jobKey }, data: { state: "active", attempts: 1, updatedAt: ago(STALE_AFTER_MS + 60_000) } });
+  assert.equal(await reapStale({ jobs: noJobs(enqueued), now: () => new Date() }, conn.workspaceId), 1);
+});
+
+const countingTimers = () => {
+  const live = new Set<unknown>();
+  let sets = 0;
+  let clears = 0;
+  const timers: Timers = {
+    set: (fn, ms) => {
+      sets++;
+      const t = setInterval(fn, ms);
+      t.unref();
+      live.add(t);
+      return t;
+    },
+    clear: (h) => {
+      clears++;
+      clearInterval(h as NodeJS.Timeout);
+      live.delete(h);
+    },
+  };
+  return { timers, live, counts: () => ({ sets, clears }) };
+};
+
+test("heartbeat: a long run with no progress events keeps updated_at fresh and the timer is cleared on success and on throw", async () => {
+  const { account, conn } = await fresh();
+  const { queue } = dispatcher();
+  const p = await queued(queue, conn.id, account.id, conn.workspaceId);
+  const t = countingTimers();
+
+  let seen: Date | undefined;
+  const longRun: typeof routeJob = async () => {
+    await setUpdatedAt(p.jobKey, ago(60 * 60_000)); // no heartbeat for an hour...
+    await new Promise((r) => setTimeout(r, 250)); // ...and no progress event while a slow call runs
+    seen = (await stateOf(p.jobKey)).updatedAt;
+    return undefined;
+  };
+  await runProcessJob(p, { db: hostDb([conn.workspaceId]), handle: longRun, heartbeatMs: 30, timers: t.timers });
+  assert.ok(seen && Date.now() - seen.getTime() < 10_000, "the timer bumped updated_at while nothing else did");
+  assert.deepEqual(t.counts(), { sets: 1, clears: 1 });
+  assert.equal(t.live.size, 0);
+
+  // On throw (attempt 1 of a failing run) the timer goes too.
+  const q2 = await queued(queue, conn.id, account.id, conn.workspaceId);
+  const boom: typeof routeJob = async () => {
+    throw new Error("boom");
+  };
+  await assert.rejects(runProcessJob(q2, { db: hostDb([conn.workspaceId]), handle: boom, heartbeatMs: 30, timers: t.timers }), /boom/);
+  assert.deepEqual(t.counts(), { sets: 2, clears: 2 });
+  assert.equal(t.live.size, 0);
+
+  // A duplicate delivery that claims nothing starts no timer.
+  await runProcessJob(p, { db: hostDb([conn.workspaceId]), handle: longRun, heartbeatMs: 30, timers: t.timers });
+  assert.deepEqual(t.counts(), { sets: 2, clears: 2 });
+
+  // The default timer is unref'ed and cleared: watch the global interval functions for the one this run creates (10 ms).
+  const made: NodeJS.Timeout[] = [];
+  const cleared: unknown[] = [];
+  const realSet = global.setInterval;
+  const realClear = global.clearInterval;
+  global.setInterval = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+    const h = (realSet as any)(fn, ms, ...rest) as NodeJS.Timeout;
+    if (ms === 10) made.push(h);
+    return h;
+  }) as typeof setInterval;
+  global.clearInterval = ((h: any) => {
+    cleared.push(h);
+    return realClear(h);
+  }) as typeof clearInterval;
+  try {
+    const q3 = await queued(queue, conn.id, account.id, conn.workspaceId);
+    await runProcessJob(q3, { db: hostDb([conn.workspaceId]), handle: okHandle(), heartbeatMs: 10 });
+  } finally {
+    global.setInterval = realSet;
+    global.clearInterval = realClear;
+  }
+  assert.equal(made.length, 1);
+  assert.equal(made[0].hasRef(), false, "the heartbeat timer does not keep the process alive");
+  assert.ok(cleared.includes(made[0]), "and it is cleared when the run ends");
+});
+
+test("reaper: a waiting run older than STALE_WAITING_MS is re-enqueued once and not again in the next pass", async () => {
+  const { account, conn } = await fresh();
+  const { queue } = dispatcher();
+  const old = await queued(queue, conn.id, account.id, conn.workspaceId);
+  const { account: a2, conn: c2 } = await fresh();
+  const young = await queued(queue, c2.id, a2.id, c2.workspaceId);
+  await setUpdatedAt(old.jobKey, ago(STALE_WAITING_MS + 60_000));
+  await setUpdatedAt(young.jobKey, ago(STALE_WAITING_MS - 60_000));
+  const enqueued: Enqueued[] = [];
+  const reap = (ws: string) => reapStale({ jobs: noJobs(enqueued), now: () => new Date() }, ws);
+
+  assert.equal(await reap(conn.workspaceId), 1);
+  assert.deepEqual(enqueued, [{ name: PROCESS_JOB, payload: { jobKey: old.jobKey, connectionId: conn.id, workspaceId: conn.workspaceId, priority: null } }]);
+  assert.ok(Date.now() - (await stateOf(old.jobKey)).updatedAt.getTime() < 10_000, "re-delivery bumps updated_at");
+  assert.equal((await stateOf(old.jobKey)).state, "waiting");
+  assert.equal(await reap(conn.workspaceId), 0); // the next pass leaves it alone
+  assert.equal(enqueued.length, 1);
+  assert.equal(await reap(c2.workspaceId), 0); // a young waiting run is not touched
+  assert.equal(enqueued.length, 1);
+
+  // The re-delivered run is processed once by the handler (a duplicate of the lost delivery would find it claimed).
+  const calls: string[] = [];
+  const d = { db: hostDb([conn.workspaceId]), handle: okHandle(calls) };
+  await Promise.all([runProcessJob(old, d), runProcessJob(old, d)]);
+  assert.deepEqual(calls, [old.jobKey]);
+});
+
+test("reaper: waiting run with attempts>=3 is not re-enqueued", async () => {
+  const { account, conn } = await fresh();
+  const { queue } = dispatcher();
+  const p = await queued(queue, conn.id, account.id, conn.workspaceId);
+  await setUpdatedAt(p.jobKey, ago(STALE_WAITING_MS + 60_000), { attempts: 3 });
+  const enqueued: Enqueued[] = [];
+  assert.equal(await reapStale({ jobs: noJobs(enqueued), now: () => new Date() }, conn.workspaceId), 0);
+  assert.deepEqual(enqueued, []);
+});
+
+test("reaper: a failing enqueue of a waiting run leaves it waiting for the next pass", async () => {
+  const { account, conn } = await fresh();
+  const { queue } = dispatcher();
+  const p = await queued(queue, conn.id, account.id, conn.workspaceId);
+  await setUpdatedAt(p.jobKey, ago(STALE_WAITING_MS + 60_000));
+  const down: JobsApi = { handle: () => {}, schedule: () => {}, enqueue: async () => { throw new Error("runner down"); } };
+  assert.equal(await reapStale({ jobs: down, now: () => new Date() }, conn.workspaceId), 0);
+  assert.equal((await stateOf(p.jobKey)).state, "waiting");
+});
+
+test("handler: a payload naming workspace A cannot claim a run of workspace B", async () => {
+  const { account: accA, conn: connA } = await fresh();
+  const { account: accB, conn: connB } = await fresh();
+  const { queue } = dispatcher();
+  const runB = await queued(queue, connB.id, accB.id, connB.workspaceId);
+  const calls: string[] = [];
+  // Forged: B's key and connection, A's workspace. Standalone has no row-level wall: the claim itself is scoped.
+  await runProcessJob({ ...runB, workspaceId: connA.workspaceId }, { db: hostDb([connA.workspaceId, connB.workspaceId]), handle: okHandle(calls) });
+  assert.deepEqual(calls, []);
+  const row = await stateOf(runB.jobKey);
+  assert.equal(row.state, "waiting");
+  assert.equal(row.attempts, 0);
+  void accA;
+  // A same-named run of A is A's own: claimed by A's payload, B's stays waiting.
+  await prisma.runJob.create({ data: { workspaceId: connA.workspaceId, connectionId: connA.id, jobKey: runB.jobKey, kind: "free", payload: {} } });
+  await runProcessJob({ jobKey: runB.jobKey, connectionId: connA.id, workspaceId: connA.workspaceId }, { db: hostDb([connA.workspaceId]), handle: okHandle(calls) });
+  assert.deepEqual(calls, [runB.jobKey]);
+  assert.equal((await stateOf(runB.jobKey)).state, "waiting", "B's run with the same key is untouched");
+  assert.equal((await prisma.runJob.findFirst({ where: { jobKey: runB.jobKey, workspaceId: connA.workspaceId } }))!.state, "completed");
+});
+
+// Replaces a repository function for one test (the registerJobs module reads it through the namespace at call time).
+const patched = async <K extends keyof typeof runJobRepo>(name: K, wrap: (orig: (typeof runJobRepo)[K]) => (typeof runJobRepo)[K], fn: () => Promise<void>) => {
+  const repo = runJobRepo as unknown as Record<string, unknown>;
+  const orig = repo[name as string];
+  repo[name as string] = wrap(orig as (typeof runJobRepo)[K]);
+  try {
+    await fn();
+  } finally {
+    repo[name as string] = orig;
+  }
+};
+
+test("reaper: a heartbeat arriving between staleActive and requeue wins (no requeue, lock untouched)", async () => {
+  const { account, conn } = await fresh();
+  const { queue } = dispatcher();
+  const p = await queued(queue, conn.id, account.id, conn.workspaceId);
+  await prisma.runJob.updateMany({ where: { jobKey: p.jobKey }, data: { state: "active", attempts: 1, updatedAt: ago(STALE_AFTER_MS + 60_000) } });
+  await prisma.connection.update({ where: { id: conn.id }, data: { isRunning: true, runningType: "cron" } });
+  const enqueued: Enqueued[] = [];
+  await patched(
+    "staleActive",
+    (orig) => async (before) => {
+      const listed = await orig(before); // the reaper sees the old heartbeat...
+      await runJobRepo.progress(conn.id, {}); // ...and the worker's heartbeat lands right after
+      return listed;
+    },
+    async () => {
+      assert.equal(await reapStale({ jobs: noJobs(enqueued), now: () => new Date() }, conn.workspaceId), 0);
+    },
+  );
+  assert.equal((await stateOf(p.jobKey)).state, "active");
+  assert.deepEqual(enqueued, []);
+  assert.equal((await connectionRepo.findById(conn.id))!.isRunning, true, "the lock is untouched");
+});
+
+test("reaper: cap path publishes job-complete error and prunes", async () => {
+  capture();
+  const { account, conn } = await fresh();
+  const { queue } = dispatcher();
+  const p = await queued(queue, conn.id, account.id, conn.workspaceId);
+  await prisma.runJob.updateMany({ where: { jobKey: p.jobKey }, data: { state: "active", attempts: 3, updatedAt: ago(STALE_AFTER_MS + 60_000) } });
+  await prisma.connection.update({ where: { id: conn.id }, data: { isRunning: true, runningType: "cron" } });
+  const pruned: string[] = [];
+  const enqueued: Enqueued[] = [];
+  await patched(
+    "prune",
+    (orig) => async (connectionId, keep) => {
+      pruned.push(connectionId);
+      return orig(connectionId, keep);
+    },
+    async () => {
+      assert.equal(await reapStale({ jobs: noJobs(enqueued), now: () => new Date() }, conn.workspaceId), 0);
+    },
+  );
+  const row = await stateOf(p.jobKey);
+  assert.equal(row.state, "failed");
+  assert.equal(row.errorCode, "job_failed");
+  assert.deepEqual(enqueued, []);
+  assert.equal((await connectionRepo.findById(conn.id))!.isRunning, false);
+  assert.deepEqual(events, [{ channel: "job-complete", payload: { accountId: account.id, connectionId: conn.id, error: true } }]);
+  assert.deepEqual(pruned, [conn.id]);
+  setPublisher(null);
+});
+
+test("handler: under row-level security a payload naming workspace A cannot claim a run of workspace B", { skip: rlsSkip }, async () => {
+  const A = await seedWs(randomUUID(), "eta", false);
+  const B = await seedWs(randomUUID(), "theta", false);
+  const { queue } = dispatcher();
+  const jobKey = `manual-${randomUUID()}`;
+  await s!.as(B.workspaceId, () => queue.add(PROCESS_JOB, dataFor(B.connectionId, B.accountId), { jobId: jobKey }));
+  const calls: string[] = [];
+  const scoped = <T>(ws: string, fn: () => Promise<T>) => s!.as(ws, fn);
+  await runProcessJob({ jobKey, connectionId: B.connectionId, workspaceId: A.workspaceId }, { db: hostDb([A.workspaceId, B.workspaceId], scoped), handle: okHandle(calls) });
+  assert.deepEqual(calls, []);
+  const r = await s!.admin.query(`select state, attempts from "${s!.schema}"."run_jobs" where job_key = $1`, [jobKey]);
+  assert.deepEqual(r.rows[0], { state: "waiting", attempts: 0 });
+});
+
+test("heartbeat: the timer keeps the run's workspace scope under row-level security", { skip: rlsSkip }, async () => {
+  const A = await seedWs(randomUUID(), "iota", false);
+  const { queue } = dispatcher();
+  const jobKey = `manual-${randomUUID()}`;
+  await s!.as(A.workspaceId, () => queue.add(PROCESS_JOB, dataFor(A.connectionId, A.accountId), { jobId: jobKey }));
+  const t = (x: string) => `"${s!.schema}"."${x}"`;
+  let age: unknown;
+  const longRun: typeof routeJob = async () => {
+    await s!.admin.query(`update ${t("run_jobs")} set updated_at = (now() at time zone 'utc') - interval '1 hour' where job_key = $1`, [jobKey]);
+    await new Promise((r) => setTimeout(r, 250));
+    // Read while the run is still active (finishing the run touches the row too).
+    age = (await s!.admin.query(`select extract(epoch from ((now() at time zone 'utc') - updated_at)) as secs from ${t("run_jobs")} where job_key = $1`, [jobKey])).rows[0].secs;
+    return undefined;
+  };
+  await runProcessJob({ jobKey, connectionId: A.connectionId, workspaceId: A.workspaceId }, { db: hostDb([A.workspaceId], (ws, fn) => s!.as(ws, fn)), handle: longRun, heartbeatMs: 30 });
+  assert.ok(Number(age) < 60, `heartbeat refreshed updated_at inside the workspace scope (age ${age}s)`);
 });

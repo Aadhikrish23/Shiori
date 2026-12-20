@@ -36,13 +36,14 @@ export async function create(
 }
 
 // Takes a waiting run: one UPDATE ... WHERE state = 'waiting', so of any number of workers racing for the same key exactly one
-// sees a row change. null = not claimed (someone else did, or it is gone).
-export async function claim(jobKey: string): Promise<RunJob | null> {
+// sees a row change. null = not claimed (someone else did, or it is gone). The workspace is part of the key (it is unique
+// per workspace), so a payload that names another workspace cannot take this one's run, with or without row-level security.
+export async function claim(jobKey: string, workspaceId: string): Promise<RunJob | null> {
   const { count } = await prisma.runJob.updateMany({
-    where: { jobKey, state: "waiting" },
+    where: { jobKey, workspaceId, state: "waiting" },
     data: { state: "active", attempts: { increment: 1 }, startedAt: runtime().now() },
   });
-  return count === 1 ? prisma.runJob.findFirst({ where: { jobKey } }) : null;
+  return count === 1 ? prisma.runJob.findFirst({ where: { jobKey, workspaceId } }) : null;
 }
 
 // Updates the connection's active run (and bumps updated_at: the heartbeat a stale-run check reads). A connection with no
@@ -70,6 +71,39 @@ export async function finish(jobKey: string, state: "completed" | "failed", erro
 // Gives an active run back (active -> waiting), for a retry or after the worker disappeared.
 export async function requeue(jobKey: string): Promise<void> {
   await prisma.runJob.updateMany({ where: { jobKey, state: "active" }, data: { state: "waiting" } });
+}
+
+// Gives a stale run back (active -> waiting) only if its heartbeat is still older than `before`: a heartbeat that arrived
+// since it was listed wins. true = it went back to waiting.
+export async function requeueStale(jobKey: string, workspaceId: string, before: Date): Promise<boolean> {
+  const { count } = await prisma.runJob.updateMany({
+    where: { jobKey, workspaceId, state: "active", updatedAt: { lt: before } },
+    data: { state: "waiting", updatedAt: runtime().now() },
+  });
+  return count === 1;
+}
+
+// Ends a stale run as failed, under the same condition as `requeueStale`. true = it was failed.
+export async function failStale(jobKey: string, workspaceId: string, before: Date, errorCode: string): Promise<boolean> {
+  const { count } = await prisma.runJob.updateMany({
+    where: { jobKey, workspaceId, state: "active", updatedAt: { lt: before } },
+    data: { state: "failed", errorCode, updatedAt: runtime().now() },
+  });
+  return count === 1;
+}
+
+// Waiting runs nobody has touched since `before`: their delivery was probably lost (the host's queue lives in memory).
+export const staleWaiting = (before: Date): Promise<RunJob[]> =>
+  prisma.runJob.findMany({ where: { state: "waiting", updatedAt: { lt: before } }, orderBy: { updatedAt: "asc" } });
+
+// Marks a waiting run as just re-delivered (bumps updated_at), so of several reapers only one re-delivers it and the next
+// pass leaves it alone. true = this caller won.
+export async function touchWaiting(jobKey: string, workspaceId: string, before: Date): Promise<boolean> {
+  const { count } = await prisma.runJob.updateMany({
+    where: { jobKey, workspaceId, state: "waiting", updatedAt: { lt: before } },
+    data: { updatedAt: runtime().now() },
+  });
+  return count === 1;
 }
 
 export const find = (jobKey: string): Promise<RunJob | null> => prisma.runJob.findFirst({ where: { jobKey } });

@@ -21,6 +21,29 @@ export const TICK_JOB = "scheduler-tick";
 export const STALE_AFTER_MS = 15 * 60 * 1000;
 // The host runner tries a job 3 times; the run's own attempt counter uses the same limit.
 export const MAX_ATTEMPTS = 3;
+// A waiting run nobody has touched for this long lost its delivery (the host's queue is in memory: a restart between the
+// retry's requeue and its delivery, or between add and enqueue, drops it). The reaper delivers it again.
+export const STALE_WAITING_MS = 5 * 60 * 1000;
+// How often a run in progress bumps its heartbeat even when it has no progress event to report.
+export const HEARTBEAT_MS = 60_000;
+
+// Timers behind a seam so tests can prove every heartbeat timer is cleared.
+export interface Timers {
+  set(fn: () => void, everyMs: number): unknown;
+  clear(handle: unknown): void;
+}
+const realTimers: Timers = {
+  set: (fn, everyMs) => {
+    const t = setInterval(fn, everyMs);
+    t.unref(); // a heartbeat never keeps the process alive
+    return t;
+  },
+  clear: (handle) => clearInterval(handle as NodeJS.Timeout),
+};
+
+// Runs this process is inside right now ("workspace:jobKey"). The reaper leaves them alone: a laptop that slept longer than
+// the stale limit wakes with an old heartbeat but a live worker. A crash empties the set, so real strands are still reaped.
+const inFlight = new Set<string>();
 
 export interface RegisterDeps {
   jobs: JobsApi;
@@ -28,6 +51,8 @@ export interface RegisterDeps {
   now(): Date;
   handle?: typeof routeJob;
   tick?: typeof runSchedulerTick;
+  heartbeatMs?: number;
+  timers?: Timers;
 }
 
 // What a queued run carries: ids only. Everything else is read back from the run's row.
@@ -58,7 +83,7 @@ const isNeedsReconnect = (err: unknown) => err instanceof UnrecoverableError || 
 // One delivery of a run. Safe to run twice: only the delivery that claims the waiting row does the work.
 export async function runProcessJob(
   p: ProcessPayload,
-  d: Pick<RegisterDeps, "db" | "handle">,
+  d: Pick<RegisterDeps, "db" | "handle" | "heartbeatMs" | "timers">,
 ): Promise<void> {
   const ids = { jobKey: p.jobKey, connectionId: p.connectionId, workspaceId: p.workspaceId };
 
@@ -70,7 +95,7 @@ export async function runProcessJob(
     if (workspaceId !== p.workspaceId) return;
     scoped = true;
     try {
-      await runInScope(p, d.handle ?? routeJob);
+      await runInScope(p, d.handle ?? routeJob, d.heartbeatMs ?? HEARTBEAT_MS, d.timers ?? realTimers);
     } catch (error) {
       failure = { error };
     }
@@ -80,78 +105,90 @@ export async function runProcessJob(
 }
 
 // Runs inside the run's workspace. Throws only when the runner should try again.
-async function runInScope(p: ProcessPayload, handle: typeof routeJob): Promise<void> {
+async function runInScope(p: ProcessPayload, handle: typeof routeJob, heartbeatMs: number, timers: Timers): Promise<void> {
   const ids = { jobKey: p.jobKey, connectionId: p.connectionId, workspaceId: p.workspaceId };
 
   // Claim first: of any number of deliveries of one key, exactly one gets the row. null = a duplicate, a run that is
   // already going or finished, one that was cancelled (deleted), or one this workspace cannot see.
-  const row = await runJobRepo.claim(p.jobKey);
+  const row = await runJobRepo.claim(p.jobKey, p.workspaceId);
   if (!row) {
     log().info("run not claimed (duplicate, finished or cancelled)", ids);
     return;
   }
 
-  let accountId: string | undefined;
+  // From here until the end of this scope the run is in flight: the reaper leaves it alone, and a timer keeps the heartbeat
+  // fresh even when the mailbox scan has no progress event to report (all batches already processed, a slow AI call).
+  const flightKey = `${p.workspaceId}:${p.jobKey}`;
+  inFlight.add(flightKey);
+  const heartbeat = timers.set(() => {
+    void safely("heartbeat not saved", ids, () => runJobRepo.progress(p.connectionId, {}));
+  }, heartbeatMs);
   try {
-    // The row and the connection must both belong to the workspace the payload names (under row-level security a
-    // foreign connection is simply invisible; standalone has no such wall, so this is the check there).
-    const connection = await connectionRepo.findById(p.connectionId);
-    if (
-      !connection ||
-      connection.workspaceId !== p.workspaceId ||
-      row.connectionId !== p.connectionId ||
-      row.workspaceId !== p.workspaceId
-    ) {
-      log().warn("run failed: connection gone", ids);
-      await runJobRepo.finish(p.jobKey, "failed", "connection_gone");
-      return;
-    }
-    accountId = connection.accountId;
-    const done = { accountId, connectionId: p.connectionId };
-
-    // Progress events also keep the run's row current (the status the UI polls, and the heartbeat the reaper reads).
-    const track: Publish = async (channel, payload) => {
-      if (channel === "job-progress") {
-        const e = payload as { stage?: unknown; fetched?: unknown; processed?: unknown };
-        await safely("progress not saved", ids, () =>
-          runJobRepo.progress(p.connectionId, {
-            ...(typeof e.stage === "string" ? { stage: e.stage } : {}),
-            ...(typeof e.fetched === "number" ? { fetched: e.fetched } : {}),
-            ...(typeof e.processed === "number" ? { processed: e.processed } : {}),
-          }),
-        );
-      }
-      await publish(channel, payload);
-    };
-
+    let accountId: string | undefined;
     try {
-      await handle({ id: p.jobKey, name: PROCESS_JOB, data: row.payload }, { publish: track });
-    } catch (err) {
-      // The mailbox needs a new login: retrying cannot help.
-      if (isNeedsReconnect(err)) {
-        log().error("run needs reconnect", { ...ids, ...errorFields(err) });
-        await connectionRepo.markNeedsReconnect(p.connectionId);
-        await runJobRepo.finish(p.jobKey, "failed", "needs_reconnect");
-        await announce("job-complete", { ...done, error: true });
-        await tidy(p.connectionId);
+      // The row and the connection must both belong to the workspace the payload names (under row-level security a
+      // foreign connection is simply invisible; standalone has no such wall, so this is the check there).
+      const connection = await connectionRepo.findById(p.connectionId);
+      if (
+        !connection ||
+        connection.workspaceId !== p.workspaceId ||
+        row.connectionId !== p.connectionId ||
+        row.workspaceId !== p.workspaceId
+      ) {
+        log().warn("run failed: connection gone", ids);
+        await runJobRepo.finish(p.jobKey, "failed", "connection_gone");
         return;
       }
-      throw err;
-    }
+      accountId = connection.accountId;
+      const done = { accountId, connectionId: p.connectionId };
 
-    await runJobRepo.finish(p.jobKey, "completed");
-    await announce("job-complete", done);
-    await tidy(p.connectionId);
-  } catch (err) {
-    log().error("run error", { ...ids, attempts: row.attempts, ...errorFields(err) });
-    if (row.attempts < MAX_ATTEMPTS) {
-      // Back to waiting, then the error goes to the runner, which delivers the job again.
-      await runJobRepo.requeue(p.jobKey);
-      throw err;
+      // Progress events also keep the run's row current (the status the UI polls, and the heartbeat the reaper reads).
+      const track: Publish = async (channel, payload) => {
+        if (channel === "job-progress") {
+          const e = payload as { stage?: unknown; fetched?: unknown; processed?: unknown };
+          await safely("progress not saved", ids, () =>
+            runJobRepo.progress(p.connectionId, {
+              ...(typeof e.stage === "string" ? { stage: e.stage } : {}),
+              ...(typeof e.fetched === "number" ? { fetched: e.fetched } : {}),
+              ...(typeof e.processed === "number" ? { processed: e.processed } : {}),
+            }),
+          );
+        }
+        await publish(channel, payload);
+      };
+
+      try {
+        await handle({ id: p.jobKey, name: PROCESS_JOB, data: row.payload }, { publish: track });
+      } catch (err) {
+        // The mailbox needs a new login: retrying cannot help.
+        if (isNeedsReconnect(err)) {
+          log().error("run needs reconnect", { ...ids, ...errorFields(err) });
+          await connectionRepo.markNeedsReconnect(p.connectionId);
+          await runJobRepo.finish(p.jobKey, "failed", "needs_reconnect");
+          await announce("job-complete", { ...done, error: true });
+          await tidy(p.connectionId);
+          return;
+        }
+        throw err;
+      }
+
+      await runJobRepo.finish(p.jobKey, "completed");
+      await announce("job-complete", done);
+      await tidy(p.connectionId);
+    } catch (err) {
+      log().error("run error", { ...ids, attempts: row.attempts, ...errorFields(err) });
+      if (row.attempts < MAX_ATTEMPTS) {
+        // Back to waiting, then the error goes to the runner, which delivers the job again.
+        await runJobRepo.requeue(p.jobKey);
+        throw err;
+      }
+      await runJobRepo.finish(p.jobKey, "failed", "job_failed");
+      await announce("job-complete", { accountId, connectionId: p.connectionId, error: true });
+      await tidy(p.connectionId);
     }
-    await runJobRepo.finish(p.jobKey, "failed", "job_failed");
-    await announce("job-complete", { accountId, connectionId: p.connectionId, error: true });
-    await tidy(p.connectionId);
+  } finally {
+    timers.clear(heartbeat);
+    inFlight.delete(flightKey);
   }
 }
 
@@ -162,37 +199,49 @@ const announce = (channel: string, payload: unknown) =>
 // Keeps the newest 50 finished runs of the connection, like BullMQ's removeOnComplete did.
 const tidy = (connectionId: string) => safely("old runs not pruned", { connectionId }, () => runJobRepo.prune(connectionId));
 
-// Active runs whose worker went away: back to waiting and queued once more (or failed when they have used all attempts).
+const deliver = (d: Pick<RegisterDeps, "jobs">, run: runJobRepo.RunJob) =>
+  d.jobs.enqueue(PROCESS_JOB, {
+    jobKey: run.jobKey,
+    connectionId: run.connectionId,
+    workspaceId: run.workspaceId,
+    priority: run.priority,
+  });
+
+// Two kinds of stranded runs, per workspace: active runs whose worker went away (back to waiting and delivered once more, or
+// failed when they have used all attempts), and waiting runs whose delivery was lost (delivered again; the claim dedupes).
 // Sees only the workspace it runs in (row-level security), so it is called inside forEachWorkspace, and the connection's run
-// lock is cleared in that same scope.
+// lock is cleared in that same scope. Runs this process is inside right now are never touched.
 export async function reapStale(
   d: Pick<RegisterDeps, "jobs" | "now">,
   workspaceId?: string,
 ): Promise<number> {
-  const stale = await runJobRepo.staleActive(new Date(d.now().getTime() - STALE_AFTER_MS));
+  const now = d.now().getTime();
+  const activeBefore = new Date(now - STALE_AFTER_MS);
   let reaped = 0;
-  for (const run of stale) {
+
+  for (const run of await runJobRepo.staleActive(activeBefore)) {
     if (workspaceId && run.workspaceId !== workspaceId) continue; // standalone has no row-level wall: stay in scope anyway
+    if (inFlight.has(`${run.workspaceId}:${run.jobKey}`)) continue; // its worker is alive in this process
     const ids = { jobKey: run.jobKey, connectionId: run.connectionId, workspaceId: run.workspaceId };
     try {
       if (run.attempts >= MAX_ATTEMPTS) {
+        // Conditional on the heartbeat still being old: a heartbeat that arrived since the listing wins.
+        if (!(await runJobRepo.failStale(run.jobKey, run.workspaceId, activeBefore, "job_failed"))) continue;
         log().error("stale run out of attempts", ids);
-        await runJobRepo.finish(run.jobKey, "failed", "job_failed");
         await connectionRepo.resetRunLock(run.connectionId);
+        const stored = (run.payload as { accountId?: unknown } | null)?.accountId;
+        const accountId = typeof stored === "string" ? stored : (await connectionRepo.findById(run.connectionId))?.accountId;
+        await announce("job-complete", { accountId, connectionId: run.connectionId, error: true });
+        await tidy(run.connectionId);
         continue;
       }
+      // Requeue first and only go on if it took effect: a heartbeat that arrived since the listing wins, and then neither
+      // the lock nor the queue is touched.
+      if (!(await runJobRepo.requeueStale(run.jobKey, run.workspaceId, activeBefore))) continue;
       log().warn("re-queueing a stale run", ids);
-      await runJobRepo.requeue(run.jobKey);
       await connectionRepo.resetRunLock(run.connectionId);
-      // It finished (or was cancelled) in the meantime: nothing to queue.
-      if ((await runJobRepo.find(run.jobKey))?.state !== "waiting") continue;
       try {
-        await d.jobs.enqueue(PROCESS_JOB, {
-          jobKey: run.jobKey,
-          connectionId: run.connectionId,
-          workspaceId: run.workspaceId,
-          priority: run.priority,
-        });
+        await deliver(d, run);
         reaped++;
       } catch (err) {
         // Nothing will run it: do not leave a waiting run that blocks the connection.
@@ -201,6 +250,26 @@ export async function reapStale(
       }
     } catch (err) {
       log().error("could not reap a stale run", { ...ids, ...errorFields(err) });
+    }
+  }
+
+  const waitingBefore = new Date(now - STALE_WAITING_MS);
+  for (const run of await runJobRepo.staleWaiting(waitingBefore)) {
+    if (workspaceId && run.workspaceId !== workspaceId) continue;
+    const ids = { jobKey: run.jobKey, connectionId: run.connectionId, workspaceId: run.workspaceId };
+    try {
+      if (run.attempts >= MAX_ATTEMPTS) {
+        log().warn("waiting run out of attempts is not delivered again", ids);
+        continue;
+      }
+      // Bumps updated_at: of several reapers one wins, and the next pass leaves this run alone for another STALE_WAITING_MS.
+      if (!(await runJobRepo.touchWaiting(run.jobKey, run.workspaceId, waitingBefore))) continue;
+      log().warn("delivering a waiting run again", ids);
+      await deliver(d, run);
+      reaped++;
+    } catch (err) {
+      // The run stays waiting (and is tried again after the next STALE_WAITING_MS).
+      log().error("could not deliver a waiting run again", { ...ids, ...errorFields(err) });
     }
   }
   return reaped;

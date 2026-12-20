@@ -163,19 +163,19 @@ test("runJobs: claim succeeds once, a second claim of the same key returns null"
   const jobKey = `claim-${conn.id}`;
   await runJobRepo.create(conn.id, conn.workspaceId, { jobKey, kind: "free", payload: {} });
 
-  const won = await runJobRepo.claim(jobKey);
+  const won = await runJobRepo.claim(jobKey, conn.workspaceId);
   assert.ok(won);
   assert.equal(won.state, "active");
   assert.equal(won.attempts, 1);
   assert.ok(won.startedAt);
-  assert.equal(await runJobRepo.claim(jobKey), null);
-  assert.equal(await runJobRepo.claim(`${jobKey}-missing`), null);
+  assert.equal(await runJobRepo.claim(jobKey, conn.workspaceId), null);
+  assert.equal(await runJobRepo.claim(`${jobKey}-missing`, conn.workspaceId), null);
   assert.equal((await runJobRepo.find(jobKey))!.attempts, 1);
 
   // 100 workers race for one run: exactly one wins.
   const racing = `race-${conn.id}`;
   await runJobRepo.create(conn.id, conn.workspaceId, { jobKey: racing, kind: "free", payload: {} });
-  const results = await Promise.all(Array.from({ length: 100 }, () => runJobRepo.claim(racing)));
+  const results = await Promise.all(Array.from({ length: 100 }, () => runJobRepo.claim(racing, conn.workspaceId)));
   assert.equal(results.filter((r) => r !== null).length, 1, "exactly one claim wins");
   const row = (await runJobRepo.find(racing))!;
   assert.equal(row.state, "active");
@@ -191,7 +191,7 @@ test("runJobs: progress, finish and requeue move one run through its life", asyn
   await runJobRepo.progress(conn.id, { stage: "fetching", fetched: 5 });
   assert.equal((await runJobRepo.find(jobKey))!.stage, null);
 
-  await runJobRepo.claim(jobKey);
+  await runJobRepo.claim(jobKey, conn.workspaceId);
   const before = (await runJobRepo.find(jobKey))!.updatedAt;
   await new Promise((r) => setTimeout(r, 15));
   await runJobRepo.progress(conn.id, { stage: "fetching", fetched: 10 });
@@ -213,7 +213,7 @@ test("runJobs: progress, finish and requeue move one run through its life", asyn
 
   await runJobRepo.finish(jobKey, "completed"); // a waiting run cannot finish
   assert.equal((await runJobRepo.find(jobKey))!.state, "waiting");
-  await runJobRepo.claim(jobKey);
+  await runJobRepo.claim(jobKey, conn.workspaceId);
   assert.equal((await runJobRepo.find(jobKey))!.attempts, 2);
   await runJobRepo.finish(jobKey, "failed", "reconnect_required");
   row = (await runJobRepo.find(jobKey))!;
@@ -229,8 +229,8 @@ test("runJobs: listByStates, removeWaiting and staleActive", async () => {
   const keys = ["w", "a", "c"].map((s) => `list-${s}-${conn.id}`);
   for (const jobKey of keys) await runJobRepo.create(conn.id, conn.workspaceId, { jobKey, kind: "free", payload: {} });
   await runJobRepo.create(other.conn.id, other.conn.workspaceId, { jobKey: `list-o-${other.conn.id}`, kind: "free", payload: {} });
-  await runJobRepo.claim(keys[1]);
-  await runJobRepo.claim(keys[2]);
+  await runJobRepo.claim(keys[1], conn.workspaceId);
+  await runJobRepo.claim(keys[2], conn.workspaceId);
   await runJobRepo.finish(keys[2], "completed");
 
   const ids = [conn.id];
@@ -262,10 +262,10 @@ test("runJobs: getJob maps waiting/prioritized/active/completed/failed states li
   await add(ids[2]);
   await add(ids[3]);
   await add(ids[4]);
-  await runJobRepo.claim(ids[2]);
-  await runJobRepo.claim(ids[3]);
+  await runJobRepo.claim(ids[2], conn.workspaceId);
+  await runJobRepo.claim(ids[3], conn.workspaceId);
   await runJobRepo.finish(ids[3], "completed");
-  await runJobRepo.claim(ids[4]);
+  await runJobRepo.claim(ids[4], conn.workspaceId);
   await runJobRepo.finish(ids[4], "failed", "boom");
 
   const states = await Promise.all(ids.map(async (id) => (await queue.getJob(id))!.getState()));
@@ -283,7 +283,7 @@ test("runJobs: remove deletes a waiting run and refuses an active one (\"Job is 
   const active = `rm-a-${conn.id}`;
   await queue.add("process-user-emails", dataFor(conn.id, account.id), { jobId: waiting });
   await queue.add("process-user-emails", dataFor(conn.id, account.id), { jobId: active });
-  await runJobRepo.claim(active);
+  await runJobRepo.claim(active, conn.workspaceId);
 
   await (await queue.getJob(waiting))!.remove();
   assert.equal(await runJobRepo.find(waiting), null);
@@ -298,10 +298,10 @@ test("runJobs: getJobs(LIVE_STATES) returns waiting+active only", async () => {
   for (const [i, id] of ids.entries()) {
     await queue.add("process-user-emails", dataFor(conn.id, account.id), { jobId: id, ...(i === 1 ? { priority: 3 } : {}) });
   }
-  await runJobRepo.claim(ids[2]);
-  await runJobRepo.claim(ids[3]);
+  await runJobRepo.claim(ids[2], conn.workspaceId);
+  await runJobRepo.claim(ids[3], conn.workspaceId);
   await runJobRepo.finish(ids[3], "completed");
-  await runJobRepo.claim(ids[4]);
+  await runJobRepo.claim(ids[4], conn.workspaceId);
   await runJobRepo.finish(ids[4], "failed");
 
   const mine = (jobs: { id?: string }[]) => jobs.map((j) => j.id!).filter((id) => id.endsWith(conn.id)).sort();
@@ -321,7 +321,7 @@ test("runJobs: removeQueuedJobsFor clears the waiting runs of a connection and l
   const a = `rq-a-${conn.id}`;
   await queue.add("process-user-emails", dataFor(conn.id, account.id), { jobId: w });
   await queue.add("process-user-emails", dataFor(conn.id, account.id), { jobId: a });
-  await runJobRepo.claim(a);
+  await runJobRepo.claim(a, conn.workspaceId);
   assert.equal(await removeQueuedJobsFor(conn.id, queue), 1);
   assert.equal(await runJobRepo.find(w), null);
   assert.equal((await runJobRepo.find(a))!.state, "active");
@@ -346,7 +346,7 @@ test("runJobs: status route returns stage, fetched, processed for an active run 
   const keyW = `manual-${waiting.id}-1`;
   await queue.add("process-user-emails", dataFor(active.id, s.accountId), { jobId: keyA });
   await queue.add("process-user-emails", dataFor(waiting.id, s.accountId), { jobId: keyW });
-  await runJobRepo.claim(keyA);
+  await runJobRepo.claim(keyA, active.workspaceId);
   await runJobRepo.progress(active.id, { stage: "classifying", fetched: 12, processed: 7 });
   await connectionRepo.setCurrentJobId(active.id, keyA);
   await connectionRepo.setCurrentJobId(waiting.id, keyW);
@@ -372,7 +372,7 @@ test("runJobs: deleting a connection deletes its runs", async () => {
   const { queue } = fakeEnqueue();
   const keys = [`del-1-${conn.id}`, `del-2-${conn.id}`];
   for (const k of keys) await queue.add("process-user-emails", dataFor(conn.id, account.id), { jobId: k });
-  await runJobRepo.claim(keys[0]);
+  await runJobRepo.claim(keys[0], conn.workspaceId);
   assert.equal(await prisma.runJob.count({ where: { connectionId: conn.id } }), 2);
   assert.equal(await connectionRepo.remove(account.id, conn.id), true);
   assert.equal(await prisma.runJob.count({ where: { connectionId: conn.id } }), 0);

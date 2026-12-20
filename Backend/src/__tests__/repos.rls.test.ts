@@ -431,9 +431,49 @@ const TABLE: Entry[] = [
     repo: "runJobRepo",
     fn: "claim",
     cases: () => [
-      [() => runJobRepo.claim(A.runWait), isNull],
-      [() => runJobRepo.claim(A.runActive), isNull],
-      [() => runJobRepo.claim(A.runDone), isNull],
+      [() => runJobRepo.claim(A.runWait, A.workspaceId), isNull],
+      [() => runJobRepo.claim(A.runActive, A.workspaceId), isNull],
+      [() => runJobRepo.claim(A.runDone, A.workspaceId), isNull],
+      // Naming B's own workspace does not help either: the row is A's.
+      [() => runJobRepo.claim(A.runWait, B.workspaceId), isNull],
+    ],
+  },
+  {
+    repo: "runJobRepo",
+    fn: "requeueStale",
+    cases: () => [
+      [() => runJobRepo.requeueStale(A.runActive, A.workspaceId, new Date(Date.now() + 3_600_000)), isFalse],
+      [() => runJobRepo.requeueStale(A.runActive, B.workspaceId, new Date(Date.now() + 3_600_000)), isFalse],
+    ],
+  },
+  {
+    repo: "runJobRepo",
+    fn: "failStale",
+    cases: () => [
+      [() => runJobRepo.failStale(A.runActive, A.workspaceId, new Date(Date.now() + 3_600_000), "evil"), isFalse],
+      [() => runJobRepo.failStale(A.runActive, B.workspaceId, new Date(Date.now() + 3_600_000), "evil"), isFalse],
+    ],
+  },
+  {
+    repo: "runJobRepo",
+    fn: "staleWaiting",
+    cases: () => [
+      [
+        () => runJobRepo.staleWaiting(new Date(Date.now() + 3_600_000)),
+        (r) => {
+          const rows = r as { workspaceId: string }[];
+          assert.ok(rows.length >= 1, "B's own waiting run is stale");
+          assert.ok(rows.every((x) => x.workspaceId === B.workspaceId));
+        },
+      ],
+    ],
+  },
+  {
+    repo: "runJobRepo",
+    fn: "touchWaiting",
+    cases: () => [
+      [() => runJobRepo.touchWaiting(A.runWait, A.workspaceId, new Date(Date.now() + 3_600_000)), isFalse],
+      [() => runJobRepo.touchWaiting(A.runWait, B.workspaceId, new Date(Date.now() + 3_600_000)), isFalse],
     ],
   },
   {
@@ -720,7 +760,7 @@ test("rls sweep: the seed has data a leak could show (guards against an empty sw
     assert.equal((await labelConfigRepo.findOwnedLabel(A.accountId, A.labelId))?.name, A.labelName);
     assert.equal((await replyDraftRepo.find(A.connA, "m1"))?.providerDraftId, A.draftId);
     assert.equal((await runJobRepo.find(A.runWait))?.connectionId, A.connA);
-    assert.equal((await runJobRepo.claim(A.runWait))?.state, "active"); // A can claim its own waiting run (undone below)
+    assert.equal((await runJobRepo.claim(A.runWait, A.workspaceId))?.state, "active"); // A can claim its own waiting run (undone below)
     await runJobRepo.requeue(A.runWait);
     assert.equal((await connectionRepo.listScheduled()).length, 2);
     assert.equal((await msgRepo.findUnarchivedNoise([A.connA])).length, 1);
@@ -772,7 +812,7 @@ test("rls sweep: the same job key in two workspaces is two runs", { skip }, asyn
   assert.equal((await s.as(WS_A, () => runJobRepo.find(key)))?.id, a.row.id);
   assert.equal((await s.as(WS_B, () => runJobRepo.find(key)))?.id, b.row.id);
   // B claims its own run; A's stays waiting.
-  assert.equal((await s.as(WS_B, () => runJobRepo.claim(key)))?.id, b.row.id);
+  assert.equal((await s.as(WS_B, () => runJobRepo.claim(key, WS_B)))?.id, b.row.id);
   assert.equal((await s.as(WS_A, () => runJobRepo.find(key)))?.state, "waiting");
   await s.admin.query(`delete from ${t("run_jobs")} where job_key = $1`, [key]);
 });
