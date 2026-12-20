@@ -1,4 +1,4 @@
-import { prisma } from "../db/prisma";
+import { prisma, schemaName } from "../module/db";
 import { Connection, Prisma } from "../generated/prisma/client";
 import { Provider, ScheduleType } from "../generated/prisma/enums";
 import { isUuid } from "../types/ids";
@@ -34,16 +34,13 @@ export const findById = (id: string): Promise<Connection | null> =>
 // Migrated rows may hold the raw email case, so provider account ids are compared case-insensitively.
 // Exact lower() comparison on purpose: Prisma's `mode: "insensitive"` can compile to ILIKE, where `_` and `%`
 // in an address would act as wildcards and cause false matches.
-// Raw SQL gets no search_path from the adapter, so the schema is named explicitly (same source as db/prisma.ts).
-const schema = new URL(process.env.DATABASE_URL ?? "postgres://x").searchParams.get("schema") ?? "shiori";
-if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(schema)) throw new Error("invalid schema name in DATABASE_URL");
-const connectionsTable = Prisma.raw(`"${schema}"."connections"`);
-const providerType = Prisma.raw(`"${schema}"."Provider"`);
-
+// Raw SQL gets no search_path from the adapter, so the schema is named explicitly (the bound schema, per call).
 export const findByProviderAccount = async (
   provider: Provider,
   providerAccountId: string,
 ): Promise<Connection | null> => {
+  const connectionsTable = Prisma.raw(`"${schemaName()}"."connections"`);
+  const providerType = Prisma.raw(`"${schemaName()}"."Provider"`);
   const rows = await prisma.$queryRaw<{ id: string }[]>`
     SELECT id::text AS id FROM ${connectionsTable}
     WHERE provider = ${provider}::${providerType}

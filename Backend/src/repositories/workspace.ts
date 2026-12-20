@@ -1,4 +1,4 @@
-import { prisma } from "../db/prisma";
+import { prisma } from "../module/db";
 import { isUuid } from "../types/ids";
 
 // Every child row carries workspaceId, copied from its owner. These lookups are the one place

@@ -1,4 +1,4 @@
-import { prisma } from "../db/prisma";
+import { prisma } from "../module/db";
 import { Prisma } from "../generated/prisma/client";
 import { EmailAction, EmailType } from "../generated/prisma/enums";
 import { encrypt } from "../utils/crypto";
