@@ -1,5 +1,7 @@
 import { JobsOptions, Queue } from "bullmq";
 import { getRedisConnection } from "./connection";
+import { log } from "../module/runtime";
+import { errorFields } from "../utils/logFields";
 
 export const EMAIL_QUEUE_NAME = "email-processing";
 
@@ -71,7 +73,7 @@ export const removeQueuedJobsFor = async (
       }
     }
   } catch (e) {
-    console.error("Could not clear queued jobs:", { connectionId, message: (e as Error)?.message });
+    log().error("could not clear queued jobs", { connectionId, ...errorFields(e) });
   }
   return removed;
 };

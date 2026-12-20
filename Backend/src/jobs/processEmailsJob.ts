@@ -8,6 +8,8 @@ import { OwnerNotFound } from "../repositories/workspace";
 import { providerFor, ReconnectRequired } from "../services/providers";
 import type { MailProvider } from "../services/providers";
 import * as messageService from "../services/messageService";
+import { log } from "../module/runtime";
+import { errorFields } from "../utils/logFields";
 import { publish } from "../queue/publish";
 import type { Publish } from "../queue/publish";
 
@@ -57,7 +59,7 @@ export const processEmailsJob = async (
   overrides: Partial<JobDeps> = {},
 ) => {
   const deps: JobDeps = { ...defaultDeps, ...overrides };
-  console.log("🔥 JOB START", { traceId, connectionId, includeProcessed });
+  log().info("job start", { traceId, connectionId, includeProcessed });
 
   let processedCount = 0;
   // Set when the connection is deleted under the job: nothing more is written or announced.
@@ -73,7 +75,7 @@ export const processEmailsJob = async (
     // Throws ReconnectRequired when the mailbox needs a new login (and flags the connection).
     const provider = await deps.providerFor(connectionId);
 
-    console.log("📡 STREAM FETCH START", { traceId, startTime, endTime });
+    log().info("stream fetch start", { traceId, startTime, endTime });
 
     const stream = provider.fetchMessages({ start: startTime, end: endTime });
 
@@ -149,7 +151,7 @@ export const processEmailsJob = async (
 
         const task = (async () => {
           try {
-            console.log("🤖 AI REQUEST", {
+            log().info("ai request", {
               traceId,
               size: emailsToProcess.length,
             });
@@ -168,7 +170,7 @@ export const processEmailsJob = async (
               })),
             });
 
-            console.log("🤖 AI RESPONSE", {
+            log().info("ai response", {
               traceId,
               results: aiResults.length,
             });
@@ -266,7 +268,7 @@ export const processEmailsJob = async (
 
     if (gone) return { processedCount: 0 };
 
-    console.log("📊 JOB COMPLETE", {
+    log().info("job complete", {
       traceId,
       processedCount,
     });
@@ -283,14 +285,12 @@ export const processEmailsJob = async (
 
     // The mailbox needs a new login: retrying cannot help, so BullMQ must not retry.
     if (err instanceof ReconnectRequired) {
-      console.error("⛔ JOB NEEDS RECONNECT", { traceId, connectionId });
+      log().error("job needs reconnect", { traceId, connectionId });
       throw new UnrecoverableError(err.message);
     }
 
-    console.error("❌ JOB ERROR", {
-      traceId,
-      error: err.message,
-    });
+    // Name and code only: a mailbox or AI error message can carry mail text.
+    log().error("job error", { traceId, ...errorFields(err) });
     throw err;
   }
 };

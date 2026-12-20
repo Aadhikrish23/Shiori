@@ -4,6 +4,8 @@ import type { Connection } from "../repositories/connectionRepo";
 import * as accountRepo from "../repositories/accountRepo";
 import { getEmailQueue } from "../queue/emailQueue";
 import type { EmailQueue } from "../queue/emailQueue";
+import { log } from "../module/runtime";
+import { errorFields } from "../utils/logFields";
 
 export function shouldRun(connection: Connection, now: Date = new Date()): boolean {
   if (!connection.scheduleEnabled) return false;
@@ -110,7 +112,7 @@ export const runSchedulerTick = async (overrides: Partial<SchedulerDeps> = {}) =
 
           // 🔥 stale cron recovery (10 min)
           if (lastRun && now.getTime() - lastRun.getTime() > STALE_LOCK_MS) {
-            console.log("⚠️ RESETTING STALE CRON LOCK", connection.id);
+            log().warn("resetting stale cron lock", { connectionId: connection.id });
 
             await connectionRepo.resetRunLock(connection.id);
           } else {
@@ -135,7 +137,7 @@ export const runSchedulerTick = async (overrides: Partial<SchedulerDeps> = {}) =
       const claimed = await connectionRepo.claimCronRun(connection.id);
 
       if (!claimed) {
-        console.log("⛔ SKIPPED (race condition)", {
+        log().info("skipped (race condition)", {
           connectionId: connection.id,
         });
         continue;
@@ -168,7 +170,7 @@ export const runSchedulerTick = async (overrides: Partial<SchedulerDeps> = {}) =
         throw err;
       }
 
-      console.log("📤 SCHEDULER QUEUED", {
+      log().info("scheduler queued", {
         traceId,
         connectionId: connection.id,
       });
@@ -180,15 +182,12 @@ export const runSchedulerTick = async (overrides: Partial<SchedulerDeps> = {}) =
       await connectionRepo.touchScheduledRun(connection.id, now);
 
     } catch (err: any) {
-      console.error("❌ Scheduler error", {
-        connectionId: connection.id,
-        error: err.message,
-      });
+      log().error("scheduler error", { connectionId: connection.id, ...errorFields(err) });
     }
   }
 };
 
 export const startScheduler = () =>
   cron.schedule("* * * * *", () => {
-    runSchedulerTick().catch((err) => console.error("❌ Scheduler tick failed:", err.message));
+    runSchedulerTick().catch((err) => log().error("scheduler tick failed", errorFields(err)));
   });

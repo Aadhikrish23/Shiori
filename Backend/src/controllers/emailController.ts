@@ -14,6 +14,7 @@ import {
   type OwnedConnectionRequest,
 } from "../middlewares/ownedConnection";
 import { AuthRequest } from "../types/express";
+import { log } from "../module/runtime";
 
 type Handler = (req: AuthRequest, res: Response) => Promise<unknown>;
 
@@ -127,11 +128,10 @@ const handleReply =
       } else {
         // AiRejected (the AI service refused our request: our bug), a tone the service refused, a database or
         // mailbox failure: all the same plain 500.
-        console.error(
-          "reply request failed:",
-          (err as Error)?.name ?? "Error",
-          err instanceof AiRejected ? err.status : "",
-        );
+        log().error("reply request failed", {
+          errorName: (err as Error)?.name ?? "Error",
+          ...(err instanceof AiRejected ? { status: err.status } : {}),
+        });
         res.status(500).json({ message: "Something went wrong" });
       }
     }

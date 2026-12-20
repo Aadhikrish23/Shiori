@@ -1,9 +1,10 @@
 import crypto from "crypto";
 import { google } from "googleapis";
-import { runtime } from "../module/runtime";
+import { log, runtime } from "../module/runtime";
 import * as connectionRepo from "../repositories/connectionRepo";
 import { AlreadyConnected } from "../repositories/connectionRepo";
 import { decrypt, encrypt } from "../utils/crypto";
+import { errorFields } from "../utils/logFields";
 
 // The state kept in the session between /start and /callback. A reconnect carries the connection id.
 export type ConnectState = { nonce: string; createdAt: number; reconnectId?: string };
@@ -138,7 +139,7 @@ export const completeGoogleConnect = async (
     result = await client.exchangeCode(code);
   } catch (e) {
     // Never log the error object: it can carry the request, code included.
-    console.error("Google connect exchange failed:", (e as Error)?.name);
+    log().error("google connect exchange failed", errorFields(e));
     return { error: "google_failed" };
   }
 
@@ -190,7 +191,7 @@ export const removeConnection = async (accountId: string, id: string): Promise<b
     await client.revoke(decrypt(connection.refreshToken));
   } catch (e) {
     // Token values and Google's error bodies stay out of the log.
-    console.error("Token revoke failed:", { connectionId: id, status: (e as { code?: unknown })?.code });
+    log().error("token revoke failed", { connectionId: id, ...errorFields(e) });
   }
 
   const removed = await connectionRepo.remove(accountId, id);
@@ -199,7 +200,7 @@ export const removeConnection = async (accountId: string, id: string): Promise<b
   try {
     await onRemoved(id);
   } catch (e) {
-    console.error("onRemoved hook failed:", { connectionId: id, message: (e as Error)?.message });
+    log().error("onRemoved hook failed", { connectionId: id, ...errorFields(e) });
   }
   return true;
 };

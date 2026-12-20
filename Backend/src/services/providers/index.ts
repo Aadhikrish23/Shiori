@@ -1,7 +1,8 @@
 import { google, gmail_v1 } from "googleapis";
-import { runtime } from "../../module/runtime";
+import { log, runtime } from "../../module/runtime";
 import * as connectionRepo from "../../repositories/connectionRepo";
 import { decrypt, encrypt } from "../../utils/crypto";
+import { errorFields } from "../../utils/logFields";
 import { GmailProvider } from "./gmailProvider";
 import { MailProvider, ReconnectRequired } from "./types";
 
@@ -47,7 +48,7 @@ export async function providerFor(
     } catch (e) {
       // The connection was deleted while the job ran: nothing left to save.
       if (isRowMissing(e)) return;
-      console.error("Failed to save refreshed tokens", { connectionId, code: (e as { code?: string })?.code });
+      log().error("failed to save refreshed tokens", { connectionId, ...errorFields(e) });
     }
   });
 

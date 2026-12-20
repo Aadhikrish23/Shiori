@@ -2,6 +2,8 @@ import { Worker, Job } from "bullmq";
 import { getRedisConnection } from "./connection";
 import { EMAIL_QUEUE_NAME } from "./emailQueue";
 import { processEmailsJob } from "../jobs/processEmailsJob";
+import { log } from "../module/runtime";
+import { errorFields } from "../utils/logFields";
 import * as connectionRepo from "../repositories/connectionRepo";
 import { publish } from "./publish";
 import type { Publish } from "./publish";
@@ -27,7 +29,7 @@ export async function handleJob(job: Job, overrides: Partial<WorkerDeps> = {}) {
   const { connectionId, accountId, startTime, endTime, includeProcessed, jobType } = job.data;
   const traceId = job.data.traceId || `trace-${job.id}`;
 
-  console.log("⚙️ WORKER START", {
+  log().info("worker start", {
     traceId,
     jobId: job.id,
     connectionId,
@@ -48,7 +50,7 @@ export async function handleJob(job: Job, overrides: Partial<WorkerDeps> = {}) {
     safeStartTime = new Date(now.getTime() - 24 * 60 * 60 * 1000);
   }
 
-  console.log("🚀 JOB DISPATCH", {
+  log().info("job dispatch", {
     traceId,
     startTime: safeStartTime,
     endTime: safeEndTime,
@@ -68,7 +70,7 @@ export async function handleJob(job: Job, overrides: Partial<WorkerDeps> = {}) {
       job,
     );
 
-    console.log("✅ WORKER DONE", {
+    log().info("worker done", {
       traceId,
       processed: result?.processedCount,
     });
@@ -79,10 +81,8 @@ export async function handleJob(job: Job, overrides: Partial<WorkerDeps> = {}) {
 
     return result;
   } catch (err: any) {
-    console.error("❌ JOB FAILED", {
-      traceId,
-      error: err.message,
-    });
+    // Name and code only: the message of a mailbox or AI error can carry mail text.
+    log().error("job failed", { traceId, ...errorFields(err) });
     throw err;
   } finally {
     const isCron =
@@ -93,18 +93,14 @@ export async function handleJob(job: Job, overrides: Partial<WorkerDeps> = {}) {
     try {
       await deps.repo.finishRun(connectionId, !!isCron);
     } catch (e) {
-      console.error("❌ finishRun failed", {
-        traceId,
-        connectionId,
-        error: (e as { code?: string; name?: string })?.code ?? (e as Error)?.name,
-      });
+      log().error("finishRun failed", { traceId, connectionId, ...errorFields(e) });
     }
   }
 }
 
 // The job router: one queue, one job name.
 export async function routeJob(job: Job, overrides: Partial<WorkerDeps> = {}) {
-  console.log("👀 WORKER RECEIVED JOB", {
+  log().info("worker received job", {
     jobId: job.id,
     jobType: job.data.jobType,
   });
@@ -115,7 +111,7 @@ export async function routeJob(job: Job, overrides: Partial<WorkerDeps> = {}) {
 
   // 🔥 Normalize (prevents mismatch bugs)
   if (!["free", "premium", "bulk"].includes(jobType)) {
-    console.log("⚠️ UNKNOWN JOB TYPE → defaulting to free", {
+    log().warn("unknown job type, defaulting to free", {
       jobId: job.id,
       received: job.data.jobType,
     });
@@ -130,7 +126,7 @@ export async function routeJob(job: Job, overrides: Partial<WorkerDeps> = {}) {
 // 🚀 START (called from server.ts only)
 // ==============================
 export const startWorker = (overrides: Partial<WorkerDeps> & { connection?: any } = {}) => {
-  console.log("🔥 Workers starting...");
+  log().info("workers starting");
   const { connection, ...deps } = overrides;
   const worker = new Worker(EMAIL_QUEUE_NAME, (job) => routeJob(job, deps), {
     connection: connection ?? getRedisConnection(),
@@ -143,7 +139,7 @@ export const startWorker = (overrides: Partial<WorkerDeps> & { connection?: any 
   // ==============================
   // 🔥 EVENTS
   // ==============================
-  worker.on("error", (err) => console.error("❌ Worker error:", err.message));
+  worker.on("error", (err) => log().error("worker error", errorFields(err)));
 
   worker.on("completed", async (job) => {
     try {
@@ -151,14 +147,14 @@ export const startWorker = (overrides: Partial<WorkerDeps> & { connection?: any 
         accountId: job.data.accountId,
         connectionId: job.data.connectionId,
       });
-      console.log("🎉 JOB COMPLETED", { jobId: job.id });
+      log().info("job completed", { jobId: job.id });
     } catch (error) {
-      console.error("❌ Completion emit failed:", error);
+      log().error("completion emit failed", errorFields(error));
     }
   });
 
   worker.on("failed", async (job, err) => {
-    console.error("❌ Job failed:", err.message);
+    log().error("job failed", { jobId: job?.id, ...errorFields(err) });
 
     if (job?.data?.accountId) {
       try {
@@ -168,7 +164,7 @@ export const startWorker = (overrides: Partial<WorkerDeps> & { connection?: any 
           error: true,
         });
       } catch (error) {
-        console.error("❌ Failure emit failed:", error);
+        log().error("failure emit failed", errorFields(error));
       }
     }
   });

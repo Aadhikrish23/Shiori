@@ -1,5 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { config } from "../config";
+import { log } from "../module/runtime";
+import { errorFields } from "../utils/logFields";
 import {
   completeGoogleConnect,
   listConnections,
@@ -66,7 +68,7 @@ export const googleCallback = async (req: Request, res: Response) => {
     res.redirect(settingsPage("connected", result.connectionId));
   } catch (err) {
     // Name and code only: Prisma messages can embed query arguments.
-    console.error("Mailbox connect failed:", { name: (err as Error)?.name, code: (err as { code?: unknown })?.code });
+    log().error("mailbox connect failed", errorFields(err));
     res.redirect(settingsPage("error", "google_failed"));
   }
 };
