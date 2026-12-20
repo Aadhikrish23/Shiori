@@ -9,6 +9,10 @@ import { startScheduler } from "./cron/scheduler";
 import { removeQueuedJobsFor } from "./queue/emailQueue";
 import { startWorker } from "./queue/worker";
 import { setOnConnectionRemoved } from "./services/connectionService";
+import { bindStandaloneDb } from "./standalone/bindStandaloneDb";
+
+// Before anything can use a repository.
+bindStandaloneDb();
 
 const PORT = config.port;
 
