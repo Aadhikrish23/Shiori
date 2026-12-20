@@ -1,35 +1,30 @@
+import Button from "../../../shared/ui/components/Button";
+import type { Pagination as PageInfo } from "../../../services/emailService";
+
 interface Props {
-  pagination: any;
+  pagination: PageInfo | undefined;
   onPageChange: (page: number) => void;
 }
 
+/** Page x of y, with Previous and Next. Hidden when everything fits on one page. */
 const Pagination = ({ pagination, onPageChange }: Props) => {
-  if (!pagination) return null;
-
+  if (!pagination || pagination.totalPages <= 1) return null;
+  const { page, totalPages, total } = pagination;
   return (
-    <div className="flex justify-between items-center mt-4">
-      <p className="text-sm text-gray-500">
-        Page {pagination.page} of {pagination.totalPages}
+    <nav aria-label="Pages of messages" className="mt-4 flex flex-wrap items-center justify-between gap-3">
+      <p className="text-sm text-muted">
+        Page {page} of {totalPages}
+        <span className="ml-2 text-faint">{total} messages</span>
       </p>
-
       <div className="flex gap-2">
-        <button
-          disabled={pagination.page === 1}
-          onClick={() => onPageChange(pagination.page - 1)}
-          className="px-3 py-1 border rounded"
-        >
-          Prev
-        </button>
-
-        <button
-          disabled={pagination.page === pagination.totalPages}
-          onClick={() => onPageChange(pagination.page + 1)}
-          className="px-3 py-1 border rounded"
-        >
-          Next
-        </button>
+        <Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => onPageChange(page - 1)}>
+          Previous<span className="sr-only"> page</span>
+        </Button>
+        <Button size="sm" variant="secondary" disabled={page >= totalPages} onClick={() => onPageChange(page + 1)}>
+          Next<span className="sr-only"> page</span>
+        </Button>
       </div>
-    </div>
+    </nav>
   );
 };
 

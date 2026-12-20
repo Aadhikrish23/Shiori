@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: shiori_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/shiori_ci?schema=shiori
+      CRYPTO_SECRET: 0123456789abcdef0123456789abcdef
+      SESSION_SECRET: ci-session-secret
+      GOOGLE_CLIENT_ID: ci-client-id
+      GOOGLE_CLIENT_SECRET: ci-client-secret
+      GOOGLE_LOGIN_REDIRECT_URI: http://localhost:3000/api/auth/google/callback
+      GOOGLE_CONNECT_REDIRECT_URI: http://localhost:3000/api/connections/google/callback
+      FRONTEND_URL: http://localhost:5173
+      BACKEND_URL: http://localhost:3000
+      AI_SERVICE_URL: http://localhost:8000
+    defaults:
+      run:
+        working-directory: Backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Backend/package-lock.json
+      - run: npm ci
+      - run: npx prisma generate
+      # The schema named in DATABASE_URL (?schema=shiori) must exist before the migrations run.
+      - run: >-
+          node -e "const { Client } = require('pg'); const c = new Client({ connectionString: process.env.DATABASE_URL.split('?')[0] }); c.connect().then(() => c.query('create schema if not exists shiori')).then(() => c.end()).catch((e) => { console.error(e.message); process.exit(1); })"
+      - run: npx prisma migrate deploy
+      - run: npm run typecheck
+      # Redis is not needed: the queue, worker and pub/sub are injected as fakes in tests.
+      - run: npm test
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: shiori-frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: shiori-frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build

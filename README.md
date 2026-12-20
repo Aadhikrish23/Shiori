@@ -1,9 +1,11 @@
 # Shiori
 
-Gmail automation: sign in with Google, classify email with an AI service, then label and archive it, with live progress over WebSockets.
+Gmail automation: sign in with email and password or with Google, connect one or more Gmail mailboxes, classify their email with an AI service, then label and archive it, with live progress over WebSockets.
+
+Password accounts need a confirmation link by email, and no email sender exists yet: in development the link is printed to the backend console, and outside development only Google sign-in works. See "Not ready for production" in [Backend/README.md](Backend/README.md).
 
 - `Backend/`: Express + TypeScript API on Postgres (Prisma) and Redis. Setup and details in [Backend/README.md](Backend/README.md).
-- `shiori-frontend/`: React + Vite app. `npm install && npm run dev`.
+- `shiori-frontend/`: React + Vite app. `npm install && npm run dev` (copy `shiori-frontend/.env.example` to `shiori-frontend/.env` first: it holds `VITE_API_BASE_URL` and `VITE_SOCKET_URL`).
 - `AI-Services/`: Python FastAPI service that classifies email.
 - `start-dev.bat` starts all three on Windows.
 

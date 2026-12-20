@@ -43,88 +43,185 @@ enum EmailAction {
   noise
 }
 
-// Replaces the Mongo `User`. Until Hina's shared auth lands, this row is also the sign-in identity.
-// Later: `id` becomes Hina's user_id and Gmail tokens stay here as the module's connection data.
-model ShioriProfile {
-  id          String @id @default(uuid()) @db.Uuid
-  workspaceId String @default("default")
-
-  email        String  @unique
-  accessToken  String
-  refreshToken String
-  currentJobId String?
-  plan         Plan    @default(free)
-
-  // Flattened from the Mongo `schedule` subdocument
-  scheduleEnabled    Boolean      @default(false)
-  scheduleType       ScheduleType @default(interval)
-  intervalMinutes    Int          @default(5)
-  dailyInterval      Int          @default(1)
-  dailyTime          String       @default("09:00")
-  lastScheduledRunAt DateTime?
-  lastManualRunAt    DateTime?
-  lastProcessedAt    DateTime?
-  lastProcessedCount Int          @default(0)
-  isRunning          Boolean      @default(false)
-  runningType        RunningType?
-
-  emails ProcessedEmail[]
-  labels Label[]
-
-  @@index([scheduleEnabled])
-  @@map("profiles")
+enum LoginKind {
+  password
+  google
 }
 
-model ProcessedEmail {
-  id          String @id @default(uuid()) @db.Uuid
-  workspaceId String @default("default")
-  userId      String @db.Uuid
-  user        ShioriProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+enum Provider {
+  gmail
+}
 
-  messageId String
-  subject   String?
-  from      String?
-  snippet   String? // stored encrypted by the app
+enum ConnectionStatus {
+  active
+  needs_reconnect
+}
+
+// The person. `workspaceId` is generated per account (the future Hina workspace); every user table below copies it.
+model Account {
+  id          String   @id @default(uuid()) @db.Uuid
+  workspaceId String   @default(dbgenerated("gen_random_uuid()")) @map("workspace_id") @db.Uuid
+  displayName String?  @map("display_name")
+  plan        Plan     @default(free)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  identities  LoginIdentity[]
+  connections Connection[]
+  labels      Label[]
+
+  @@index([workspaceId])
+  @@map("accounts")
+}
+
+// How an account signs in. `subject` is the normalized email (password) or the Google identity (google).
+model LoginIdentity {
+  id              String    @id @default(uuid()) @db.Uuid
+  workspaceId     String    @map("workspace_id") @db.Uuid
+  accountId       String    @map("account_id") @db.Uuid
+  account         Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  kind            LoginKind
+  subject         String
+  email           String? // lowercased; a Google identity is keyed by `sub`, so the address lives here
+  passwordHash    String?   @map("password_hash") // scrypt$N$r$p$salt$hash; set when the email is verified
+  emailVerifiedAt DateTime? @map("email_verified_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  tokens VerificationToken[]
+
+  @@unique([kind, subject])
+  @@index([workspaceId, accountId])
+  @@map("login_identities")
+}
+
+model VerificationToken {
+  id                  String        @id @default(uuid()) @db.Uuid
+  workspaceId         String        @map("workspace_id") @db.Uuid
+  identityId          String        @map("identity_id") @db.Uuid
+  identity            LoginIdentity @relation(fields: [identityId], references: [id], onDelete: Cascade)
+  tokenHash           String        @map("token_hash")
+  // The password submitted with this sign-up, applied only when this very token is consumed.
+  pendingPasswordHash String?       @map("pending_password_hash")
+  expiresAt           DateTime      @map("expires_at")
+  usedAt              DateTime?     @map("used_at")
+  createdAt           DateTime      @default(now()) @map("created_at")
+
+  @@index([workspaceId, identityId])
+  @@index([tokenHash])
+  @@map("verification_tokens")
+}
+
+// A mailbox (later also chats). Carries the tokens, the schedule and the run state that used to live on the profile.
+model Connection {
+  id                String           @id @default(uuid()) @db.Uuid
+  workspaceId       String           @map("workspace_id") @db.Uuid
+  accountId         String           @map("account_id") @db.Uuid
+  account           Account          @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  provider          Provider
+  displayName       String?          @map("display_name")
+  address           String
+  providerAccountId String           @map("provider_account_id")
+  accessToken       String           @map("access_token") // encrypted by the app
+  refreshToken      String           @map("refresh_token") // encrypted by the app
+  tokenExpiresAt    DateTime?        @map("token_expires_at")
+  syncCursor        String?          @map("sync_cursor")
+  status            ConnectionStatus @default(active)
+  currentJobId      String?          @map("current_job_id")
+  createdAt         DateTime         @default(now()) @map("created_at")
+
+  // Flattened from the Mongo `schedule` subdocument
+  scheduleEnabled    Boolean      @default(false) @map("schedule_enabled")
+  scheduleType       ScheduleType @default(interval) @map("schedule_type")
+  intervalMinutes    Int          @default(5) @map("interval_minutes")
+  dailyInterval      Int          @default(1) @map("daily_interval")
+  dailyTime          String       @default("09:00") @map("daily_time")
+  lastScheduledRunAt DateTime?    @map("last_scheduled_run_at")
+  lastManualRunAt    DateTime?    @map("last_manual_run_at")
+  lastProcessedAt    DateTime?    @map("last_processed_at")
+  lastProcessedCount Int          @default(0) @map("last_processed_count")
+  isRunning          Boolean      @default(false) @map("is_running")
+  runningType        RunningType? @map("running_type")
+
+  messages ProcessedMessage[]
+  labels   LabelConnection[]
+
+  // One mailbox can belong to one account only (the DB index spans workspaces on purpose).
+  @@unique([provider, providerAccountId])
+  @@index([workspaceId, accountId])
+  @@index([scheduleEnabled])
+  @@map("connections")
+}
+
+model ProcessedMessage {
+  id             String     @id @default(uuid()) @db.Uuid
+  workspaceId    String     @map("workspace_id") @db.Uuid
+  connectionId   String     @map("connection_id") @db.Uuid
+  connection     Connection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  externalId     String     @map("external_id")
+  conversationId String?    @map("conversation_id")
+
+  subject String?
+  from    String?
+  snippet String? // stored encrypted by the app
 
   category       String?
   type           EmailType   @default(primary)
   action         EmailAction @default(info)
   confidence     Float       @default(0.7)
-  isArchived     Boolean     @default(false)
-  isImportant    Boolean     @default(false)
-  originalLabels String[]
+  isArchived     Boolean     @default(false) @map("is_archived")
+  isImportant    Boolean     @default(false) @map("is_important")
+  originalLabels String[]    @map("original_labels")
 
-  processedAt DateTime @default(now())
+  processedAt DateTime  @default(now()) @map("processed_at")
+  receivedAt  DateTime? @map("received_at")
 
-  @@unique([userId, messageId])
-  @@index([userId, action])
-  @@index([userId, type])
-  @@index([userId, processedAt])
-  @@index([userId, isArchived, isImportant])
-  @@map("processed_emails")
+  @@unique([connectionId, externalId])
+  @@index([workspaceId, connectionId])
+  @@index([connectionId, action])
+  @@index([connectionId, type])
+  @@index([connectionId, processedAt])
+  @@index([connectionId, isArchived, isImportant])
+  @@map("processed_messages")
 }
 
+// Label definitions belong to the account and are shared by its connections.
 model Label {
-  id          String @id @default(uuid()) @db.Uuid
-  workspaceId String @default("default")
-  userId      String @db.Uuid
-  user        ShioriProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id          String  @id @default(uuid()) @db.Uuid
+  workspaceId String  @map("workspace_id") @db.Uuid
+  accountId   String  @map("account_id") @db.Uuid
+  account     Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
 
   name        String // always stored lowercase by the app
   tags        String[]
   description String   @default("")
 
-  @@unique([userId, name])
+  connections LabelConnection[]
+
+  @@unique([accountId, name])
+  @@index([workspaceId, accountId])
   @@map("labels")
+}
+
+// Per-connection opt-out of a label (no row means the label applies).
+model LabelConnection {
+  workspaceId  String     @map("workspace_id") @db.Uuid
+  labelId      String     @map("label_id") @db.Uuid
+  label        Label      @relation(fields: [labelId], references: [id], onDelete: Cascade)
+  connectionId String     @map("connection_id") @db.Uuid
+  connection   Connection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  optedOut     Boolean    @default(false) @map("opted_out")
+
+  @@id([labelId, connectionId])
+  @@index([workspaceId, connectionId])
+  @@map("label_connections")
 }
 
 // Shared catalog (no user, no workspace): keyword -> suggested tags with usage counts.
 model TagLibrary {
-  id         String   @id @default(uuid()) @db.Uuid
-  keyword    String   @unique
-  usageCount Int      @default(1)
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  id         String     @id @default(uuid()) @db.Uuid
+  keyword    String     @unique
+  usageCount Int        @default(1)
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
   tags       TagCount[]
 
   @@map("tag_library")

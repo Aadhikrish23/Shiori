@@ -1,26 +1,16 @@
-interface Props {
-  children: React.ReactNode;
-  className?: string;
+import type { ElementType, HTMLAttributes, ReactNode } from "react";
+import { cn } from "../cn";
+
+interface Props extends HTMLAttributes<HTMLElement> {
+  children: ReactNode;
+  as?: ElementType;
 }
 
-const Card = ({ children, className = "" }: Props) => {
-  return (
-    <div
-      className={`
-        rounded-xl border p-5
-        bg-(--card)
-        border-(--border)
-        transition-all duration-300
-        hover:shadow-lg
-        hover:scale-[1.02]
-        ${className}
-      `}
-    >
-      {children}
-    </div>
-  );
-};
-
-
+/** A bordered surface. Separation comes from the border, not a shadow; it does not move on hover. */
+const Card = ({ children, className, as: Tag = "div", ...rest }: Props) => (
+  <Tag className={cn("rounded-panel border border-line bg-surface p-5", className)} {...rest}>
+    {children}
+  </Tag>
+);
 
 export default Card;

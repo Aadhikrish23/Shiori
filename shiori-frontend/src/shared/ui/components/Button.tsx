@@ -1,47 +1,39 @@
-interface Props {
-  children: React.ReactNode;
-  onClick?: () => void;
-  variant?: "primary" | "secondary" | "danger" | "ghost";
+import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { buttonClasses } from "../buttonClasses";
+import type { ButtonVariant } from "../buttonClasses";
+import Spinner from "./Spinner";
+
+interface Props extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> {
+  children: ReactNode;
+  variant?: ButtonVariant;
   size?: "sm" | "md";
-  disabled?: boolean;
-  className?: string;
+  /** Shows a spinner, sets aria-busy and blocks clicks. Keep the label: say what is happening in it. */
+  loading?: boolean;
 }
 
 const Button = ({
   children,
-  onClick,
   variant = "primary",
   size = "md",
+  loading = false,
   disabled,
-  className = "",
-}: Props) => {
-  const base =
-    "px-4 py-2.5 rounded-lg text-sm font-medium transition shadow-sm";
-
-  const styles = {
-    primary:
-      "bg-blue-600 hover:bg-blue-500 hover:shadow-[0_0_20px_rgba(59,130,246,0.5)]",
-    secondary: "bg-purple-600 hover:bg-purple-500 hover:shadow-[0_0_20px_rgba(59,130,246,0.5)",
-    danger: "bg-red-500 hover:bg-red-400",
-    ghost:
-      "bg-gray-200 text-gray-800 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600",
-  };
-  const sizes = {
-    sm: "px-3 py-1.5 text-xs",
-    md: "px-4 py-2.5 text-sm",
-  };
-
-  return (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      className={`${base} ${sizes[size]} ${styles[variant]} ${
-        disabled ? "opacity-50 cursor-not-allowed" : ""
-      } ${className}`}
-    >
-      {children}
-    </button>
-  );
-};
+  className,
+  type = "button",
+  onClick,
+  ...rest
+}: Props) => (
+  <button
+    type={type}
+    disabled={disabled}
+    aria-busy={loading || undefined}
+    // While loading the button stays enabled-looking (full-contrast label) but ignores clicks.
+    onClick={loading ? (e) => e.preventDefault() : onClick}
+    className={buttonClasses(variant, size, className)}
+    {...rest}
+  >
+    {loading && <Spinner decorative size={14} />}
+    {children}
+  </button>
+);
 
 export default Button;

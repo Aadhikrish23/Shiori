@@ -1,305 +1,112 @@
 import { NextFunction, Request, Response } from "express";
-import { emailQueue } from "../queue/emailQueue";
 import * as emailService from "../services/emailServices";
-import * as profileRepo from "../repositories/profileRepo";
-import * as emailRepo from "../repositories/processedEmailRepo";
+import * as messageService from "../services/messageService";
+import * as processedMessageRepo from "../repositories/processedMessageRepo";
+import { UnknownConnection } from "../services/connectionScope";
+import { BadFilter } from "../services/emailServices";
+import { NoArchivedRecord } from "../services/messageService";
+import { MessageNotFound, ReconnectRequired } from "../services/providers";
 import {
-  archiveEmail,
-  getFullEmail,
-  getGmailClient,
-  starEmail,
-  unArchiveEmail,
-  unStarEmail,
-} from "../services/gmailService";
+  NOT_FOUND_BODY,
+  type OwnedConnectionRequest,
+} from "../middlewares/ownedConnection";
 import { AuthRequest } from "../types/express";
-// 🔥 PROCESS DEFAULT (cron/manual trigger)
-export const processUserEmails = async (req: AuthRequest, res: Response) => {
-  const userId = req.user?.id;
 
-  if (!userId) {
-    return res.status(401).json({
-      error: "Unauthorized",
-    });
-  }
+type Handler = (req: AuthRequest, res: Response) => Promise<unknown>;
 
-  const job = await emailQueue.add("process-user-emails", {
-    userId,
-    jobType: req.user?.plan === "premium" ? "premium" : "free",
-  });
-  await profileRepo.setCurrentJobId(userId, job.id ?? null);
-  res.json({ message: "User job added" });
+// Wraps a handler: a connection or message that is not there for the caller is the usual 404, a bad filter a 400, a mailbox whose grant is
+// gone is a 409 the UI turns into "Reconnect", anything else goes to the error handler.
+const handle =
+  (fn: Handler) => async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      await fn(req as AuthRequest, res);
+    } catch (err) {
+      if (
+        err instanceof UnknownConnection ||
+        err instanceof NoArchivedRecord ||
+        err instanceof MessageNotFound
+      ) {
+        res.status(404).json(NOT_FOUND_BODY);
+      } else if (err instanceof BadFilter) {
+        res.status(400).json({ message: err.message });
+      } else if (err instanceof ReconnectRequired) {
+        res.status(409).json({ message: "Reconnect required", code: "needs_reconnect" });
+      } else {
+        next(err);
+      }
+    }
+  };
+
+// 🔥 STATS (merged over the chosen connections)
+export const getEmailStatsController = handle(async (req, res) => {
+  res.json(await emailService.getStats(req.user!.id, req.query.connectionIds));
+});
+
+export const getDashboardController = handle(async (req, res) => {
+  res.json(await emailService.getDashboard(req.user!.id, req.query.connectionIds));
+});
+
+export const getEmailListController = handle(async (req, res) => {
+  res.json(await emailService.getEmailList(req.user!.id, req.query));
+});
+
+export const getEmailOverviewController = handle(async (req, res) => {
+  res.json(await emailService.getEmailOverview(req.user!.id, req.query.connectionIds));
+});
+
+// ---- one message of one connection (loadOwnedConnection has already checked the connection) ----
+
+const target = (req: Request) => {
+  const { id: connectionId } = (req as OwnedConnectionRequest).ownedConnection;
+  const raw = req.params.id;
+  return { connectionId, messageId: Array.isArray(raw) ? raw[0] : raw };
 };
 
-// 🔥 PROCESS CUSTOM RANGE
-export const processCustomRange = async (
-  req: AuthRequest,
-  res: Response,
-  next: NextFunction,
-) => {
-  try {
-    const userId = req.user?.id;
-    const { startDate, endDate, includeProcessed = false } = req.body;
-
-    if (!userId) {
-      return res.status(401).json({ message: "Unauthorized" });
-    }
-
-    if (!startDate || !endDate) {
-      return res.status(400).json({
-        message: "Missing required fields",
-      });
-    }
-
-    const startTime = new Date(startDate);
-    const endTime = new Date(endDate);
-    const traceId = `trace-${userId}-${Date.now()}`;
-
-    console.log("📥 API REQUEST", {
-      traceId,
-      userId,
-      startDate,
-      endDate,
-      includeProcessed,
-    });
-
-    const job = await emailQueue.add(
-      "process-user-emails",
-      {
-        userId,
-        startTime,
-        endTime,
-        includeProcessed,
-        jobType: req.user?.plan === "premium" ? "premium" : "free",
-        traceId,
-      },
-      {
-        jobId: `manual-${userId}-${Date.now()}`,
-        priority: 2,
-      },
-    );
-    await profileRepo.setCurrentJobId(userId, job.id ?? null);
-    res.json({
-      message: "Custom processing job added",
-    });
-  } catch (err) {
-    next(err);
-  }
-};
-
-// 🔥 STATS
-export const getEmailStatsController = async (
-  req: AuthRequest,
-  res: Response,
-  next: NextFunction,
-) => {
-  try {
-    const userId = req.user?.id;
-    if (!userId) {
-      res.status(401).json({ message: "Unauthorized" });
-      return;
-    }
-
-    const stats = await emailService.getStats(userId);
-
-    res.json(stats);
-  } catch (err) {
-    next(err);
-  }
-};
-
-export const getDashboardController = async (
-  req: AuthRequest,
-  res: Response,
-  next: NextFunction,
-) => {
-  try {
-    const userId = req.user?.id;
-    if (!userId) {
-      res.status(401).json({ message: "Unauthorized" });
-      return;
-    }
-
-    const data = await emailService.getDashboard(userId);
-
-    res.json(data);
-  } catch (err) {
-    next(err);
-  }
-};
-export const getEmailListController = async (
-  req: AuthRequest,
-  res: Response,
-  next: NextFunction,
-) => {
-  try {
-    const userId = req.user?.id;
-    if (!userId) {
-      res.status(401).json({ message: "Unauthorized" });
-      return;
-    }
-    const result = await emailService.getEmailList(userId, req.query);
-
-    res.json(result);
-  } catch (err) {
-    next(err);
-  }
-};
-export const getEmailOverviewController = async (
-  req: AuthRequest,
-  res: Response,
-  next: NextFunction,
-) => {
-  try {
-    const userId = req.user?.id;
-    if (!userId) {
-      res.status(401).json({ message: "Unauthorized" });
-      return;
-    }
-    const data = await emailService.getEmailOverview(userId);
-
-    res.json(data);
-  } catch (err) {
-    next(err);
-  }
-};
-export const processBulkEmails = async (req: AuthRequest, res: Response) => {
-  const userId = req.user?.id;
-  const { includeProcessed = false } = req.body;
-
-  if (!userId) {
-    return res.status(401).json({ error: "Unauthorized" });
-  }
-
-  // 🔥 CHECK ACTIVE BULK JOBS
-  const activeJobs = await emailQueue.getJobs(["active", "waiting"]);
-
-  const bulkRunning = activeJobs.filter(
-    (job) => job.data.jobType === "bulk" && job.data.userId === userId,
-  );
-  if (bulkRunning.length >= 1) {
-    return res.status(400).json({
-      message: "Bulk processing already running. Try later.",
-    });
-  }
-
-  // 🔥 ADD BULK JOB
-  const job = await emailQueue.add(
-    "process-user-emails",
-    {
-      userId,
-      includeProcessed,
-      jobType: "bulk", // 🔥 THIS IS THE KEY
-    },
-    {
-      jobId: `bulk-${userId}-${Date.now()}`,
-      priority: 5, // 🔥 LOW priority
-    },
-  );
-  await profileRepo.setCurrentJobId(userId, job.id ?? null);
+export const getSingleEmailController = handle(async (req, res) => {
+  const { connectionId, messageId } = target(req);
+  const message = await (await messageService.getProvider(connectionId)).getMessage(messageId);
   res.json({
-    message: "Bulk processing started",
+    messageId,
+    connectionId,
+    subject: message.subject,
+    from: message.from,
+    body: message.body,
+    snippet: message.snippet,
   });
-};
+});
 
-export const getSingleEmailController = async (
-  req: AuthRequest,
-  res: Response,
-) => {
-  try {
-    const userId = req.user?.id;
-    const messageId = Array.isArray(req.params.id)
-      ? req.params.id[0]
-      : req.params.id;
-    if (!userId || !messageId) {
-      return res.status(400).json({ message: "Invalid request" });
-    }
-
-    const email = await getFullEmail(userId, messageId);
-
-    res.json(email);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ message: "Failed to fetch email" });
-  }
-};
-export const markImportantController = async (
-  req: AuthRequest,
-  res: Response,
-) => {
-  const userId = req.user?.id;
-  const messageId = Array.isArray(req.params.id)
-    ? req.params.id[0]
-    : req.params.id;
-  if (!userId) {
-    res.status(401).json({ message: "Unauthorized" });
-    return;
-  }
-  await starEmail(userId, messageId);
-
-  await emailRepo.setAction(userId, messageId, "needs_action");
-
+export const markImportantController = handle(async (req, res) => {
+  const { connectionId, messageId } = target(req);
+  await messageService.star(connectionId, messageId);
+  await processedMessageRepo.setAction(connectionId, messageId, "needs_action");
   res.json({ success: true });
-};
-export const archiveController = async (req: AuthRequest, res: Response) => {
-  const userId = req.user?.id;
-  const messageId = Array.isArray(req.params.id)
-    ? req.params.id[0]
-    : req.params.id;
-  if (!userId) {
-    res.status(401).json({ message: "Unauthorized" });
-    return;
-  }
-  await archiveEmail(userId, messageId);
+});
 
-  await emailRepo.setAction(userId, messageId, "noise");
-
+export const unmarkImportantController = handle(async (req, res) => {
+  const { connectionId, messageId } = target(req);
+  await messageService.unstar(connectionId, messageId);
+  await processedMessageRepo.setAction(connectionId, messageId, "info");
   res.json({ success: true });
-};
+});
 
-export const unarchiveController = async (req: AuthRequest, res: Response) => {
-  const userId = req.user?.id;
-  const messageId = Array.isArray(req.params.id)
-    ? req.params.id[0]
-    : req.params.id;
-  if (!userId) {
-    res.status(401).json({ message: "Unauthorized" });
-    return;
-  }
-  await unArchiveEmail(userId, messageId);
-
-  await emailRepo.setAction(userId, messageId, "info");
-
+export const archiveController = handle(async (req, res) => {
+  const { connectionId, messageId } = target(req);
+  await messageService.archive(connectionId, messageId);
+  await processedMessageRepo.setAction(connectionId, messageId, "noise");
   res.json({ success: true });
-};
-export const unmarkImportantController = async (
-  req: AuthRequest,
-  res: Response,
-) => {
-  const userId = req.user?.id;
-  const messageId = Array.isArray(req.params.id)
-    ? req.params.id[0]
-    : req.params.id;
-  if (!userId) {
-    res.status(401).json({ message: "Unauthorized" });
-    return;
-  }
-  await unStarEmail(userId, messageId);
+});
 
-  await emailRepo.setAction(userId, messageId, "info");
-
+export const unarchiveController = handle(async (req, res) => {
+  const { connectionId, messageId } = target(req);
+  await messageService.unarchive(connectionId, messageId);
+  await processedMessageRepo.setAction(connectionId, messageId, "info");
   res.json({ success: true });
-};
+});
 
-export const archiveNoise = async (req: AuthRequest, res: Response) => {
-  const userId = req.user?.id;
-  if (!userId) {
-    res.status(401).json({ message: "Unauthorized" });
-    return;
-  }
-  const count = await emailService.archiveNoiseEmails(userId);
-
-  res.json({
-    success: true,
-    archived: count,
-  });
-};
+export const archiveNoise = handle(async (req, res) => {
+  const { archived, skipped } = await emailService.archiveNoiseEmails(
+    req.user!.id,
+    req.body?.connectionIds,
+  );
+  res.json({ success: true, archived, skipped });
+});

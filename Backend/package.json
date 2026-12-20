@@ -4,8 +4,9 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "dev": "ts-node-dev --respawn src/app.ts",
-    "test": "node --require ts-node/register --test src/__tests__/*.test.ts",
+    "dev": "ts-node-dev --respawn src/server.ts",
+    "test": "node --require ts-node/register --test --test-concurrency=1 src/__tests__/*.test.ts",
+    "typecheck": "tsc --noEmit",
     "db:migrate": "prisma migrate dev",
     "db:generate": "prisma generate"
   },
@@ -20,6 +21,7 @@
     "cors": "^2.8.6",
     "dotenv": "^17.4.1",
     "express": "^5.2.1",
+    "express-rate-limit": "^8.7.6",
     "express-session": "^1.19.0",
     "googleapis": "^171.4.0",
     "ioredis": "^5.10.1",
@@ -36,6 +38,7 @@
     "@types/node": "^25.6.0",
     "@types/pg": "^8.23.1",
     "prisma": "^7.10.1",
+    "socket.io-client": "^4.8.4",
     "ts-node-dev": "^2.0.0",
     "typescript": "^6.0.2"
   }

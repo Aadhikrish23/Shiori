@@ -1,416 +1,279 @@
+import { Archive, Mail, Play } from "lucide-react";
+import { useState } from "react";
+import { cn } from "../../../shared/ui/cn";
 import Layout from "../../../shared/ui/layout/Layout";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { useEmailList } from "../hooks/useEmailList";
-import { useEmail } from "../hooks/useEmail";
-import { useSchedule } from "../hooks/useSchedule";
 import Button from "../../../shared/ui/components/Button";
-import Card from "../../../shared/ui/components/Card";
-
-import EmailRow from "../components/EmailRow";
+import EmptyState from "../../../shared/ui/components/EmptyState";
+import LinkButton from "../../../shared/ui/components/LinkButton";
+import DismissButton from "../../../shared/ui/components/DismissButton";
+import Notice from "../../../shared/ui/components/Notice";
+import SectionHeader from "../../../shared/ui/components/SectionHeader";
+import Skeleton from "../../../shared/ui/components/Skeleton";
+import type { EmailListItem } from "../../../services/emailService";
+import { useEmailStore } from "../../../store/emailStore";
+import { absoluteTime, relativeTime } from "../../connections/format";
+import { useConnectionColors, useConnections } from "../../connections/hooks/useConnections";
+import ActionNotice from "../components/ActionNotice";
+import ArchiveNoiseDialog from "../components/ArchiveNoiseDialog";
+import ConnectionFilter from "../components/ConnectionFilter";
+import EmailDrawer from "../components/EmailDrawer";
 import EmailFilters from "../components/EmailFilters";
+import EmailRow from "../components/EmailRow";
+import JobAnnouncer from "../components/JobAnnouncer";
+import JobProgress from "../components/JobProgress";
+import MailboxStatus from "../components/MailboxStatus";
+import PanelToggle from "../components/PanelToggle";
 import Pagination from "../components/Pagination";
 import ProcessModal from "../components/ProcessModal";
-import { useScheduler } from "../hooks/useScheduler";
-import EmailDrawer from "../components/EmailDrawer";
-import { archiveall, getSingleEmail } from "../../../services/emailService";
-import SectionHeader from "../../../shared/ui/components/SectionHeader";
-import Scheduler from "../components/Scheduler";
+import { useConnectionSelection } from "../hooks/useConnectionSelection";
+import { toListParams, useEmailFilters } from "../hooks/useEmailFilters";
+import { useEmailList, useEmailStats } from "../hooks/useEmailList";
+import { useJobStatusSync } from "../hooks/useJobs";
+import { messageKey, useMessageActions } from "../hooks/useMessageActions";
+import type { ActionFailure, MessageAction } from "../hooks/useMessageActions";
+
+const SkeletonList = () => (
+  <div role="status" className="divide-y divide-line">
+    <span className="sr-only">Loading messages</span>
+    {Array.from({ length: 6 }, (_, i) => (
+      <div key={i} className="space-y-2 px-4 py-3">
+        <Skeleton className="h-4 w-2/5" />
+        <Skeleton className="h-3.5 w-1/4" />
+        <Skeleton className="h-5 w-3/5" />
+      </div>
+    ))}
+  </div>
+);
 
 const Emails = () => {
-  const { emails, pagination, loading, fetchEmails, setEmails } =
-    useEmailList();
-  const { stats, fetchStats, job,  processBulk } = useEmail();
-  const { nextRun, remaining, refreshNextRun, formatNextRun } =
-    useScheduler();
-  const { saveSchedule, getSchedule } = useSchedule();
-  const [selectedEmail, setSelectedEmail] = useState<any>(null);
+  const connections = useConnections();
+  const colors = useConnectionColors();
+  const selection = useConnectionSelection();
+  const { filters, update, clear, active } = useEmailFilters();
+  useJobStatusSync();
 
-  // =========================
-  // FILTERS
-  // =========================
-  const [filters, setFilters] = useState({
-    page: 1,
-    limit: 12,
-    label: "",
-    action: "",
-    type: "",
-  });
+  const connectionList = connections.data ?? [];
+  const params = toListParams(filters, selection.ids);
+  const ready = selection.ready && connectionList.length > 0;
+  const list = useEmailList(params, ready);
+  const stats = useEmailStats(selection.ids, ready);
+  const { perform, isBusy } = useMessageActions();
 
-  const [openModal, setOpenModal] = useState(false);
+  // Under 640 px the mailbox strip and the filters sit behind two toggles, so the first message is on the first screen.
+  const [panels, setPanels] = useState({ mailboxes: false, filters: false });
+  const phoneOnly = (open: boolean) => (open ? undefined : "max-sm:hidden");
+  const needsReconnect = connectionList.filter((c) => c.status === "needs_reconnect").length;
+  const filterCount = [filters.label, filters.action, filters.type].filter(Boolean).length;
+  const [processing, setProcessing] = useState(false);
+  const [archiving, setArchiving] = useState(false);
+  const [opened, setOpened] = useState<EmailListItem | null>(null);
+  const [failure, setFailure] = useState<ActionFailure | null>(null);
+  const [archived, setArchived] = useState<{ archived: number; skipped: number } | null>(null);
+  const anyJob = useEmailStore((s) => connectionList.some((c) => s.jobs[c.id]));
 
-  // =========================
-  // SCHEDULER STATE
-  // =========================
-  const [enabled, setEnabled] = useState(false);
-  const [mode, setMode] = useState<"interval" | "daily">("interval");
+  const rowAction = async (email: EmailListItem, action: MessageAction) => {
+    setFailure(null);
+    const result = await perform(email, action);
+    if (!result) return;
+    if (result.ok) {
+      setOpened((o) => (o && messageKey(o) === messageKey(email) ? result.item : o));
+    } else setFailure(result.failure);
+  };
 
-  const [unit, setUnit] = useState<"minutes" | "hours">("minutes");
-  const [value, setValue] = useState(5);
+  const scope = selection.ids ? connectionList.filter((c) => selection.ids?.includes(c.id)) : [];
+  const page = list.data;
 
-  const [dailyInterval, setDailyInterval] = useState(1);
-  const [time, setTime] = useState("09:00");
-
-  const [initialized, setInitialized] = useState(false);
-
-  // =========================
-  // INITIAL LOAD
-  // =========================
-  useEffect(() => {
-    const t = setTimeout(() => {
-      fetchEmails(filters);
-    }, 300);
-
-    return () => clearTimeout(t);
-  }, [filters]);
-  useEffect(() => {
-    fetchStats();
-  }, []);
-
-  useEffect(() => {
-    const load = async () => {
-      try {
-        const data = await getSchedule();
-        if (!data) return;
-
-        setEnabled(data.enabled);
-        setMode(data.type);
-
-        if (data.type === "interval") {
-          if (data.intervalMinutes >= 60) {
-            setUnit("hours");
-            setValue(data.intervalMinutes / 60);
-          } else {
-            setUnit("minutes");
-            setValue(data.intervalMinutes);
-          }
+  let body;
+  if (connections.isPending || (ready && list.isPending)) body = <SkeletonList />;
+  else if (connections.isError) {
+    body = (
+      <Notice
+        tone="danger"
+        title="Could not load your mailboxes"
+        action={
+          <Button size="sm" variant="secondary" onClick={() => void connections.refetch()}>
+            Load mailboxes again
+          </Button>
         }
-
-        if (data.type === "daily") {
-          setDailyInterval(data.dailyInterval || 1);
-          setTime(data.dailyTime || "09:00");
+      >
+        Check your connection and try again.
+      </Notice>
+    );
+  } else if (list.isError) {
+    body = (
+      <Notice
+        tone="danger"
+        title="Could not load your messages"
+        action={
+          <Button size="sm" variant="secondary" onClick={() => void list.refetch()}>
+            Load messages again
+          </Button>
         }
-      } finally {
-        setInitialized(true);
-      }
-    };
-
-    load();
-  }, []);
-
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (!selectedEmail) return;
-
-      if (e.key === "Escape") {
-        setSelectedEmail(null);
-      }
-    };
-
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [selectedEmail]);
-  // =========================
-  // 🔥 REFRESH AFTER COMPLETE
-  // =========================
-  const [hasRefetched, setHasRefetched] = useState(false);
-
-  useEffect(() => {
-    if (job?.status === "completed" && !hasRefetched) {
-      setHasRefetched(true);
-
-      fetchEmails(filters);
-      fetchStats();
-      refreshNextRun();
-    }
-
-    if (job?.status !== "completed") {
-      setHasRefetched(false);
-    }
-  }, [job?.status]);
-
-  useEffect(() => {
-    if (!initialized) return;
-
-    const timeout = setTimeout(async () => {
-      try {
-        if (!enabled) {
-          await saveSchedule({ enabled: false });
-
-          // ✅ CLEAR UI STATE
-          refreshNextRun();
-          return;
+      >
+        Check your connection and try again.
+      </Notice>
+    );
+  } else if (page && page.data.length === 0) {
+    body = active ? (
+      <EmptyState
+        icon={Mail}
+        title="No messages match these filters"
+        action={
+          <Button variant="secondary" onClick={clear}>
+            Clear filters
+          </Button>
         }
+      >
+        Try other filters, or look at all mailboxes.
+      </EmptyState>
+    ) : (
+      <EmptyState
+        icon={Mail}
+        title="No messages processed yet"
+      >
+        Use Process mailboxes above and Shiori sorts the mail of {selection.ids ? "these mailboxes" : "your mailboxes"} into your labels. Every message will say which mailbox it came from.
+      </EmptyState>
+    );
+  } else if (page) {
+    body = (
+      <ul aria-label="Messages" className="divide-y divide-line">
+        {page.data.map((email) => (
+          <EmailRow
+            key={messageKey(email)}
+            email={email}
+            colorIndex={colors[email.connectionId] ?? 0}
+            busy={isBusy(email)}
+            onOpen={setOpened}
+            onAction={(e, action) => void rowAction(e, action)}
+          />
+        ))}
+      </ul>
+    );
+  }
 
-        let payload: any = {
-          enabled,
-          type: mode,
-        };
-
-        if (mode === "interval") {
-          payload.intervalMinutes = unit === "hours" ? value * 60 : value;
-        }
-
-        if (mode === "daily") {
-          payload.dailyInterval = dailyInterval;
-          payload.dailyTime = time;
-
-          // 🔥 IMPORTANT: also send intervalMinutes
-          payload.intervalMinutes = dailyInterval * 24 * 60;
-        }
-
-        await saveSchedule(payload);
-
-        // ✅ UPDATE UI IMMEDIATELY
-        refreshNextRun();
-      } catch (err) {
-        console.error(err);
-      }
-    }, 500);
-
-    return () => clearTimeout(timeout);
-  }, [enabled, mode, unit, value, dailyInterval, time, initialized]);
-
-  const handleEmailClick = useCallback(async (email: any) => {
-    setSelectedEmail({ ...email, loading: true });
-
-    try {
-      const full = await getSingleEmail(email.messageId);
-
-      setSelectedEmail({
-        ...email,
-        ...full,
-        loading: false,
-      });
-    } catch {
-      setSelectedEmail({
-        ...email,
-        loading: false,
-      });
-    }
-  }, []);
-  const emailListUI = useMemo(() => {
-    if (loading) {
-      return (
-        <div className="p-6 space-y-3 animate-pulse">
-          <div className="h-4 bg-[var(--border)] rounded w-1/3" />
-          <div className="h-4 bg-[var(--border)] rounded w-1/2" />
-          <div className="h-4 bg-[var(--border)] rounded w-full" />
-        </div>
-      );
-    }
-
-    if (emails.length === 0) {
-      return <p className="p-6 text-[var(--muted)]">No emails found</p>;
-    }
-
-    return emails.map((email) => (
-      <EmailRow key={email.id} email={email} onClick={handleEmailClick} />
-    ));
-  }, [emails, loading, handleEmailClick]);
-  // =========================
-  // UI
-  // =========================
   return (
     <Layout>
-      <div className="space-y-6">
-        {/* HEADER */}
-        <SectionHeader
-          title="Emails"
-          subtitle="AI-powered email classification"
-          right={
-            <div className="flex gap-3">
-              <Button onClick={() => setOpenModal(true)}>Custom Process</Button>
-
-              <Button variant="secondary" onClick={processBulk}>
-                Bulk Process
+      <SectionHeader
+        as="h1"
+        title="Emails"
+        subtitle="Everything Shiori has sorted, from all your mailboxes in one list."
+        right={
+          connectionList.length > 0 ? (
+            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
+              <Button variant="secondary" onClick={() => setArchiving(true)}>
+                <Archive size={16} strokeWidth={1.75} aria-hidden="true" />
+                Archive noise
+              </Button>
+              <Button onClick={() => setProcessing(true)}>
+                <Play size={16} strokeWidth={1.75} aria-hidden="true" />
+                Process mailboxes
               </Button>
             </div>
+          ) : undefined
+        }
+      />
+
+      {connections.data && connectionList.length === 0 ? (
+        <EmptyState
+          icon={Mail}
+          title="Connect your first mailbox"
+          action={
+            <LinkButton to="/settings">Open Settings</LinkButton>
           }
-        />
-
-        {/* 🔥 PROGRESS
-        {job?.status === "active" && (
-          <div className="bg-white border rounded-xl p-5">
-            <div className="flex justify-between mb-2">
-              <span className="font-medium">Processing...</span>
-              <span>{job.progress || 0}%</span>
-            </div>
-
-            <div className="h-2 bg-gray-200 rounded">
-              <div
-                className="h-2 bg-blue-600 transition-all duration-300"
-                style={{ width: `${job.progress || 0}%` }}
-              />
-            </div>
-
-            <button
-              onClick={() => emailService.cancelJob()}
-              className="mt-3 px-3 py-1 bg-red-500 text-white rounded"
+        >
+          Shiori reads and sorts the mail of a Gmail mailbox once you connect it. Every message will say which mailbox it came from.
+        </EmptyState>
+      ) : (
+        <div className="flex flex-col gap-5">
+          {failure && <ActionNotice failure={failure} onDismiss={() => setFailure(null)} />}
+          {archived && (
+            <Notice
+              tone="ok"
+              title={`Archived ${archived.archived} ${archived.archived === 1 ? "message" : "messages"}`}
+              action={<DismissButton onClick={() => setArchived(null)} />}
             >
-              Cancel
-            </button>
-          </div>
-        )} */}
+              {archived.skipped > 0 ? `${archived.skipped} no longer exist in Gmail and were only marked here.` : "Mailboxes that need a reconnect were left alone."}
+            </Notice>
+          )}
 
-        {/* 🔥 AUTOMATION */}
-        <div className="bg-[var(--card)] border border-[var(--border)] p-5 rounded-xl space-y-4">
-          <h2 className="font-semibold text-lg">Automation</h2>
+          {!processing && anyJob && (
+            <div className="rounded-panel border border-line bg-surface p-4">
+              <JobAnnouncer connections={connectionList} />
+              <JobProgress connections={connectionList} colors={colors} />
+            </div>
+          )}
 
-          <div className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={enabled}
-              onChange={(e) => setEnabled(e.target.checked)}
+          <div className="grid grid-cols-2 gap-2 sm:hidden">
+            <PanelToggle
+              controls="emails-panel-mailboxes"
+              open={panels.mailboxes}
+              onToggle={() => setPanels((p) => ({ ...p, mailboxes: !p.mailboxes }))}
+              label="Mailboxes"
+              summary={selection.ids ? `${selection.ids.length} of ${connectionList.length}` : "All"}
+              warning={needsReconnect > 0 ? `${needsReconnect} ${needsReconnect === 1 ? "needs" : "need"} reconnect` : undefined}
             />
-            <span>Enable automation</span>
+            <PanelToggle
+              controls="emails-panel-filters"
+              open={panels.filters}
+              onToggle={() => setPanels((p) => ({ ...p, filters: !p.filters }))}
+              label="Filters"
+              summary={filterCount ? `${filterCount} on` : "None"}
+            />
           </div>
-          <div
-            className={`p-5 rounded-xl border${
-              enabled
-                ? "bg-blue-500/10 border border-blue-500/20"
-                : "bg-[var(--card)] border-[var(--border)]"
-            }`}
-          >
-            {/* HEADER */}
-            <div className="flex justify-between items-center">
-              <div>
-                <p className="text-xs text-[var(--muted)]">Next Run</p>
-                {!enabled ? (
-                  <p className="text-sm  text-[var(--muted)]">
-                    Automation is disabled
-                  </p>
-                ) : (
-                  <p className="text-lg font-semibold text-[var(--text)]">
-                    {formatNextRun(nextRun)}
-                  </p>
+
+          <div id="emails-panel-mailboxes" className={cn("flex flex-col gap-5", phoneOnly(panels.mailboxes))}>
+            <MailboxStatus />
+            <ConnectionFilter selection={selection} />
+          </div>
+
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+              <div id="emails-panel-filters" className={cn("w-full sm:w-auto", phoneOnly(panels.filters))}>
+                <EmailFilters filters={filters} onChange={update} />
+              </div>
+              <div role="group" aria-label="Totals" className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted">
+                {stats.data && (
+                  <>
+                    <p>
+                      <span className="font-semibold text-ink">{stats.data.totalProcessed}</span> processed
+                    </p>
+                    <p>
+                      <span className="font-semibold text-ink">{stats.data.processedToday}</span> today
+                    </p>
+                    <p>
+                      {stats.data.lastProcessedAt ? (
+                        <>
+                          Last processed{" "}
+                          <time dateTime={stats.data.lastProcessedAt} title={absoluteTime(stats.data.lastProcessedAt)}>
+                            {relativeTime(stats.data.lastProcessedAt)}
+                          </time>
+                        </>
+                      ) : (
+                        "Nothing processed yet"
+                      )}
+                    </p>
+                  </>
                 )}
               </div>
-
-              {/* STATUS BADGE */}
-              <div>
-                <div>
-                  {!enabled ? (
-                    <span className="text-xs px-3 py-1 rounded-full bg-gray-100 text-[var(--muted)]">
-                      Disabled
-                    </span>
-                  ) : job?.status === "active" ? (
-                    <span className="text-xs px-3 py-1 rounded-full bg-green-100 text-green-700">
-                      Running
-                    </span>
-                  ) : (
-                    <span className="text-xs px-3 py-1 rounded-full bg-gray-500/10 text-gray-300">
-                      Idle
-                    </span>
-                  )}
-                </div>
-              </div>
             </div>
+          </div>
 
-            {/* COUNTDOWN */}
-            <div className="mt-4">
-              <p className="text-xs text-[var(--muted)]">Starts in</p>
-              {!enabled ? (
-                <p className="text-sm  text-[var(--muted)]">—</p>
-              ) : (
-                <p className="text-2xl font-bold text-blue-600">
-                  {remaining || "—"}
-                </p>
-              )}
-            </div>
-
-            {/* PROGRESS BAR (optional but 🔥) */}
-            {enabled && remaining && (
-              <div className="mt-4 h-2 bg-blue-100 rounded-full overflow-hidden">
-                <div className="h-full bg-blue-500 animate-pulse w-full" />
-              </div>
+          <div>
+            {body && (
+              <div className={page && page.data.length > 0 ? "overflow-hidden rounded-panel border border-line bg-surface" : undefined}>{body}</div>
             )}
-          </div>
-
-          <div
-            className={`space-y-4 ${
-              !enabled ? "opacity-50 pointer-events-none" : ""
-            }`}
-          >
-            <Scheduler
-              mode={mode}
-              setMode={setMode}
-              unit={unit}
-              setUnit={setUnit}
-              value={value}
-              setValue={setValue}
-              dailyInterval={dailyInterval}
-              setDailyInterval={setDailyInterval}
-              time={time}
-              setTime={setTime}
-            />
+            <Pagination pagination={page?.pagination} onPageChange={(next) => update({ page: next })} />
           </div>
         </div>
+      )}
 
-        {/* 🔥 STATS */}
-        <div className="grid grid-cols-3 gap-4">
-          <Card>
-            <p className="text-xs text-[var(--muted)]">Total</p>
-            <p className="text-2xl font-semibold text-[var(--text)]">
-              {stats?.totalProcessed || 0}
-            </p>
-          </Card>
-
-          <Card>
-            <p className="text-xs text-[var(--muted)]">Today</p>
-            <p className="text-2xl font-semibold text-[var(--text)]">
-              {stats?.processedToday || 0}
-            </p>
-          </Card>
-
-          <Card>
-            <p className="text-xs text-[var(--muted)]">Last Processed</p>
-            <p className="text-2xl font-semibold text-[var(--text)]">
-              {stats?.lastProcessedAt
-                ? new Date(stats.lastProcessedAt).toLocaleString()
-                : "Never"}
-            </p>
-          </Card>
-        </div>
-
-        {/* FILTERS */}
-        <EmailFilters
-          filters={filters}
-          setFilters={setFilters}
-          onBulkArchive={async () => {
-            await archiveall();
-            fetchEmails(filters); // 🔥 refresh list after bulk archive
-          }}
-        />
-
-        {/* LIST */}
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] overflow-hidden shadow-sm">
-          {emailListUI}
-        </div>
-        <Pagination
-          pagination={pagination}
-          onPageChange={(page) => setFilters({ ...filters, page })}
-        />
-      </div>
-
-      <ProcessModal
-        open={openModal}
-        onClose={() => setOpenModal(false)}
-        onComplete={() => {
-          fetchEmails(filters);
-          fetchStats();
-        }}
-      />
+      <ProcessModal open={processing} onClose={() => setProcessing(false)} connections={connectionList} colors={colors} />
+      <ArchiveNoiseDialog open={archiving} scope={scope} colors={colors} onClose={() => setArchiving(false)} onDone={setArchived} />
       <EmailDrawer
-        email={selectedEmail}
-        open={!!selectedEmail}
-        onClose={() => setSelectedEmail(null)}
-        onUpdate={(updated) => {
-          setSelectedEmail(updated);
-
-          setEmails((prev) =>
-            prev.map((e) => (e.messageId === updated.messageId ? updated : e)),
-          );
-        }}
+        email={opened}
+        colorIndex={opened ? (colors[opened.connectionId] ?? 0) : 0}
+        onClose={() => setOpened(null)}
+        onUpdate={setOpened}
       />
     </Layout>
   );

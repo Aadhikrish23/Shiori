@@ -1,9 +1,8 @@
-const Skeleton = ({ className = "" }) => (
-  <div
-    className={`relative overflow-hidden rounded-md bg-[var(--border)]/40 ${className}`}
-  >
-    <div className="absolute inset-0 shimmer" />
-  </div>
+import { cn } from "../cn";
+
+/** Placeholder block for content that is loading. Size it with className (for example "h-24"). */
+const Skeleton = ({ className = "" }: { className?: string }) => (
+  <div aria-hidden="true" className={cn("skeleton", className)} />
 );
 
 export default Skeleton;

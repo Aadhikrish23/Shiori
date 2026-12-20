@@ -1,232 +1,254 @@
-import { useMemo, useEffect, useState } from "react";
-import TimePicker from "./TimePicker";
+import { Check } from "lucide-react";
+import { useId, useState } from "react";
+import type { FormEvent } from "react";
+import { apiMessage, apiStatus } from "../../connections/apiError";
+import { useConnectionSchedule, useSaveSchedule } from "../../connections/hooks/useConnectionSchedule";
+import Button from "../../../shared/ui/components/Button";
+import { Input, Select } from "../../../shared/ui/components/Field";
+import Notice from "../../../shared/ui/components/Notice";
+import Skeleton from "../../../shared/ui/components/Skeleton";
+import type { ScheduleView } from "../../../services/connectionService";
+import type { ScheduleUpdate } from "../../../services/scheduleService";
 
-interface Props {
-  mode: "interval" | "daily";
-  setMode: (m: "interval" | "daily") => void;
+type Unit = "minutes" | "hours" | "days";
 
-  unit: "minutes" | "hours";
-  setUnit: (u: "minutes" | "hours") => void;
+// The server accepts intervalMinutes 1..10080. A daily run happens every day: the backend ignores dailyInterval, so it is
+// always shown as 1 and sent as 1. The daily time is read on a UTC+05:30 clock, whatever the viewer's own clock says.
+const MAX: Record<Unit, number> = { minutes: 10080, hours: 168, days: 1 };
+const DAILY_HINT = "Daily runs happen every day.";
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-  value: number;
-  setValue: (v: number) => void;
-
-  dailyInterval: number;
-  setDailyInterval: (v: number) => void;
-
+interface Draft {
+  enabled: boolean;
+  unit: Unit;
+  amount: string;
   time: string;
-  setTime: (t: string) => void;
 }
 
-const minuteSteps = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, "1h"];
-const hourSteps = ["55m", 1, 2, 3, 4, 6, 8, 12, 18, 23, "1d"];
-const daySteps = ["23h", 1, 2, 3, 5, 7, 10, 15, 30];
-
-const timePresets = ["06:00", "09:00", "12:00", "15:00", "18:00", "21:00"];
-
-const formatTime = (t: string) => {
-  const [h, m] = t.split(":");
-  let hour = Number(h);
-  const ampm = hour >= 12 ? "PM" : "AM";
-  hour = hour % 12 || 12;
-  return `${hour}:${m} ${ampm}`;
+const toDraft = (s: ScheduleView): Draft => {
+  if (s.type === "daily") return { enabled: s.enabled, unit: "days", amount: "1", time: s.dailyTime };
+  const wholeHours = s.intervalMinutes >= 60 && s.intervalMinutes % 60 === 0;
+  return {
+    enabled: s.enabled,
+    unit: wholeHours ? "hours" : "minutes",
+    amount: String(wholeHours ? s.intervalMinutes / 60 : s.intervalMinutes),
+    time: s.dailyTime,
+  };
 };
 
-const Scheduler = ({
-  mode,
-  setMode,
-  unit,
-  setUnit,
-  value,
-  setValue,
-  dailyInterval,
-  setDailyInterval,
-  time,
-  setTime,
-}: Props) => {
-  const [open, setOpen] = useState(false);
+/** What would be sent, or what is wrong. Switched off sends only `enabled: false`. */
+const check = (d: Draft): { update?: ScheduleUpdate; amountError?: string; timeError?: string } => {
+  if (!d.enabled) return { update: { enabled: false } };
+  if (d.unit === "days") {
+    if (!TIME_RE.test(d.time)) return { timeError: "Enter a time like 09:30." };
+    return { update: { enabled: true, type: "daily", dailyInterval: 1, dailyTime: d.time } };
+  }
+  const n = /^\d+$/.test(d.amount.trim()) ? Number(d.amount) : NaN;
+  const amountError =
+    Number.isInteger(n) && n >= 1 && n <= MAX[d.unit] ? undefined : `Enter a whole number of ${d.unit} from 1 to ${MAX[d.unit]}.`;
+  if (amountError) return { amountError };
+  return { update: { enabled: true, type: "interval", intervalMinutes: d.unit === "hours" ? n * 60 : n } };
+};
 
-  // ✅ default time
-  useEffect(() => {
-    if (!time) setTime("09:00");
-  }, [time, setTime]);
+interface FormProps {
+  connectionId: string;
+  schedule: ScheduleView;
+  onGone?: () => void;
+}
 
-  // 🔥 UI MODE
-  const uiMode = useMemo(() => {
-    if (mode === "daily") return "days";
-    return unit === "hours" ? "hours" : "minutes";
-  }, [mode, unit]);
+const ScheduleForm = ({ connectionId, schedule, onGone }: FormProps) => {
+  const [draft, setDraft] = useState<Draft>(() => toDraft(schedule));
+  // Fresh data from the server (a refetch, or this form's own save) replaces the draft unless the person has edited it.
+  const [seen, setSeen] = useState(schedule);
+  if (seen !== schedule) {
+    setSeen(schedule);
+    if (JSON.stringify(draft) === JSON.stringify(toDraft(seen))) setDraft(toDraft(schedule));
+  }
+  const [tried, setTried] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const save = useSaveSchedule(connectionId);
+  const uid = useId();
 
-  // 🔥 TRANSITIONS
-  const handleClick = (item: any) => {
-    // minutes → hours
-    if (uiMode === "minutes" && item === "1h") {
-      setUnit("hours");
-      setValue(1);
-      return;
-    }
-
-    // hours → minutes
-    if (uiMode === "hours" && item === "55m") {
-      setUnit("minutes");
-      setValue(55);
-      return;
-    }
-
-    // hours → days
-    if (uiMode === "hours" && item === "1d") {
-      setMode("daily");
-      setDailyInterval(1);
-      return;
-    }
-
-    // days → hours
-    if (uiMode === "days" && item === "23h") {
-      setMode("interval");
-      setUnit("hours");
-      setValue(23);
-      return;
-    }
-
-    // ✅ normal values (SAFE TYPE CHECK)
-    if (typeof item === "number") {
-      if (uiMode === "minutes") {
-        setUnit("minutes");
-        setValue(item);
-      }
-
-      if (uiMode === "hours") {
-        setUnit("hours");
-        setValue(item);
-      }
-
-      if (uiMode === "days") {
-        setDailyInterval(item);
-      }
-    }
+  // While saving the controls ignore input but keep focus (a disabled control would drop it, e.g. Enter in "Every").
+  const saving = save.isPending;
+  const edit = (patch: Partial<Draft>) => {
+    if (saving) return;
+    setDraft((d) => {
+      const next = { ...d, ...patch };
+      // "days" has no count to choose; going back to minutes or hours starts from 1 rather than a stale number.
+      if (patch.unit && patch.unit !== d.unit && (patch.unit === "days" || d.unit === "days")) next.amount = "1";
+      return next;
+    });
+    setSaved(false);
+    setFailure(null);
   };
 
-  const chip =
-    "px-3 py-1.5 rounded-full text-sm border transition-all duration-200";
-  const active = "bg-blue-600 text-white border-blue-500";
-  const inactive =
-    "bg-[var(--card)] border-[var(--border)] hover:bg-blue-500/10";
+  const problems = check(draft);
+  const showAmountError = tried ? problems.amountError : undefined;
+  const showTimeError = tried ? problems.timeError : undefined;
 
-  const renderSteps = () => {
-    let steps: any[] = [];
-
-    if (uiMode === "minutes") steps = minuteSteps;
-    if (uiMode === "hours") steps = hourSteps;
-    if (uiMode === "days") steps = daySteps;
-
-    return steps.map((item) => {
-      const isActive =
-        (uiMode === "minutes" &&
-          unit === "minutes" &&
-          value === item) ||
-        (uiMode === "hours" &&
-          unit === "hours" &&
-          value === item) ||
-        (uiMode === "days" &&
-          dailyInterval === item);
-
-      return (
-        <button
-          key={item}
-          onClick={() => handleClick(item)}
-          className={`${chip} ${isActive ? active : inactive}`}
-        >
-          {typeof item === "number"
-            ? uiMode === "minutes"
-              ? item
-              : uiMode === "hours"
-              ? `${item}h`
-              : `${item}d`
-            : item}
-        </button>
-      );
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setTried(true);
+    setFailure(null);
+    if (!problems.update) return;
+    save.mutate(problems.update, {
+      onSuccess: () => setSaved(true),
+      onError: (err) => {
+        const status = apiStatus(err);
+        if (status === 404) return onGone?.();
+        if (status === 400) return setFailure(apiMessage(err) ?? "The server did not accept this schedule.");
+        if (status === 0) return setFailure("Could not reach Shiori. Check your connection and save again.");
+        setFailure("Could not save the schedule. Try again.");
+      },
     });
   };
 
+  const off = !draft.enabled;
+  const daily = draft.unit === "days";
+
   return (
-    <div className="space-y-5">
-      {/* MODE */}
-      <div className="flex gap-2">
-        <button
-          onClick={() => setMode("interval")}
-          className={`px-4 py-1.5 rounded-lg text-sm ${
-            mode === "interval"
-              ? "bg-blue-600 text-white"
-              : "bg-[var(--card)] border border-[var(--border)]"
-          }`}
-        >
-          Interval
-        </button>
-
-        <button
-          onClick={() => setMode("daily")}
-          className={`px-4 py-1.5 rounded-lg text-sm ${
-            mode === "daily"
-              ? "bg-blue-600 text-white"
-              : "bg-[var(--card)] border border-[var(--border)]"
-          }`}
-        >
-          Daily
-        </button>
-      </div>
-
-      {/* STEPS */}
-      <div className="flex items-center flex-wrap gap-2">
-        {renderSteps()}
-
-        <span className="text-sm text-[var(--muted)] ml-2">
-          {mode === "daily"
-            ? "days"
-            : unit === "hours"
-            ? "hours"
-            : "minutes"}
-        </span>
-      </div>
-
-      {/* DAILY TIME */}
-      {mode === "daily" && (
-        <div className="space-y-3">
-          <p className="text-sm text-[var(--muted)]">Run at</p>
-
-          <div className="flex gap-2 overflow-x-auto">
-            {timePresets.map((t) => {
-              const isActive = time === t;
-
-              return (
-                <button
-                  key={t}
-                  onClick={() => {
-                    if (isActive) setOpen(true);
-                    else setTime(t);
-                  }}
-                  className={`px-4 py-2 rounded-full text-sm border flex items-center gap-2 ${
-                    isActive
-                      ? "bg-blue-600 text-white border-blue-600"
-                      : "bg-[var(--card)] border-[var(--border)] hover:bg-blue-500/10"
-                  }`}
-                >
-                  {formatTime(t)}
-                  {isActive && <span>⏱</span>}
-                </button>
-              );
-            })}
-          </div>
-
-          <TimePicker
-            open={open}
-            onClose={() => setOpen(false)}
-            time={time}
-            setTime={setTime}
+    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+      <fieldset className="flex min-w-0 flex-col gap-4 border-0 p-0">
+        <label className="flex min-h-11 cursor-pointer items-center gap-3 text-base text-ink md:min-h-9">
+          <input
+            type="checkbox"
+            checked={draft.enabled}
+            aria-disabled={saving || undefined}
+            onChange={(e) => edit({ enabled: e.target.checked })}
+            className="size-[18px] shrink-0 accent-[var(--accent)]"
           />
+          Process this mailbox automatically
+        </label>
+
+        <div className="flex flex-wrap items-start gap-x-3 gap-y-4">
+          <div className="flex w-28 flex-col gap-1.5">
+            <label htmlFor={`${uid}-amount`} className="text-base font-medium text-ink">
+              Every
+            </label>
+            <Input
+              id={`${uid}-amount`}
+              inputMode="numeric"
+              autoComplete="off"
+              value={daily ? "1" : draft.amount}
+              disabled={off || daily}
+              readOnly={saving}
+              aria-invalid={showAmountError ? true : undefined}
+              aria-describedby={showAmountError ? `${uid}-amount-error` : daily ? `${uid}-daily-hint` : undefined}
+              onChange={(e) => edit({ amount: e.target.value })}
+            />
+          </div>
+          <div className="flex w-32 flex-col gap-1.5">
+            <label htmlFor={`${uid}-unit`} className="text-base font-medium text-ink">
+              Unit
+            </label>
+            <Select id={`${uid}-unit`} value={draft.unit} disabled={off} aria-disabled={saving || undefined} onChange={(e) => edit({ unit: e.target.value as Unit })}>
+              <option value="minutes">minutes</option>
+              <option value="hours">hours</option>
+              <option value="days">day</option>
+            </Select>
+          </div>
+          {daily && (
+            <div className="flex w-48 flex-col gap-1.5">
+              <label htmlFor={`${uid}-time`} className="text-base font-medium text-ink">
+                Run at (IST, UTC+05:30)
+              </label>
+              <Input
+                id={`${uid}-time`}
+                type="time"
+                value={draft.time}
+                disabled={off}
+                readOnly={saving}
+                aria-invalid={showTimeError ? true : undefined}
+                aria-describedby={showTimeError ? `${uid}-time-error` : undefined}
+                onChange={(e) => edit({ time: e.target.value })}
+              />
+            </div>
+          )}
         </div>
-      )}
-    </div>
+        {daily && (
+          <p id={`${uid}-daily-hint`} className="-mt-2 text-sm text-muted">
+            {DAILY_HINT} The time is India Standard Time (UTC+05:30), not your local time.
+          </p>
+        )}
+        {/* Errors sit under the whole row, so they get the full width instead of the width of one field. */}
+        {showAmountError && (
+          <p id={`${uid}-amount-error`} className="-mt-2 text-sm text-danger">
+            {showAmountError}
+          </p>
+        )}
+        {showTimeError && (
+          <p id={`${uid}-time-error`} className="-mt-2 text-sm text-danger">
+            {showTimeError}
+          </p>
+        )}
+      </fieldset>
+
+      {failure && <Notice tone="danger" title="Schedule not saved">{failure}</Notice>}
+
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="submit" size="sm" loading={save.isPending}>
+          {save.isPending ? "Saving schedule" : "Save schedule"}
+        </Button>
+        <p role="status" className="inline-flex items-center gap-1.5 text-sm text-ok">
+          {saved && (
+            <>
+              <Check size={16} strokeWidth={1.75} aria-hidden="true" />
+              Schedule saved
+            </>
+          )}
+        </p>
+      </div>
+    </form>
   );
+};
+
+interface Props {
+  connectionId: string;
+  /** Called when the server says this mailbox is gone (404), so the list can drop it. */
+  onGone?: () => void;
+}
+
+/** The schedule of one mailbox: loads GET /schedule/:connectionId, saves with PUT, and says plainly when it is saved. */
+const Scheduler = ({ connectionId, onGone }: Props) => {
+  const { data, isPending, isError, refetch, error } = useConnectionSchedule(connectionId);
+
+  if (isPending) {
+    return (
+      <div role="status" aria-label="Loading schedule">
+        <Skeleton className="h-24" />
+      </div>
+    );
+  }
+  if (isError) {
+    return apiStatus(error) === 404 ? (
+      <Notice
+        tone="warn"
+        title="This mailbox is no longer connected"
+        action={
+          <Button size="sm" variant="secondary" onClick={() => onGone?.()}>
+            Reload list
+          </Button>
+        }
+      >
+        Reload the list to see what is left.
+      </Notice>
+    ) : (
+      <Notice
+        tone="danger"
+        title="Could not load the schedule"
+        action={
+          <Button size="sm" variant="secondary" onClick={() => void refetch()}>
+            Load schedule again
+          </Button>
+        }
+      >
+        Check your connection and try again.
+      </Notice>
+    );
+  }
+  return <ScheduleForm connectionId={connectionId} schedule={data} onGone={onGone} />;
 };
 
 export default Scheduler;

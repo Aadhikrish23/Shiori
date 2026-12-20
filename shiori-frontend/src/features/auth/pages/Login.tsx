@@ -1,172 +1,175 @@
-import { FcGoogle } from "react-icons/fc";
-import { motion } from "framer-motion";
-import { useState, useEffect } from "react";
+import { useId, useState } from "react";
+import type { FormEvent } from "react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import Button from "../../../shared/ui/components/Button";
+import { Input } from "../../../shared/ui/components/Field";
+import Notice from "../../../shared/ui/components/Notice";
+import AuthLayout from "../../../shared/ui/layout/AuthLayout";
+import AuthField from "../components/AuthField";
+import CheckEmail from "../components/CheckEmail";
+import FormMessage from "../components/FormMessage";
+import GoogleButton from "../components/GoogleButton";
+import OrDivider from "../components/OrDivider";
+import PasswordInput from "../components/PasswordInput";
+import { toAuthFailure } from "../authErrors";
+import { returnTarget } from "../authRedirect";
+import { useAuth } from "../hooks/useAuth";
+
+type Field = "email" | "password";
 
 const Login = () => {
-  const [loading, setLoading] = useState(false);
-  const [mouse, setMouse] = useState({ x: 0, y: 0 });
+  const { login } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [params] = useSearchParams();
+  const ids = useId();
 
-  const handleLogin = () => {
-    setLoading(true);
-    window.location.href = `${import.meta.env.VITE_API_BASE_URL}/auth/google`;
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<{ message: string; field?: Field }>();
+  const [waitingForLink, setWaitingForLink] = useState(false);
+
+  const emailId = `${ids}-email`;
+  const passwordId = `${ids}-password`;
+  const messageId = `${ids}-message`;
+
+  const focusField = (form: HTMLFormElement, name: Field) =>
+    (form.elements.namedItem(name) as HTMLInputElement | null)?.focus();
+
+  const fail = (form: HTMLFormElement, message: string, field?: Field) => {
+    setError({ message, field });
+    if (field) focusField(form, field);
   };
 
-  // 🎯 Cursor tracking glow
-  useEffect(() => {
-    const move = (e: MouseEvent) => {
-      setMouse({ x: e.clientX, y: e.clientY });
-    };
-    window.addEventListener("mousemove", move);
-    return () => window.removeEventListener("mousemove", move);
-  }, []);
+  // Editing the field an error points at (or any field, for an error that is not about one) clears it.
+  const clearErrorOn = (name: Field) =>
+    setError((current) => (current && (!current.field || current.field === name) ? undefined : current));
 
-  return (
-    <div className="h-screen flex bg-black relative overflow-hidden">
+  const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const address = email.trim();
+    if (!address) return fail(form, "Enter your email address.", "email");
+    if (!password) return fail(form, "Enter your password.", "password");
 
-      {/* 🌈 ANIMATED GRADIENT */}
-      <div className="absolute inset-0 animate-gradient bg-[linear-gradient(120deg,#0f172a,#1e293b,#0f172a)] opacity-90" />
+    setError(undefined);
+    setSubmitting(true);
+    try {
+      await login(address, password);
+      setPassword("");
+      navigate(returnTarget(location.state), { replace: true });
+    } catch (err) {
+      const failure = toAuthFailure(err);
+      if (failure.kind === "unverified") {
+        setWaitingForLink(true);
+      } else if (failure.kind === "invalid") {
+        // One message for a wrong password and an unknown email. Keep the email, clear the password, retype.
+        setPassword("");
+        fail(form, failure.message, "password");
+      } else {
+        fail(form, failure.message);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
-      {/* ✨ CURSOR GLOW */}
-      <div
-        className="pointer-events-none absolute w-100 h-100 rounded-full blur-[120px] bg-blue-500/20 transition-all duration-0!"
-        style={{
-          left: mouse.x - 200,
-          top: mouse.y - 200,
-        }}
-      />
-
-      {/* 🌌 FLOATING PARTICLES */}
-      <Particles />
-
-      {/* LEFT SIDE */}
-      <motion.div
-        initial={{ opacity: 0, x: -60 }}
-        animate={{ opacity: 1, x: 0 }}
-        transition={{ duration: 0.7 }}
-        className="hidden md:flex w-[60%] flex-col justify-center px-24 z-10"
-      >
-        <h1 className="text-6xl font-bold text-white tracking-tight">
-          Shiori
-        </h1>
-
-        <p className="mt-6 text-lg text-gray-400 max-w-md leading-relaxed">
-          Your inbox, finally under control.
-        </p>
-
-        <div className="mt-14 space-y-8">
-          <Feature title="AI that understands context">
-            Not just filters — actual intelligence.
-          </Feature>
-
-          <Feature title="Zero effort automation">
-            It learns. It adapts. It improves.
-          </Feature>
-
-          <Feature title="Designed for clarity">
-            Clean, fast, distraction-free workflow.
-          </Feature>
-        </div>
-      </motion.div>
-
-      {/* RIGHT SIDE */}
-      <div className="w-full md:w-[40%] flex items-center justify-center z-10 p-6">
-        
-        <motion.div
-          initial={{ opacity: 0, scale: 0.9, y: 30 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          transition={{ duration: 0.5 }}
-          className="
-            w-full max-w-md
-            relative
-            p-8 rounded-2xl
-            bg-white/5
-            border border-white/10
-            backdrop-blur-2xl
-            shadow-[0_30px_100px_rgba(0,0,0,0.8)]
-          "
-        >
-          {/* 💡 neon edge glow */}
-          <div className="absolute inset-0 rounded-2xl border border-blue-500/20 blur-sm pointer-events-none" />
-
-          <h2 className="text-2xl font-semibold text-white">
-            Welcome back
-          </h2>
-
-          <p className="text-sm text-gray-400 mt-1">
-            Sign in to continue
-          </p>
-
-          {/* 🔥 SUPER BUTTON */}
-          <motion.button
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.96 }}
-            onClick={handleLogin}
-            disabled={loading}
-            className="
-              mt-6 w-full flex items-center justify-center gap-3 
-              rounded-lg py-3 
-              bg-white text-black
-              font-medium
-              relative overflow-hidden
-              transition-all duration-300
-              hover:shadow-[0_0_30px_rgba(59,130,246,0.6)]
-              disabled:opacity-60
-            "
-          >
-            {/* ⚡ pulse effect */}
-            <span className="absolute inset-0 bg-blue-500/10 animate-pulse opacity-0 hover:opacity-100" />
-
-            <FcGoogle size={20} />
-            {loading ? "Redirecting..." : "Continue with Google"}
-          </motion.button>
-
-          <p className="text-xs text-gray-500 mt-6 text-center">
-            By continuing, you agree to our terms and privacy policy.
-          </p>
-        </motion.div>
-
-      </div>
-    </div>
-  );
-};
-
-/* ✨ PARTICLES COMPONENT */
-const Particles = () => {
-  const particles = Array.from({ length: 25 });
-
-  return (
-    <>
-      {particles.map((_, i) => (
-        <motion.div
-          key={i}
-          className="absolute w-1 h-1 bg-white/20 rounded-full"
-          initial={{
-            x: Math.random() * window.innerWidth,
-            y: Math.random() * window.innerHeight,
-            opacity: 0,
-          }}
-          animate={{
-            y: [null, Math.random() * window.innerHeight],
-            opacity: [0, 1, 0],
-          }}
-          transition={{
-            duration: 6 + Math.random() * 5,
-            repeat: Infinity,
+  if (waitingForLink) {
+    return (
+      <AuthLayout title="Check your email">
+        <CheckEmail
+          email={email.trim().toLowerCase()}
+          password={password}
+          backLabel="Back to sign in"
+          onBack={() => {
+            setPassword("");
+            setWaitingForLink(false);
           }}
         />
-      ))}
-    </>
+      </AuthLayout>
+    );
+  }
+
+  const verified = params.get("verified");
+  const fromGoogleError = params.get("error") === "google";
+
+  return (
+    <AuthLayout
+      title="Sign in to Shiori"
+      footer={
+        <>
+          New to Shiori?{" "}
+          <Link to="/auth/register" className="font-medium text-accent underline underline-offset-4">
+            Create an account
+          </Link>
+        </>
+      }
+    >
+      {verified === "1" && (
+        <Notice tone="ok" className="mb-5">
+          Your email is confirmed. Sign in to continue.
+        </Notice>
+      )}
+      {verified === "0" && (
+        <Notice tone="warn" className="mb-5">
+          That confirmation link is invalid or has expired.{" "}
+          <Link to="/auth/register" className="font-medium text-accent underline underline-offset-4">
+            Create your account again to get a new link.
+          </Link>
+        </Notice>
+      )}
+      {fromGoogleError && (
+        <Notice tone="danger" className="mb-5">
+          Google sign in did not finish. Try again, or sign in with your email and password.
+        </Notice>
+      )}
+
+      <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+        <AuthField label="Email" htmlFor={emailId}>
+          <Input
+            id={emailId}
+            name="email"
+            type="email"
+            autoComplete="email"
+            inputMode="email"
+            autoCapitalize="none"
+            spellCheck={false}
+            value={email}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              clearErrorOn("email");
+            }}
+            aria-invalid={error?.field === "email" || undefined}
+            aria-describedby={error?.field === "email" ? messageId : undefined}
+          />
+        </AuthField>
+        <AuthField label="Password" htmlFor={passwordId}>
+          <PasswordInput
+            id={passwordId}
+            name="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              clearErrorOn("password");
+            }}
+            aria-invalid={error?.field === "password" || undefined}
+            aria-describedby={error?.field === "password" ? messageId : undefined}
+          />
+        </AuthField>
+        <div className="-mt-2">
+          <FormMessage id={messageId} message={error?.message} />
+          <Button type="submit" className="mt-2 w-full" loading={submitting}>
+            {submitting ? "Signing in" : "Sign in"}
+          </Button>
+        </div>
+      </form>
+
+      <OrDivider />
+      <GoogleButton disabled={submitting} />
+    </AuthLayout>
   );
 };
-
-/* 🔹 FEATURE BLOCK */
-const Feature = ({ title, children }: any) => (
-  <div>
-    <h3 className="text-lg font-medium text-white">{title}</h3>
-    <p className="text-sm text-gray-400 mt-1 max-w-sm">
-      {children}
-    </p>
-  </div>
-);
 
 export default Login;

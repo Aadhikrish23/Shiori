@@ -20,4 +20,22 @@ export default defineConfig([
       globals: globals.browser,
     },
   },
+  {
+    // Specs must import test/expect from the helper fixture, which fails any test on console errors and failed requests.
+    files: ['e2e/**/*.spec.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@playwright/test',
+              importNames: ['test', 'expect'],
+              message: "Import { test, expect } from './helpers/mockApi' so the consoleErrors fixture runs.",
+            },
+          ],
+        },
+      ],
+    },
+  },
 ])
