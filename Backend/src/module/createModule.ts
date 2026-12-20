@@ -12,6 +12,8 @@ import { setEmailQueue } from "../queue/emailQueue";
 import { setPublisher } from "../queue/publish";
 import { RunJobsQueue } from "../queue/runJobsQueue";
 import { registerJobs } from "../jobs/registerJobs";
+import { Budget } from "./budget";
+import { buildTools } from "./tools";
 
 // Shiori as a Hina module. Everything it needs comes from `ctx` (config, logger, database, identity, jobs, clock); it
 // reads no environment, opens no connection of its own beyond the pool the host hands out, and starts no server, worker
@@ -20,6 +22,7 @@ import { registerJobs } from "../jobs/registerJobs";
 // Binds process-wide seams (database, runtime, queue); onShutdown unbinds every one of them.
 export const createModule: CreateModule = async (ctx: ModuleContext): Promise<HinaModule> => {
   const settings = settingsFrom(ctx.config);
+  const budget = new Budget();
   const pool = ctx.db.createPool(pg.Pool);
   const client = new PrismaClient({ adapter: new PrismaPg(pool, { schema: ctx.db.schema }) });
 
@@ -27,6 +30,7 @@ export const createModule: CreateModule = async (ctx: ModuleContext): Promise<Hi
     await client.$disconnect().catch(() => {});
     // On a normal shutdown the host ends the pools it handed out. A module that never got that far ends its own.
     if (endPool && !pool.ended) await pool.end().catch(() => {});
+    budget.reset();
     unbindDb();
     unbindRuntime();
     setEmailQueue(null);
@@ -49,8 +53,7 @@ export const createModule: CreateModule = async (ctx: ModuleContext): Promise<Hi
 
   return {
     router,
-    // Filled by the tool task; the manifest declares none yet.
-    tools: {},
+    tools: buildTools({ budget }),
     async health() {
       try {
         await client.$queryRawUnsafe("select 1");

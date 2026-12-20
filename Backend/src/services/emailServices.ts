@@ -34,7 +34,12 @@ const oneOf = <T extends string>(name: string, v: unknown, allowed: readonly T[]
   return given as T;
 };
 
-export const getEmailList = async (accountId: string, query: Record<string, unknown>) => {
+// `options.text` is not read from the request query: only code that validated it (the search tool) passes it.
+export const getEmailList = async (
+  accountId: string,
+  query: Record<string, unknown>,
+  options: { text?: string } = {},
+) => {
   const connections = await resolveOwnedConnections(accountId, query.connectionIds);
 
   const type = oneOf("type", query.type, Object.values(EmailType));
@@ -47,6 +52,7 @@ export const getEmailList = async (accountId: string, query: Record<string, unkn
     action,
     type,
     label: text(query.label),
+    text: options.text,
     isArchived: query.isArchived === "true",
     isImportant: query.isImportant === "true",
     page,

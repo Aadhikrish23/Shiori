@@ -375,6 +375,7 @@ const TABLE: Entry[] = [
     cases: () => [
       [() => msgRepo.list([A.connA, A.connB], filters), (r) => assert.deepEqual(r, { emails: [], total: 0 })],
       [() => msgRepo.list([A.connA], { ...filters, label: "work", isArchived: true, isImportant: true }), (r) => assert.deepEqual(r, { emails: [], total: 0 })],
+      [() => msgRepo.list([A.connA, A.connB], { ...filters, text: A.subject }), (r) => assert.deepEqual(r, { emails: [], total: 0 })],
       // Mixed: B's own connection next to A's. Only B's message comes back.
       [
         () => msgRepo.list([B.connA, A.connA, A.connB], filters),
@@ -389,9 +390,31 @@ const TABLE: Entry[] = [
   { repo: "processedMessageRepo", fn: "count", cases: () => [[() => msgRepo.count([A.connA, A.connB]), isCountZero]] },
   { repo: "processedMessageRepo", fn: "findByMessage", cases: () => [[() => msgRepo.findByMessage(A.connA, "m1"), isNull]] },
   { repo: "processedMessageRepo", fn: "setAction", cases: () => [[() => msgRepo.setAction(A.connA, "m1", "needs_action") as Promise<unknown>, isZero]] },
+  { repo: "processedMessageRepo", fn: "setCategory", cases: () => [[() => msgRepo.setCategory(A.connA, "m1", "evil") as Promise<unknown>, isZero]] },
   { repo: "processedMessageRepo", fn: "setImportant", cases: () => [[() => msgRepo.setImportant(A.connA, "m1", true) as Promise<unknown>, isZero]] },
   { repo: "processedMessageRepo", fn: "setUnarchived", cases: () => [[() => msgRepo.setUnarchived(A.connA, "m2") as Promise<unknown>, isZero]] },
   { repo: "processedMessageRepo", fn: "saveArchived", cases: () => [[() => msgRepo.saveArchived(A.connA, "m9", ["INBOX"]), throwsOwnerNotFound]] },
+  {
+    repo: "processedMessageRepo",
+    fn: "countFlags",
+    // A has one archived message and one starred one on these connections; B counts none of them.
+    cases: () => [[() => msgRepo.countFlags([A.connA, A.connB]), (r) => assert.deepEqual(r, { needsAction: 0, archived: 0, important: 0 })]],
+  },
+  {
+    repo: "processedMessageRepo",
+    fn: "seedIfMissing",
+    cases: () => [
+      // A's connection is not visible to B: nothing is created, nothing of A's is touched.
+      [
+        () => msgRepo.seedIfMissing(A.connA, "m1", { subject: "evil", from: "evil", snippet: "evil", category: "evil", type: "primary", action: "noise" }),
+        throwsOwnerNotFound,
+      ],
+      [
+        () => msgRepo.seedIfMissing(A.connA, "fresh", { subject: "evil", from: "evil", snippet: "evil", category: "evil", type: "primary", action: "noise" }),
+        throwsOwnerNotFound,
+      ],
+    ],
+  },
   { repo: "processedMessageRepo", fn: "findUnarchivedNoise", cases: () => [[() => msgRepo.findUnarchivedNoise([A.connA, A.connB]), isEmpty]] },
   { repo: "processedMessageRepo", fn: "markNoiseArchived", cases: () => [[() => msgRepo.markNoiseArchived([A.connA, A.connB]) as Promise<unknown>, isZero]] },
 
@@ -410,6 +433,16 @@ const TABLE: Entry[] = [
       // B's own connection still saves (and updates on a repeat)
       [() => replyDraftRepo.save(B.workspaceId, B.connA, "own", draft), (r) => assert.equal((r as { workspaceId: string }).workspaceId, B.workspaceId)],
       [() => replyDraftRepo.save(B.workspaceId, B.connA, "own", { providerDraftId: "again", openUrl: null }), (r) => assert.equal((r as { providerDraftId: string }).providerDraftId, "again")],
+    ],
+  },
+
+  {
+    repo: "replyDraftRepo",
+    fn: "remove",
+    cases: () => [
+      // A's row, by its message and by its draft id: nothing is deleted (the row stays, which the snapshot proves).
+      [() => replyDraftRepo.remove(A.connA, "m1", A.draftId) as Promise<unknown>, isZero],
+      [() => replyDraftRepo.remove(A.connA, "m1", "any-draft") as Promise<unknown>, isZero],
     ],
   },
 
@@ -581,6 +614,15 @@ const TABLE: Entry[] = [
       // A's mailbox for A's account, then a fresh mailbox for A's account: B cannot attach anything to A's account.
       [() => connectionRepo.createGmail(A.accountId, tokens(A.addressA)), throwsOwnerNotFound],
       [() => connectionRepo.createGmail(A.accountId, tokens(`fresh-${randomUUID()}@rls.test`)), throwsOwnerNotFound],
+    ],
+  },
+  {
+    repo: "connectionRepo",
+    fn: "ensureFixed",
+    cases: () => [
+      // A's account (and A's address on it): B cannot see the account, so nothing is read or created.
+      [() => connectionRepo.ensureFixed(A.accountId, { ...tokens("conformance-probe@invalid"), providerAccountId: "probe:evil" }), throwsOwnerNotFound],
+      [() => connectionRepo.ensureFixed(A.accountId, tokens(A.addressA)), throwsOwnerNotFound],
     ],
   },
   { repo: "connectionRepo", fn: "updateTokens", cases: () => [[() => connectionRepo.updateTokens(A.connA, "evil", "evil") as Promise<unknown>, throwsNotFound]] },

@@ -22,6 +22,15 @@ import { FakeProvider, cleanupAccounts, makeAccount, makeConnection, makeLabel, 
 import { rebindBootstrap } from "./helpers/bootstrap";
 import { testContext } from "./helpers/ctx";
 
+const TOOL_NAMES = [
+  "shiori.apply_label",
+  "shiori.archive_message",
+  "shiori.create_draft",
+  "shiori.list_inbox_summary",
+  "shiori.search_messages",
+  "shiori.suggest_reply",
+];
+
 // createModule over the dev database with a context built from explicit values: no Redis, no BullMQ, no timers.
 const run = newRun("cm");
 const accounts: string[] = [];
@@ -52,7 +61,8 @@ test("createModule: returns router, tools, health, onShutdown and binds db, runt
   const m = await up();
   try {
     assert.equal(typeof m.mod.router, "function");
-    assert.deepEqual(m.mod.tools, {});
+    // B9 fills the tools in (this line said {} until then); tools.test.ts pins the exact names and behaviour.
+    assert.deepEqual(Object.keys(m.mod.tools).sort(), TOOL_NAMES);
     assert.equal(typeof m.mod.health, "function");
     assert.equal(typeof m.mod.onShutdown, "function");
 

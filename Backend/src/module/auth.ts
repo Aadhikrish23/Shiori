@@ -4,6 +4,7 @@ import type { Account } from "../repositories/accountRepo";
 import { isUuid } from "../types/ids";
 import type { AuthRequest } from "../types/express";
 import { ProblemError, type AuthInfo } from "./contract";
+import { seedProbe } from "./probe";
 
 export type GetAuth = (req: unknown) => AuthInfo;
 
@@ -14,7 +15,10 @@ export async function ensureAccount(auth: AuthInfo): Promise<Account> {
     throw new ProblemError(401, "unauthenticated", "The request carries no valid identity.");
   }
   try {
-    return await accountRepo.ensure(auth.userId, auth.workspaceId);
+    const account = await accountRepo.ensure(auth.userId, auth.workspaceId);
+    // Does nothing unless the conformance probe setting is on.
+    await seedProbe(account);
+    return account;
   } catch (e) {
     if (e instanceof accountRepo.AccountWorkspaceMismatch) {
       throw new ProblemError(403, "workspace_mismatch", "This account belongs to another workspace.");

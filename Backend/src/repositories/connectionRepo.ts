@@ -103,6 +103,28 @@ export const createGmail = async (
   }
 };
 
+// The account's connection at a fixed address, created when missing (and only then). Unlike `createGmail` it has no
+// cross-account duplicate rule: the conformance probe seeds one per account, with a provider account id of its own.
+// Only the workspace of the account is ever written (a foreign account is not visible, so it is OwnerNotFound).
+export const ensureFixed = async (
+  accountId: string,
+  data: { address: string; providerAccountId: string; accessToken: string; refreshToken: string },
+): Promise<Connection> => {
+  const workspaceId = await workspaceOfAccount(accountId);
+  const find = () => prisma.connection.findFirst({ where: { accountId, address: data.address } });
+  const existing = await find();
+  if (existing) return existing;
+  try {
+    return await prisma.connection.create({ data: { workspaceId, accountId, provider: "gmail", ...data } });
+  } catch (e) {
+    // A concurrent call created it between our read and our write.
+    if (!isUniqueViolation(e)) throw e;
+    const created = await find();
+    if (created) return created;
+    throw e;
+  }
+};
+
 export const updateTokens = (id: string, accessToken: string, refreshToken?: string) =>
   prisma.connection.update({
     where: { id },

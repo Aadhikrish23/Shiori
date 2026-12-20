@@ -1,5 +1,6 @@
 import { google, gmail_v1 } from "googleapis";
 import { log, runtime } from "../../module/runtime";
+import { FakeMailbox, isProbeConnection } from "../../module/probe";
 import * as connectionRepo from "../../repositories/connectionRepo";
 import { decrypt, encrypt } from "../../utils/crypto";
 import { errorFields } from "../../utils/logFields";
@@ -23,6 +24,8 @@ export async function providerFor(
   const connection = await connectionRepo.findById(connectionId);
   if (!connection) throw new Error("Connection not found");
   if (connection.status === "needs_reconnect") throw new ReconnectRequired();
+  // Only when the conformance probe setting is on, and only for the probe's own address.
+  if (isProbeConnection(connection)) return new FakeMailbox();
 
   const settings = runtime().settings;
   const oAuth2Client = new google.auth.OAuth2(
