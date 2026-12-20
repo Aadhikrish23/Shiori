@@ -371,7 +371,12 @@ class ProviderParameterTests(unittest.IsolatedAsyncioTestCase):
         usage = mock.Mock(prompt_tokens=1, completion_tokens=2, total_tokens=3)
         response = mock.Mock(usage=usage, choices=[mock.Mock(message=mock.Mock(content="ok"))])
         create = mock.AsyncMock(return_value=response)
+        # The reply path goes through client.with_options(...); the classifier path calls the client directly.
+        scoped = mock.Mock()
+        scoped.chat.completions.create = create
+        self.with_options = mock.Mock(return_value=scoped)
         with mock.patch.object(openai_provider.client.chat.completions, "create", create), \
+                mock.patch.object(openai_provider.client, "with_options", self.with_options), \
                 mock.patch.object(openai_provider, "append_report") as report:
             result = await openai_provider.generate("PROMPT", **gen_kwargs)
         self.assertEqual(result, "ok")
@@ -380,7 +385,10 @@ class ProviderParameterTests(unittest.IsolatedAsyncioTestCase):
     async def test_openai_reply_settings(self):
         kwargs, report = await self._openai_kwargs(system="SYS", max_tokens=1200)
         self.assertEqual(kwargs["max_completion_tokens"], 1200)
-        self.assertEqual(kwargs["timeout"], 40)
+        # No SDK retries and an SDK timeout clearly below the 40 s wait_for, so wait_for stays the outer cap.
+        self.with_options.assert_called_once_with(max_retries=0, timeout=35)
+        self.assertLess(35, reply_service.REPLY_TIMEOUT_SECONDS)
+        self.assertNotIn("timeout", kwargs)
         self.assertNotIn("temperature", kwargs)
         self.assertNotIn("max_tokens", kwargs)
         self.assertEqual(kwargs["messages"][0], {"role": "system", "content": "SYS"})
@@ -394,6 +402,7 @@ class ProviderParameterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             set(kwargs), {"model", "messages"}
         )
+        self.with_options.assert_not_called()  # the classifier keeps the client defaults, retries included
         self.assertEqual(kwargs["messages"][0]["content"], "You are a strict email classifier. Return only JSON.")
 
     async def test_ollama_reply_settings(self):
@@ -440,6 +449,57 @@ class ProviderParameterTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("system", body)
         self.assertEqual(body["options"], {"temperature": 0.2, "num_predict": 100})
         self.assertEqual(post.call_args.kwargs["timeout"], 30)
+
+
+class ReplyPathRetryTests(unittest.IsolatedAsyncioTestCase):
+    """The real OpenAI SDK against a fake transport that times out: the reply path must call once."""
+
+    def _client(self, requests_seen):
+        import httpx
+        from openai import AsyncOpenAI
+
+        def handler(request):
+            requests_seen.append(request)
+            raise httpx.ReadTimeout("timed out", request=request)
+
+        return AsyncOpenAI(
+            api_key="test-not-a-real-key",
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        )
+
+    async def test_openai_reply_timeout_makes_one_call_and_is_504(self):
+        seen = []
+        with mock.patch.object(openai_provider, "client", self._client(seen)), \
+                mock.patch.object(openai_provider, "append_report"), \
+                mock.patch.object(model_service.settings, "AI_PROVIDER", "openai"):
+            with self.assertRaises(HTTPException) as ctx:
+                await asyncio.wait_for(
+                    reply_service.suggest_reply(ReplyRequest(email=make_email()), call=model_service.call_model),
+                    10,
+                )
+        self.assertEqual(ctx.exception.status_code, 504)
+        self.assertEqual(len(seen), 1, "no SDK retry on the reply path")
+        self.assertEqual(seen[0].extensions["timeout"]["read"], 35)
+
+    async def test_openai_classifier_path_keeps_its_retries(self):
+        seen = []
+        with mock.patch.object(openai_provider, "client", self._client(seen)), \
+                mock.patch.object(openai_provider, "append_report"), \
+                mock.patch("openai._base_client.anyio.sleep", new=mock.AsyncMock()):
+            with self.assertRaises(Exception):
+                await openai_provider.generate("PROMPT")
+        self.assertEqual(len(seen), 3, "the classifier still uses the SDK default of 2 retries")
+
+    async def test_ollama_reply_timeout_posts_once_and_is_504(self):
+        import requests
+        post = mock.Mock(side_effect=requests.exceptions.ReadTimeout("x"))
+        with mock.patch.object(ollama_provider.requests, "post", post), \
+                mock.patch.object(model_service.settings, "AI_PROVIDER", "ollama"), \
+                mock.patch.object(model_service.settings, "OLLAMA_MODEL_FAST", "m"):
+            with self.assertRaises(HTTPException) as ctx:
+                await reply_service.suggest_reply(ReplyRequest(email=make_email()), call=model_service.call_model)
+        self.assertEqual(ctx.exception.status_code, 504)
+        self.assertEqual(post.call_count, 1)
 
 
 class CallModelTests(unittest.IsolatedAsyncioTestCase):
