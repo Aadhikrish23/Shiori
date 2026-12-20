@@ -13,7 +13,16 @@ export class DbNotBound extends Error {
 
 let current: { prisma: ShioriPrisma; schema: string } | null = null;
 
+// Letters, digits and underscore, not starting with a digit. The name is always double-quoted in SQL, and an existing
+// standalone .env may use capitals, so this is wider than lowercase only.
+const SCHEMA_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const assertSchemaName = (schema: string): void => {
+  if (typeof schema !== "string" || !SCHEMA_NAME.test(schema)) throw new Error("invalid schema name");
+};
+
+// Fails at startup (not at the first raw query) when the schema name is unsafe.
 export function bindDb(db: { prisma: ShioriPrisma; schema: string }): void {
+  assertSchemaName(db.schema);
   current = db;
 }
 
@@ -41,6 +50,6 @@ export const prisma: ShioriPrisma = new Proxy({} as ShioriPrisma, {
 // Raw SQL gets no search_path from the adapter, so callers name the schema explicitly.
 export function schemaName(): string {
   const { schema } = bound();
-  if (!/^[a-z][a-z0-9_]*$/.test(schema)) throw new Error("invalid schema name");
+  assertSchemaName(schema);
   return schema;
 }

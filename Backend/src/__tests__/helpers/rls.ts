@@ -4,6 +4,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
+import { test } from "node:test";
 import path from "node:path";
 import pg from "pg";
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -16,6 +17,15 @@ export const rlsAvailable = (): boolean => !!process.env.SHIORI_RLS_ADMIN_URL;
 
 export const rlsSkipReason =
   "SHIORI_RLS_ADMIN_URL is not set: row-level security needs a real Postgres with a superuser (not Prisma dev), so these tests are skipped";
+
+// In CI the RLS suites must run: a missing SHIORI_RLS_ADMIN_URL there is a failure, not a quiet skip. Call once per suite file.
+export function failInCiWithoutRls(suite: string): void {
+  if (process.env.CI && !rlsAvailable()) {
+    test(`${suite}: SHIORI_RLS_ADMIN_URL must be set in CI (the RLS suites may not be skipped)`, () => {
+      throw new Error(rlsSkipReason);
+    });
+  }
+}
 
 const migrationsDir = path.join(__dirname, "..", "..", "..", "prisma", "migrations");
 
@@ -180,7 +190,7 @@ export async function createScratch(): Promise<Scratch> {
     await admin.query(`grant usage, select on all sequences in schema ${q(schema)} to ${q(role)}`);
 
     const url = new URL(adminUrl);
-    // Session timezone pinned to UTC, like the standalone client.
+    // The harness pins the session timezone to UTC so timestamps compare the same on any machine.
     const WorkspacePool = workspacePoolClass(pg.Pool);
     rolePool = new WorkspacePool({
       host: url.hostname,

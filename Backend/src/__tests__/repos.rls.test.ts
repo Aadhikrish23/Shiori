@@ -9,14 +9,17 @@ import * as msgRepo from "../repositories/processedMessageRepo";
 import * as replyDraftRepo from "../repositories/replyDraftRepo";
 import * as tagRepo from "../repositories/tagLibraryRepo";
 import * as workspaceRepo from "../repositories/workspace";
-import { createScratch, rlsAvailable, rlsSkipReason, type Scratch } from "./helpers/rls";
+import { createScratch, failInCiWithoutRls, rlsAvailable, rlsSkipReason, type Scratch } from "./helpers/rls";
 
 // A sweep of every exported function of the eight repositories, run as workspace B with ids, emails and tokens that
 // belong to workspace A, against a real Postgres with forced row-level security (the Hina host's setup).
 // Each function must come back with nothing of A's (null, [], false, {count:0}, zeros, or an error), and A's rows must
-// be exactly as they were afterwards. Needs SHIORI_RLS_ADMIN_URL (see rls.test.ts); skipped without it.
+// be exactly as they were afterwards. Needs SHIORI_RLS_ADMIN_URL (see rls.test.ts); skipped without it (failed when CI is set).
+// The sweep proves row-level security plus the foreign-key-borrowing class; the application-level userId/accountId filters
+// are covered by the existing standalone tests, which run with RLS off.
 const skip = rlsAvailable() ? false : rlsSkipReason;
 if (skip) console.log(`# repos.rls tests skipped: ${skip}`);
+failInCiWithoutRls("repos.rls");
 
 const WS_A = randomUUID();
 const WS_B = randomUUID();
@@ -552,7 +555,8 @@ after(async () => {
   if (s) await s.dispose();
 });
 
-test("rls sweep: the table of functions covers every export", { skip }, () => {
+// Needs no database: runs everywhere, so a new export without a table entry fails locally too.
+test("rls sweep: the table of functions covers every export", () => {
   const inTable = new Set(TABLE.map((e) => `${e.repo}.${e.fn}`));
   assert.equal(inTable.size, TABLE.length, "a function is listed twice");
   const exported = new Set<string>();

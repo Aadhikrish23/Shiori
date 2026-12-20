@@ -37,10 +37,19 @@ test("importing app does not touch the database or throw", () => {
   }
 });
 
-test("schemaName rejects an unsafe name", () => {
-  bindDb({ prisma: bound.prisma, schema: 'x"; drop' });
+test("bindDb rejects an unsafe schema name at bind time, and keeps the previous binding", () => {
+  for (const schema of ['x"; drop', "has space", "semi;colon", 'quo"te', "1starts_with_digit", "", "dash-ed"]) {
+    assert.throws(() => bindDb({ prisma: bound.prisma, schema }), /invalid schema name/, JSON.stringify(schema));
+    assert.equal(schemaName(), bound.schema, "a refused bind leaves the old binding in place");
+  }
+});
+
+test("schema names with capitals or a leading underscore are accepted (the old standalone rule)", () => {
   try {
-    assert.throws(() => schemaName(), /schema/i);
+    for (const schema of ["Shiori", "_shiori", "shiori_2"]) {
+      bindDb({ prisma: bound.prisma, schema });
+      assert.equal(schemaName(), schema);
+    }
   } finally {
     rebind();
   }
@@ -137,4 +146,32 @@ test("withoutBatching: findUnique really runs as findFirst (a non-unique where i
   const row = await prisma.account.findUnique({ where });
   assert.equal(row?.id, account.id);
   await assert.rejects(singleton.account.findUnique({ where }));
+});
+
+test("withoutBatching: findUnique refuses what plain Prisma refuses instead of returning the first row", async () => {
+  await seed("undef"); // the table has rows, so a widened lookup would return one
+  const bad = (where: unknown) => where as { id: string };
+  await assert.rejects(prisma.account.findUnique({ where: bad({ id: undefined }) }), /where\.id is undefined/);
+  await assert.rejects(prisma.account.findUniqueOrThrow({ where: bad({ id: undefined }) }), /where\.id is undefined/);
+  await assert.rejects(prisma.account.findUnique({ where: bad({}) }), /at least one unique field/);
+  await assert.rejects(prisma.account.findUnique(bad(undefined) as never), /at least one unique field/);
+  await assert.rejects(
+    prisma.processedMessage.findUnique({
+      where: { connectionId_externalId: { connectionId: "00000000-0000-4000-8000-000000000000", externalId: undefined as unknown as string } },
+    }),
+    /where\.connectionId_externalId\.externalId is undefined/,
+  );
+  // The message names a key, never a value or a row.
+  await assert.rejects(prisma.account.findUnique({ where: bad({ id: undefined }) }), (e: Error) => !/[0-9a-f]{8}-/.test(e.message));
+});
+
+test("withoutBatching: normal lookups are unchanged by the guard", async () => {
+  const { account, conn } = await seed("normal");
+  assert.equal((await prisma.account.findUnique({ where: { id: account.id } }))?.id, account.id);
+  assert.equal((await prisma.connection.findUniqueOrThrow({ where: { id: conn.id } })).id, conn.id);
+  assert.equal(
+    (await prisma.connection.findUnique({ where: { workspaceId_provider_providerAccountId: { workspaceId: conn.workspaceId, provider: "gmail", providerAccountId: conn.providerAccountId } } }))?.id,
+    conn.id,
+  );
+  assert.equal(await prisma.account.findUnique({ where: { id: "00000000-0000-4000-8000-000000000000" } }), null);
 });

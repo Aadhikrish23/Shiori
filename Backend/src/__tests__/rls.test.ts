@@ -5,13 +5,14 @@ import { prisma } from "../module/db";
 import * as connectionRepo from "../repositories/connectionRepo";
 import * as msgRepo from "../repositories/processedMessageRepo";
 import * as tagRepo from "../repositories/tagLibraryRepo";
-import { createScratch, rlsAvailable, rlsSkipReason, migrationNames, type Scratch } from "./helpers/rls";
+import { createScratch, failInCiWithoutRls, rlsAvailable, rlsSkipReason, migrationNames, type Scratch } from "./helpers/rls";
 
 // Row-level security as the Hina host sets it up: a scratch schema, a restricted role and a pool that sets the
 // workspace on every checkout. Needs SHIORI_RLS_ADMIN_URL (a Postgres superuser URL); skipped without it.
 // Never point it at Prisma dev (PGlite has no roles). Each run creates its own schema and role and drops both.
 const skip = rlsAvailable() ? false : rlsSkipReason;
 if (skip) console.log(`# rls tests skipped: ${skip}`);
+failInCiWithoutRls("rls");
 
 const WS_A = randomUUID();
 const WS_B = randomUUID();
