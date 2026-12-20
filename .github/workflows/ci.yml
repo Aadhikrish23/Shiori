@@ -44,6 +44,9 @@ jobs:
           cache-dependency-path: Backend/package-lock.json
       - run: npm ci
       - run: npx prisma generate
+      # The schema named in DATABASE_URL (?schema=shiori) must exist before the migrations run.
+      - run: >-
+          node -e "const { Client } = require('pg'); const c = new Client({ connectionString: process.env.DATABASE_URL.split('?')[0] }); c.connect().then(() => c.query('create schema if not exists shiori')).then(() => c.end()).catch((e) => { console.error(e.message); process.exit(1); })"
       - run: npx prisma migrate deploy
       - run: npm run typecheck
       # Redis is not needed: the queue, worker and pub/sub are injected as fakes in tests.
@@ -62,8 +65,5 @@ jobs:
           cache: npm
           cache-dependency-path: shiori-frontend/package-lock.json
       - run: npm ci
-      # Lint was already red before this work (37 errors). It is reported but does not block until
-      # the touched files are clean; remove continue-on-error once the whole project passes.
       - run: npm run lint
-        continue-on-error: true
       - run: npm run build
