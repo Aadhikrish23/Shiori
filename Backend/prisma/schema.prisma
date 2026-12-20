@@ -145,8 +145,9 @@ model Connection {
   labels      LabelConnection[]
   replyDrafts ReplyDraft[]
 
-  // One mailbox can belong to one account only (the DB index spans workspaces on purpose).
-  @@unique([provider, providerAccountId])
+  // Unique per workspace; the standalone cross-account rule is enforced by `createGmail`'s lookup, which sees every row
+  // when row-level security is off.
+  @@unique([workspaceId, provider, providerAccountId])
   @@index([workspaceId, accountId])
   @@index([scheduleEnabled])
   @@map("connections")

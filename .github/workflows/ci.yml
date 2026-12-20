@@ -23,6 +23,8 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/shiori_ci?schema=shiori
+      # Row-level-security tests: a superuser URL; each run makes and drops its own schema and role.
+      SHIORI_RLS_ADMIN_URL: postgres://postgres:postgres@localhost:5432/shiori_ci
       CRYPTO_SECRET: 0123456789abcdef0123456789abcdef
       SESSION_SECRET: ci-session-secret
       GOOGLE_CLIENT_ID: ci-client-id

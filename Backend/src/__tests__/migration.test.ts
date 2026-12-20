@@ -30,7 +30,7 @@ after(async () => {
   await client.end();
 });
 
-test("migration: new tables exist, old user_id is gone, provider account is unique", async () => {
+test("migration: new tables exist, old user_id is gone, provider account is unique per workspace", async () => {
   const tables = await client.query(
     `select table_name from information_schema.tables where table_schema = $1`,
     [devSchema],
@@ -67,9 +67,9 @@ test("migration: new tables exist, old user_id is gone, provider account is uniq
     [devSchema],
   );
   const unique = idx.rows.find(
-    (r) => /UNIQUE/i.test(r.indexdef) && /provider, provider_account_id/.test(r.indexdef),
+    (r) => /UNIQUE/i.test(r.indexdef) && /workspace_id, provider, provider_account_id/.test(r.indexdef),
   );
-  assert.ok(unique, "connections has a unique index on (provider, provider_account_id)");
+  assert.ok(unique, "connections has a unique index on (workspace_id, provider, provider_account_id)");
 });
 
 test("migration: data section moves one profile into account + identity + connection", async () => {
@@ -202,6 +202,38 @@ test("migration: data section moves one profile into account + identity + connec
           where table_schema = current_schema() and table_name = 'verification_tokens'`,
       );
       assert.ok(tokenCols.some((r) => r.column_name === "pending_password_hash"));
+
+      // The per-workspace unique migration: old-shape rows survive and the index now starts with workspace_id.
+      const uniqueSql = readMigration("_connection_unique_per_workspace");
+      const uniqueIndexes = async () =>
+        (
+          await one(
+            `select indexname, indexdef from pg_indexes
+              where schemaname = current_schema() and tablename = 'connections' and indexdef ilike '%unique%'`,
+          )
+        ).filter((r) => /provider_account_id/.test(r.indexdef));
+      assert.equal((await uniqueIndexes()).length, 1);
+      assert.ok(!/workspace_id/.test((await uniqueIndexes())[0].indexdef), "before: the index spans workspaces");
+      await c.query(uniqueSql);
+      const after = await uniqueIndexes();
+      assert.equal(after.length, 1, "exactly one unique index on the provider account");
+      assert.match(after[0].indexdef, /workspace_id, provider, provider_account_id/);
+      assert.equal((await one(`select count(*)::int as n from connections`))[0].n, 1, "seeded connection survives");
+      assert.equal((await one(`select address from connections`))[0].address, "old@gmail.com");
+      assert.equal((await one(`select count(*)::int as n from processed_messages`))[0].n, 2);
+      // The same address now fits in a second workspace, and not twice in the first.
+      const otherWs = "33333333-3333-4333-8333-333333333333";
+      const insertConn = (ws: string, account: string) =>
+        c.query(
+          `insert into connections (id, workspace_id, account_id, provider, address, provider_account_id, access_token, refresh_token)
+           values (gen_random_uuid(), $1, $2, 'gmail', 'old@gmail.com', 'old@gmail.com', 'a', 'r')`,
+          [ws, account],
+        );
+      await c.query(`insert into accounts (id, workspace_id) values ('44444444-4444-4444-8444-444444444444', $1)`, [otherWs]);
+      await insertConn(otherWs, "44444444-4444-4444-8444-444444444444");
+      await assert.rejects(insertConn(otherWs, "44444444-4444-4444-8444-444444444444"), /unique|duplicate/i);
+      await c.query(uniqueSql); // twice is a no-op
+      assert.equal((await uniqueIndexes()).length, 1);
     } finally {
       await c.end();
     }

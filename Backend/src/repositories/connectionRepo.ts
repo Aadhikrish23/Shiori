@@ -6,7 +6,9 @@ import { workspaceOfAccount } from "./workspace";
 
 export type { Connection };
 
-// One mailbox belongs to one account only.
+// One mailbox belongs to one account only. The database index is per workspace (inside Hina each workspace may connect
+// the same address); the rule across accounts in standalone Shiori is the lookup in `createGmail`, which sees every row
+// when row-level security is off.
 export class AlreadyConnected extends Error {
   constructor() {
     super("This mailbox is already connected");
@@ -35,18 +37,22 @@ export const findById = (id: string): Promise<Connection | null> =>
 // Exact lower() comparison on purpose: Prisma's `mode: "insensitive"` can compile to ILIKE, where `_` and `%`
 // in an address would act as wildcards and cause false matches.
 // Raw SQL gets no search_path from the adapter, so the schema is named explicitly (the bound schema, per call).
+// `db` is the bound client, or the transaction `createGmail` holds its lock in.
+type Db = Pick<typeof prisma, "$queryRaw" | "connection">;
+
 export const findByProviderAccount = async (
   provider: Provider,
   providerAccountId: string,
+  db: Db = prisma,
 ): Promise<Connection | null> => {
   const connectionsTable = Prisma.raw(`"${schemaName()}"."connections"`);
   const providerType = Prisma.raw(`"${schemaName()}"."Provider"`);
-  const rows = await prisma.$queryRaw<{ id: string }[]>`
+  const rows = await db.$queryRaw<{ id: string }[]>`
     SELECT id::text AS id FROM ${connectionsTable}
     WHERE provider = ${provider}::${providerType}
       AND lower(provider_account_id) = lower(${providerAccountId.trim()})
     LIMIT 1`;
-  return rows.length ? findById(rows[0].id) : null;
+  return rows.length ? db.connection.findUnique({ where: { id: rows[0].id } }) : null;
 };
 
 export const createGmail = async (
@@ -61,24 +67,36 @@ export const createGmail = async (
   const address = data.address.trim().toLowerCase();
   const providerAccountId = data.providerAccountId.trim().toLowerCase();
 
-  // Any account, including this one, counts as a duplicate.
-  if (await findByProviderAccount("gmail", providerAccountId)) throw new AlreadyConnected();
-
-  const workspaceId = await workspaceOfAccount(accountId);
+  // Read before the transaction (it must not need a second connection while this one is held); a missing account is
+  // reported after the duplicate check, as before.
+  const workspace = await workspaceOfAccount(accountId).then(
+    (id) => ({ id }),
+    (error: unknown) => ({ error }),
+  );
   try {
-    return await prisma.connection.create({
-      data: {
-        workspaceId,
-        accountId,
-        provider: "gmail",
-        address,
-        providerAccountId,
-        accessToken: data.accessToken,
-        refreshToken: data.refreshToken,
-      },
+    // The database index is per workspace, so it no longer refuses two accounts connecting one mailbox at the same
+    // moment in standalone Shiori. A transaction-scoped advisory lock on the address makes the lookup and the insert
+    // one step: a concurrent connect waits, then sees the row. (Inside Hina the lookup only sees its own workspace.)
+    return await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`shiori.connection:gmail:${providerAccountId}`}, 0))`;
+      // Any account, including this one, counts as a duplicate.
+      if (await findByProviderAccount("gmail", providerAccountId, tx)) throw new AlreadyConnected();
+      if ("error" in workspace) throw workspace.error;
+      return tx.connection.create({
+        data: {
+          workspaceId: workspace.id,
+          accountId,
+          provider: "gmail",
+          address,
+          providerAccountId,
+          accessToken: data.accessToken,
+          refreshToken: data.refreshToken,
+        },
+      });
     });
   } catch (e) {
-    // A concurrent connect won the race between the check above and the insert.
+    // Another instance of the app won the race despite the lock, or this workspace already has the address.
+    if (e instanceof AlreadyConnected) throw e;
     if (isUniqueViolation(e)) throw new AlreadyConnected();
     throw e;
   }
