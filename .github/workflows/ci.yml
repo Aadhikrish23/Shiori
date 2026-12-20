@@ -67,3 +67,19 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
+
+  ai-service:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: AI-Services
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      # The pinned pip and setuptools lines in requirements.txt install fine on 3.11 (pip downgrades itself).
+      - run: pip install -r requirements.txt
+      # No real key is needed (the tests set a dummy OPENAI_API_KEY themselves) and no model or network is called: the tests use fakes. -I ignores PYTHON* env vars
+      # and the user site; the tests add AI-Services to sys.path themselves.
+      - run: python -I -m unittest discover -s tests

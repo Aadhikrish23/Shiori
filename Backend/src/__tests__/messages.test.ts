@@ -35,6 +35,7 @@ const FOREIGN_ID = "11111111-2222-4333-8444-555555555555";
 // A mailbox that remembers labels per message, so archive then unarchive can be checked end to end.
 class StubProvider implements MailProvider {
   readonly provider = "gmail" as const;
+  readonly capabilities = { canDraft: false };
   calls: string[] = [];
   total = 0;
   labels = new Map<string, string[]>();

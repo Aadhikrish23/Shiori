@@ -50,7 +50,11 @@ export async function providerFor(
     }
   });
 
-  return new GmailProvider(makeGmail(oAuth2Client), async () => {
-    await connectionRepo.markNeedsReconnect(connectionId);
-  });
+  return new GmailProvider(
+    makeGmail(oAuth2Client),
+    async () => {
+      await connectionRepo.markNeedsReconnect(connectionId);
+    },
+    connection.address,
+  );
 }

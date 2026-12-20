@@ -179,6 +179,34 @@ message came from.
   full-page capture of a fixed layer is not evidence of anything. The phone project runs at `deviceScaleFactor: 1`, because
   with 2 Chrome lays a sandboxed message frame out at half its size and any capture of the drawer looks clipped.
 
+## Reply suggestion (message drawer)
+
+"Reply" is an h3 section at the bottom of the message drawer, below the message body (read first, answer second), divided
+from it by a 1 px `--border` rule, not a card. Under the heading one quiet line (max 62ch) says nothing is sent and what
+leaves the browser: "Nothing is sent. The message text goes to the reply assistant when you press the button, and Shiori
+keeps no copy."
+
+- **Asking.** The Tone select (Neutral, Friendly, Formal, Brief) and one button share a row (stacked, full width, on phones).
+  The button is primary until there is a suggestion; then "Suggest again" is secondary and "Save as draft in Gmail" takes the
+  accent. While the assistant writes, the same button shows its own spinner and the label "Writing a reply", with a
+  secondary "Cancel" beside it; the spinner is the only thing that moves and it stops under reduced motion.
+- **The text.** A plain `<textarea dir="auto">` (never HTML, never linkified), labelled "Suggested reply (edit it before you
+  use it)", with the `Textarea` rules of Field (border-strong, one focus ring, 10rem minimum, vertical resize). A hint under
+  it names `[placeholders]` while any remain. Copy comes before Save so reading order equals Tab order; after a save the
+  button reads "Update draft" with one line saying it replaces the saved draft, including edits made in Gmail.
+- **Notices** (the shared `Notice`, inline, never a modal): failures are chosen by kind and step, never from the server's
+  text, and are `urgent` (Try again and Dismiss, or Reconnect in Settings); "Replace your edits with a new suggestion?"
+  with Replace (secondary) and Keep my edits (ghost); "Discard your edits?" ("These edits are not saved anywhere yet.") with
+  Discard and Keep editing when Esc, the scrim or X would drop typed edits (Esc or the scrim again means Keep editing, and
+  focus returns to the text); "Draft saved in Gmail. Nothing was sent." as an `ok` Notice with "Open draft in Gmail" as its
+  action, plus "The saved draft differs from the text above." when the text was edited after the save. Questions land on a
+  safe default (Keep my edits, Keep editing).
+- **Status** goes to one always-present polite live region ("Writing a reply", "Reply ready", "Copied", "Draft saved"), not
+  to a progress feed. Focus moves to the text when a suggestion arrives (only if the person has not already moved on), back
+  to the generate button on Cancel and on Dismiss.
+- No new motion, no emoji, no send action anywhere; every target is 44 px on phones. e2e/reply.spec.ts, a11y.spec.ts and
+  motion.spec.ts cover the states in both themes and under reduced motion.
+
 ## Ban list
 
 Gradient orbs and ambient blurred blobs; cursor glow or any pointer-following effect; particle fields; glassmorphism and
@@ -191,6 +219,6 @@ headings; a modal where an inline notice will do.
 ## Components (shared/ui)
 
 Button (primary, secondary, ghost, danger, danger-outline and danger-quiet for a destructive action that is offered but not the next step; sm/md; loading), DismissButton, Card/Panel (+ title slot), Badge (neutral, accent, ok, warn,
-danger), Field (label, hint, error, `aria-describedby`) and Input/Select, ConnectionChip, EmptyState, Dialog (portal,
+danger), Field (label, hint, error, `aria-describedby`) and Input/Select/Textarea (the same border and focus rules; the textarea is at least 10rem tall and resizes vertically only), ConnectionChip, EmptyState, Dialog (portal,
 focus trap, Esc, `aria-modal`, returns focus), Spinner and Skeleton, Notice (inline) and Toast. Layout: AppShell with skip
 link, Sidebar (rail), top bar, drawer under 768 px, theme toggle (Sun/Moon, `aria-label` states the action).

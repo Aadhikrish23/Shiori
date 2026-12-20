@@ -5,8 +5,21 @@ export type ProviderMessage = {
   snippet: string;
 };
 
+// What a provider can do beyond reading and filing. Every provider states it, so callers never guess.
+export type ProviderCapabilities = { canDraft: boolean };
+
+// What `saveReplyDraft` reports: ids and a link only, never the text.
+export type SavedReplyDraft = {
+  draftId: string;
+  openUrl: string | null;
+  to: string;
+  /** true when an existing draft was updated, false when a new one was created. */
+  updated: boolean;
+};
+
 export interface MailProvider {
   readonly provider: "gmail";
+  readonly capabilities: ProviderCapabilities;
   fetchMessages(range: { start: Date; end: Date }): AsyncGenerator<ProviderMessage[]>;
   countMessages(): Promise<number>;
   getMessage(externalId: string): Promise<{
@@ -23,6 +36,16 @@ export interface MailProvider {
   unarchive(externalId: string, labelIds: string[]): Promise<void>;
   star(externalId: string): Promise<void>;
   unstar(externalId: string): Promise<void>;
+  /**
+   * Saves `draft.body` as a plain-text reply to the message, in the same mailbox and thread. Updates
+   * `existingDraftId` when it still exists, otherwise creates one. Never sends. Only providers with
+   * `capabilities.canDraft` implement it.
+   */
+  saveReplyDraft?(
+    externalId: string,
+    draft: { body: string },
+    existingDraftId?: string,
+  ): Promise<SavedReplyDraft>;
 }
 
 // Thrown when the mailbox says the message does not exist (deleted there, or a wrong id).
@@ -38,5 +61,21 @@ export class ReconnectRequired extends Error {
   constructor() {
     super("Reconnect required");
     this.name = "ReconnectRequired";
+  }
+}
+
+// Thrown when the provider has no way to save a reply draft (capabilities.canDraft is false).
+export class DraftNotSupported extends Error {
+  constructor() {
+    super("This mailbox cannot save reply drafts");
+    this.name = "DraftNotSupported";
+  }
+}
+
+// Thrown when the original message has no usable address to reply to.
+export class NoReplyAddress extends Error {
+  constructor() {
+    super("No address to reply to");
+    this.name = "NoReplyAddress";
   }
 }

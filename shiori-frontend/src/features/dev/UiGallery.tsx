@@ -6,7 +6,7 @@ import Card from "../../shared/ui/components/Card";
 import ConnectionChip from "../../shared/ui/components/ConnectionChip";
 import Dialog from "../../shared/ui/components/Dialog";
 import EmptyState from "../../shared/ui/components/EmptyState";
-import Field, { Input, Select } from "../../shared/ui/components/Field";
+import Field, { Input, Select, Textarea } from "../../shared/ui/components/Field";
 import Notice from "../../shared/ui/components/Notice";
 import Panel from "../../shared/ui/components/Panel";
 import SectionHeader from "../../shared/ui/components/SectionHeader";
@@ -73,6 +73,9 @@ const UiGallery = () => {
                   <option value="all">All mailboxes</option>
                   <option value="a">asha@example.com</option>
                 </Select>
+              </Field>
+              <Field label="Reply text" hint="Several lines; edit it before you use it.">
+                <Textarea defaultValue={"Thanks for the note.\n\nBest regards,"} />
               </Field>
             </div>
           </Panel>

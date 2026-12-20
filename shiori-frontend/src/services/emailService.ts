@@ -46,6 +46,10 @@ export interface EmailDetail {
   from: string;
   body: string;
   snippet: string;
+  /** Whether this mailbox's provider can save a reply as a draft. */
+  canDraft: boolean;
+  /** The draft already saved for this message, if any (so "Draft saved" survives closing the drawer). */
+  replyDraft: { savedIn: string; savedAt: string; openUrl: string | null } | null;
 }
 
 export interface Stats {
