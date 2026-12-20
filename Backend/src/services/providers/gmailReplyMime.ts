@@ -1,4 +1,4 @@
-import { isValidAddress } from "../../utils/replyText";
+import { flattenHeaderText, isValidAddress } from "../../utils/replyText";
 import { NoReplyAddress } from "./types";
 
 // Gmail's private detail: the RFC 2822 text of a plain reply draft. Pure; no I/O.
@@ -15,7 +15,7 @@ export const isValidMessageId = (id: string) => MESSAGE_ID.test(id) && /^[\x21-\
 
 // Printable ASCII goes out as is; anything else becomes encoded words cut on code-point boundaries.
 export function encodeSubject(subject: string): string {
-  const flat = subject.replace(/[\r\n\0]+/g, " ");
+  const flat = flattenHeaderText(subject);
   if (/^[\x20-\x7E]*$/.test(flat)) return flat;
 
   const words: string[] = [];

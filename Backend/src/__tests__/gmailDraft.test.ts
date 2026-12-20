@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { gmail_v1 } from "googleapis";
 import { GmailProvider } from "../services/providers/gmailProvider";
 import { buildReplyMime, encodeSubject } from "../services/providers/gmailReplyMime";
-import { extractAddress, replySubject } from "../utils/replyText";
+import { extractAddress, isValidAddress, replySubject } from "../utils/replyText";
 import {
   DraftNotSupported,
   MessageNotFound,
@@ -434,7 +434,7 @@ test("401/invalid_grant on the metadata call or on create becomes ReconnectRequi
     ["create", { createError: Object.assign(new Error("invalid_grant"), { response: { data: { error: "invalid_grant" } } }) }],
     ["update", { updateError: Object.assign(new Error("x"), { code: 401 }) }],
   ] as const) {
-    const { gmail, calls } = makeFake(err);
+    const { gmail } = makeFake(err);
     let marked = 0;
     const provider = new GmailProvider(gmail, () => {
       marked++;
@@ -445,7 +445,6 @@ test("401/invalid_grant on the metadata call or on create becomes ReconnectRequi
       where,
     );
     assert.equal(marked, 1, where);
-    void calls;
   }
 });
 
@@ -458,4 +457,189 @@ test("404 on the metadata call becomes MessageNotFound", async () => {
 test("DraftNotSupported and NoReplyAddress are distinct named errors", () => {
   assert.equal(new DraftNotSupported().name, "DraftNotSupported");
   assert.equal(new NoReplyAddress().name, "NoReplyAddress");
+});
+
+// Like decodeWords but keeps the spaces of plain ASCII values (whitespace between two encoded words is dropped).
+const decodeValue = (value: string) =>
+  value
+    .replace(/(=\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=)\s+(?==\?UTF-8\?B\?)/g, "$1")
+    .replace(/=\?UTF-8\?B\?([A-Za-z0-9+/=]+)\?=/g, (_m, b64: string) => Buffer.from(b64, "base64").toString("utf-8"));
+
+// ---------- review minors: addresses ----------
+
+test("extractAddress: strict address pattern", () => {
+  for (const bad of [
+    "a@x..test",
+    ".a@x.test",
+    "a.@x.test",
+    "a..b@x.test",
+    "a@.x.test",
+    "a@x.test.",
+    "a@x.test..",
+    "a:b@x.test",
+    "a\\b@x.test",
+    "a@x:y.test",
+    "a@x.te\\st",
+  ]) {
+    assert.equal(extractAddress(bad), null, bad);
+    assert.equal(isValidAddress(bad), false, bad);
+  }
+  for (const good of ["a.b@x.test", "a+tag@sub.x.test", "first_last-1@x-y.test", "a@x.test"]) {
+    assert.equal(extractAddress(good), good, good);
+  }
+});
+
+test("extractAddress: a quoted address-like display name is never the address", () => {
+  assert.equal(extractAddress('"a@evil.test" <b@x.test>'), "b@x.test");
+  assert.equal(extractAddress('"a@evil.test"<b@x.test>'), "b@x.test");
+  assert.equal(extractAddress('"a@evil.test"'), null);
+});
+
+test("extractAddress: a list gives the first valid entry", () => {
+  assert.equal(extractAddress("<a@x.test>, <b@y.test>"), "a@x.test");
+  assert.equal(extractAddress("not an address, b@y.test"), "b@y.test");
+  assert.equal(extractAddress("A <a@x..test>, B <b@y.test>"), "b@y.test");
+});
+
+test("extractAddress: group syntax is rejected", () => {
+  assert.equal(extractAddress("undisclosed-recipients:;"), null);
+  assert.equal(extractAddress("Team: a@x.test, b@y.test;"), null);
+  assert.equal(extractAddress("Team: <a@x.test>;"), null);
+  assert.equal(extractAddress("Team: <a@x.test>, <b@y.test>;"), null);
+  assert.equal(extractAddress("a@x.test, Team: b@y.test;"), "a@x.test", "entries before the group still count");
+  assert.equal(extractAddress('"Team: x" <a@x.test>'), "a@x.test", "a colon inside quotes is not a group");
+});
+
+test("extractAddress: comments are stripped first and the last <angle> group wins", () => {
+  assert.equal(extractAddress("Name (x <e@evil.test>) <real@x.test>"), "real@x.test");
+  assert.equal(extractAddress("Bob <e@evil.test> <real@x.test>"), "real@x.test");
+  assert.equal(extractAddress("(comment) real@x.test"), "real@x.test");
+  assert.equal(extractAddress("real@x.test (a comment, with a comma)"), "real@x.test");
+  assert.equal(extractAddress("(a (nested <e@evil.test>) b) <real@x.test>"), "real@x.test");
+  assert.equal(extractAddress("(esc \\) <e@evil.test>) <real@x.test>"), "real@x.test", "escaped paren stays in the comment");
+  assert.equal(extractAddress('"Name (" <real@x.test>'), "real@x.test", "a paren inside quotes starts no comment");
+  assert.equal(extractAddress('"Name )" <real@x.test> (c)'), "real@x.test");
+  assert.equal(extractAddress("Name (unterminated <e@evil.test>"), null, "an unbalanced comment swallows the rest");
+  assert.equal(extractAddress("a(c)b@x.test"), null, "a comment is a separator, never glued");
+});
+
+test("extractAddress: escaped quotes stay inside the quoted name", () => {
+  assert.equal(extractAddress('"He said \\"<e@evil.test>\\"" <real@x.test>'), "real@x.test");
+  assert.equal(extractAddress('"back\\\\slash" <real@x.test>'), "real@x.test", "an escaped backslash does not escape the closing quote");
+  assert.equal(extractAddress('"unterminated <real@x.test>'), null, "an unterminated quote is malformed");
+  assert.equal(extractAddress('"a\\"@evil.test <real@x.test>'), null, "the quote never closes");
+});
+
+// ---------- review minors: line separators and NUL ----------
+
+const SEPARATORS: [string, string][] = [
+  ["U+2028", "\u2028"],
+  ["U+2029", "\u2029"],
+  ["U+0085", "\u0085"],
+  ["NUL", "\0"],
+];
+
+for (const [name, ch] of SEPARATORS) {
+  test(`${name} in From, Reply-To, Subject, Message-ID and References never reaches the output`, async () => {
+    const { gmail, calls } = makeFake({
+      headers: [
+        h("From", `Sen${ch}der <sender@x.test>`),
+        h("Reply-To", `ok@x.test${ch}Bcc: e@x.test`),
+        h("Subject", `Hi${ch}Bcc: z@x.test`),
+        h("Message-ID", `<a@b${ch}X: y>`),
+        h("References", `<r1@x.test> <r2${ch}@x.test> <r3@x.test${ch}X: y>`),
+      ],
+    });
+    const out = await new GmailProvider(gmail).saveReplyDraft!("m1", { body: "b" });
+    assert.equal(out.to, "sender@x.test", "the injected Reply-To is no address; From is used");
+    const d = sentRaw(calls);
+    assert.ok(!d.text.includes(ch), "raw message");
+    assert.ok(!decodeValue(d.headers.get("subject")!).includes(ch), "decoded subject");
+    assert.equal(decodeValue(d.headers.get("subject")!), "Re: Hi Bcc: z@x.test");
+    assert.ok(!d.text.includes("evil"), "no injected address");
+    assert.equal(d.headers.has("in-reply-to"), false, "bad Message-ID dropped");
+    assert.equal(d.headers.has("references"), false, "no usable Message-ID, so no References either");
+    assert.deepEqual(d.names, ["To", "Subject", "MIME-Version", "Content-Type", "Content-Transfer-Encoding"]);
+  });
+
+  test(`${name} in replySubject, encodeSubject and buildReplyMime is a space`, () => {
+    assert.equal(replySubject(`a${ch}b`), "Re: a b");
+    assert.equal(decodeValue(encodeSubject(`a${ch}b`)), "a b");
+    const raw = buildReplyMime({ to: "a@x.test", subject: `a${ch}b`, body: "x" });
+    assert.ok(!raw.includes(ch));
+    assert.ok(!decodeValue(raw.split("\r\n")[1].replace(/^Subject: /, "")).includes(ch));
+  });
+}
+
+test("encodeSubject and buildReplyMime called directly with CR/LF in the subject add no header lines", () => {
+  const evil = "Hi\r\nBcc: z@x.test\nX-Evil: 1\rmore";
+  assert.equal(encodeSubject(evil), "Hi Bcc: z@x.test X-Evil: 1 more");
+  const raw = buildReplyMime({ to: "a@x.test", subject: evil, body: "b" });
+  const headerBlock = raw.slice(0, raw.indexOf("\r\n\r\n"));
+  assert.deepEqual(
+    headerBlock.split("\r\n").map((l) => l.split(":")[0]),
+    ["To", "Subject", "MIME-Version", "Content-Type", "Content-Transfer-Encoding"],
+  );
+  const uni = buildReplyMime({ to: "a@x.test", subject: `${evil} \u3042`, body: "b" });
+  const uniBlock = uni.slice(0, uni.indexOf("\r\n\r\n"));
+  for (const line of uniBlock.split("\r\n")) assert.ok(/^[\x20-\x7E]*$/.test(line), line);
+  assert.ok(!/\r\n(Bcc|X-Evil):/i.test(uniBlock));
+});
+
+// ---------- review minors: folding and the subject cap ----------
+
+test("References folds so every physical line is at most 78 columns (raw output, 10 ids)", () => {
+  const ids = Array.from({ length: 10 }, (_, i) => `<ref-${i}-${"k".repeat(24)}@mail.example.test>`);
+  const raw = buildReplyMime({ to: "a@x.test", subject: "s", body: "b", references: ids });
+  const headerBlock = raw.slice(0, raw.indexOf("\r\n\r\n"));
+  const lines = headerBlock.split("\r\n");
+  const start = lines.findIndex((l) => l.startsWith("References:"));
+  assert.ok(start >= 0);
+  const refLines: string[] = [lines[start]];
+  for (let i = start + 1; i < lines.length && /^[ \t]/.test(lines[i]); i++) refLines.push(lines[i]);
+  assert.ok(refLines.length > 1, "folded onto several lines");
+  for (const l of lines) assert.ok(l.length <= 78, `${l.length}: ${l}`);
+  assert.equal(refLines.join("").replace(/^References:/, "").replace(/\s+/g, "").split(">").filter(Boolean).length, 10);
+  assert.equal(refLines.join(" ").replace(/^References:\s*/, "").replace(/\s+/g, " "), ids.join(" "));
+});
+
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+test("subject cap cuts by code point: an emoji at the boundary is kept whole or dropped, never split", async () => {
+  // "Re: " is 4 code points, so 296 x leaves room for exactly 0 more; 295 x then an emoji ends on point 300.
+  const exact = replySubject("x".repeat(295) + "\u{1F389}");
+  assert.equal(Array.from(exact).length, 300);
+  assert.ok(exact.endsWith("\u{1F389}"));
+  assert.ok(!LONE_SURROGATE.test(exact));
+
+  // One more x pushes the emoji past the cap: it is dropped whole.
+  const over = replySubject("x".repeat(296) + "\u{1F389}");
+  assert.equal(Array.from(over).length, 300);
+  assert.ok(!LONE_SURROGATE.test(over));
+  assert.ok(!over.includes("\u{1F389}"));
+
+  const many = replySubject("\u{1F389}".repeat(400));
+  assert.equal(Array.from(many).length, 300);
+  assert.ok(!LONE_SURROGATE.test(many));
+
+  // End to end: the draft subject decodes back to the same text with no replacement character.
+  const { gmail, calls } = makeFake({ headers: [h("From", "p@x.test"), h("Subject", "x".repeat(295) + "\u{1F389}\u{1F389}")] });
+  await new GmailProvider(gmail).saveReplyDraft!("m1", { body: "b" });
+  const decoded = decodeValue(sentRaw(calls).headers.get("subject")!);
+  assert.ok(!decoded.includes("\uFFFD"));
+  assert.equal(Array.from(decoded).length, 300);
+});
+
+test("References ids with a line breaker or NUL inside are dropped, valid ones stay", async () => {
+  const { gmail, calls } = makeFake({
+    headers: [
+      h("From", "p@x.test"),
+      h("Message-ID", "<me@x.test>"),
+      h("References", "<r1@x.test> <r2\u2028@x.test> <r3\u0085@x.test> <r4\0@x.test> <r5\u2029@x.test> <r6@x.test>"),
+    ],
+  });
+  await new GmailProvider(gmail).saveReplyDraft!("m1", { body: "b" });
+  const d = sentRaw(calls);
+  assert.equal(d.headers.get("references"), "<r1@x.test> <r6@x.test> <me@x.test>");
+  assert.ok(!/[\u2028\u2029\u0085\0]/.test(d.text));
 });
