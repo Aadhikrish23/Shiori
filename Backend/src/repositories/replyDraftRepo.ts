@@ -1,6 +1,7 @@
 import { prisma } from "../module/db";
 import type { ReplyDraft } from "../generated/prisma/client";
 import { isUuid } from "../types/ids";
+import { OwnerNotFound, workspaceOfConnection } from "./workspace";
 
 export type { ReplyDraft };
 
@@ -28,6 +29,9 @@ export async function save(
   draft: { providerDraftId: string; openUrl: string | null },
 ): Promise<ReplyDraft> {
   const data = { providerDraftId: draft.providerDraftId, openUrl: draft.openUrl };
+  // The foreign key to the connection is checked without row-level security, so the caller's workspace id alone would let a
+  // row of one workspace point at another's connection: the connection must be visible here and carry this workspace id.
+  if ((await workspaceOfConnection(connectionId)) !== workspaceId) throw new OwnerNotFound("connection");
   const upsert = () =>
     prisma.replyDraft.upsert({
       where: key(connectionId, externalId),
