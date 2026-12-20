@@ -7,11 +7,12 @@ import * as identityRepo from "../repositories/identityRepo";
 import * as labelConfigRepo from "../repositories/labelConfigRepo";
 import * as msgRepo from "../repositories/processedMessageRepo";
 import * as replyDraftRepo from "../repositories/replyDraftRepo";
+import * as runJobRepo from "../repositories/runJobRepo";
 import * as tagRepo from "../repositories/tagLibraryRepo";
 import * as workspaceRepo from "../repositories/workspace";
 import { createScratch, failInCiWithoutRls, rlsAvailable, rlsSkipReason, type Scratch } from "./helpers/rls";
 
-// A sweep of every exported function of the eight repositories, run as workspace B with ids, emails and tokens that
+// A sweep of every exported function of the nine repositories, run as workspace B with ids, emails and tokens that
 // belong to workspace A, against a real Postgres with forced row-level security (the Hina host's setup).
 // Each function must come back with nothing of A's (null, [], false, {count:0}, zeros, or an error), and A's rows must
 // be exactly as they were afterwards. Needs SHIORI_RLS_ADMIN_URL (see rls.test.ts); skipped without it (failed when CI is set).
@@ -41,6 +42,9 @@ interface Ids {
   labelName: string;
   subject: string;
   draftId: string;
+  runWait: string; // job keys of three runs on connA: waiting, active, completed
+  runActive: string;
+  runDone: string;
 }
 let A: Ids;
 let B: Ids;
@@ -64,6 +68,9 @@ async function seed(workspaceId: string, name: string): Promise<Ids> {
     labelName: `label-${name}`,
     subject: `subject of ${name}`,
     draftId: `draft-${name}`,
+    runWait: `wait-${name}`,
+    runActive: `active-${name}`,
+    runDone: `done-${name}`,
   };
   await q(`insert into ${t("accounts")} (id, workspace_id, display_name) values ($1, $2, $3)`, [ids.accountId, workspaceId, name]);
   await q(
@@ -114,6 +121,17 @@ async function seed(workspaceId: string, name: string): Promise<Ids> {
      values ($1, $2, $3, 'm1', $4, now())`,
     [randomUUID(), workspaceId, ids.connA, ids.draftId],
   );
+  for (const [jobKey, state, stage] of [
+    [ids.runWait, "waiting", null],
+    [ids.runActive, "active", "classifying"],
+    [ids.runDone, "completed", "done"],
+  ] as const) {
+    await q(
+      `insert into ${t("run_jobs")} (id, workspace_id, connection_id, job_key, kind, state, payload, stage, fetched, processed, updated_at)
+       values ($1, $2, $3, $4, 'free', $5::"${s.schema}"."RunState", '{}', $6, 7, 3, now() at time zone 'utc')`,
+      [randomUUID(), workspaceId, ids.connA, jobKey, state, stage],
+    );
+  }
   return ids;
 }
 
@@ -127,6 +145,7 @@ const DATA_TABLES = [
   "labels",
   "label_connections",
   "reply_drafts",
+  "run_jobs",
 ];
 
 // Every row of one workspace, as text, in a fixed order: equal before and after means the workspace was not touched.
@@ -149,6 +168,7 @@ async function rowsPointingAtA(): Promise<Record<string, number>> {
   const checks: [string, string, string[]][] = [
     ["processed_messages", "connection_id", conns],
     ["reply_drafts", "connection_id", conns],
+    ["run_jobs", "connection_id", conns],
     ["label_connections", "connection_id", conns],
     ["label_connections", "label_id", [A.labelId]],
     ["labels", "account_id", [A.accountId]],
@@ -169,7 +189,7 @@ async function rowsPointingAtA(): Promise<Record<string, number>> {
 
 // What the sweep can mistake for A's data coming back: ids and values only A's rows hold.
 const idMarkers = () => [A.workspaceId, A.accountId, A.identityId, A.connA, A.connB, A.labelId];
-const dataMarkers = () => [A.email, A.rawToken, sha256(A.rawToken), A.addressA, A.addressB, A.labelName, A.subject, A.draftId, "hash-alpha", "pending-alpha", "tok-a-alpha", "tok-r-alpha"];
+const dataMarkers = () => [A.email, A.rawToken, sha256(A.rawToken), A.addressA, A.addressB, A.labelName, A.subject, A.draftId, A.runWait, A.runActive, A.runDone, "hash-alpha", "pending-alpha", "tok-a-alpha", "tok-r-alpha"];
 
 // ---------- expectations ----------
 
@@ -222,6 +242,23 @@ const TABLE: Entry[] = [
     fn: "create",
     // Accounts get a random workspace from the database, which the policy refuses for B: nothing is created anywhere.
     cases: () => [[() => accountRepo.create({ displayName: "evil" }), throwsRls]],
+  },
+  {
+    repo: "accountRepo",
+    fn: "ensure",
+    cases: () => [
+      // A's account id under B's own workspace: the row is invisible to B, so the insert hits the primary key and the
+      // answer is "this id belongs to someone else". Nothing of A is returned or overwritten.
+      [() => accountRepo.ensure(A.accountId, WS_B), new Rejects((e) => e instanceof accountRepo.AccountWorkspaceMismatch, "AccountWorkspaceMismatch")],
+      // A's id under A's workspace, asked by B: the policy refuses the write outright.
+      [() => accountRepo.ensure(A.accountId, WS_A), throwsRls],
+    ],
+  },
+  {
+    repo: "accountRepo",
+    fn: "AccountWorkspaceMismatch",
+    pure: true,
+    cases: () => [[async () => new accountRepo.AccountWorkspaceMismatch().message, (r) => assert.equal(r, "account belongs to another workspace")]],
   },
   { repo: "accountRepo", fn: "findById", cases: () => [[() => accountRepo.findById(A.accountId), isNull]] },
   { repo: "accountRepo", fn: "remove", cases: () => [[() => accountRepo.remove(A.accountId), isUndefined]] },
@@ -338,6 +375,7 @@ const TABLE: Entry[] = [
     cases: () => [
       [() => msgRepo.list([A.connA, A.connB], filters), (r) => assert.deepEqual(r, { emails: [], total: 0 })],
       [() => msgRepo.list([A.connA], { ...filters, label: "work", isArchived: true, isImportant: true }), (r) => assert.deepEqual(r, { emails: [], total: 0 })],
+      [() => msgRepo.list([A.connA, A.connB], { ...filters, text: A.subject }), (r) => assert.deepEqual(r, { emails: [], total: 0 })],
       // Mixed: B's own connection next to A's. Only B's message comes back.
       [
         () => msgRepo.list([B.connA, A.connA, A.connB], filters),
@@ -352,9 +390,31 @@ const TABLE: Entry[] = [
   { repo: "processedMessageRepo", fn: "count", cases: () => [[() => msgRepo.count([A.connA, A.connB]), isCountZero]] },
   { repo: "processedMessageRepo", fn: "findByMessage", cases: () => [[() => msgRepo.findByMessage(A.connA, "m1"), isNull]] },
   { repo: "processedMessageRepo", fn: "setAction", cases: () => [[() => msgRepo.setAction(A.connA, "m1", "needs_action") as Promise<unknown>, isZero]] },
+  { repo: "processedMessageRepo", fn: "setCategory", cases: () => [[() => msgRepo.setCategory(A.connA, "m1", "evil") as Promise<unknown>, isZero]] },
   { repo: "processedMessageRepo", fn: "setImportant", cases: () => [[() => msgRepo.setImportant(A.connA, "m1", true) as Promise<unknown>, isZero]] },
   { repo: "processedMessageRepo", fn: "setUnarchived", cases: () => [[() => msgRepo.setUnarchived(A.connA, "m2") as Promise<unknown>, isZero]] },
   { repo: "processedMessageRepo", fn: "saveArchived", cases: () => [[() => msgRepo.saveArchived(A.connA, "m9", ["INBOX"]), throwsOwnerNotFound]] },
+  {
+    repo: "processedMessageRepo",
+    fn: "countFlags",
+    // A has one archived message and one starred one on these connections; B counts none of them.
+    cases: () => [[() => msgRepo.countFlags([A.connA, A.connB]), (r) => assert.deepEqual(r, { needsAction: 0, archived: 0, important: 0 })]],
+  },
+  {
+    repo: "processedMessageRepo",
+    fn: "seedIfMissing",
+    cases: () => [
+      // A's connection is not visible to B: nothing is created, nothing of A's is touched.
+      [
+        () => msgRepo.seedIfMissing(A.connA, "m1", { subject: "evil", from: "evil", snippet: "evil", category: "evil", type: "primary", action: "noise" }),
+        throwsOwnerNotFound,
+      ],
+      [
+        () => msgRepo.seedIfMissing(A.connA, "fresh", { subject: "evil", from: "evil", snippet: "evil", category: "evil", type: "primary", action: "noise" }),
+        throwsOwnerNotFound,
+      ],
+    ],
+  },
   { repo: "processedMessageRepo", fn: "findUnarchivedNoise", cases: () => [[() => msgRepo.findUnarchivedNoise([A.connA, A.connB]), isEmpty]] },
   { repo: "processedMessageRepo", fn: "markNoiseArchived", cases: () => [[() => msgRepo.markNoiseArchived([A.connA, A.connB]) as Promise<unknown>, isZero]] },
 
@@ -373,6 +433,151 @@ const TABLE: Entry[] = [
       // B's own connection still saves (and updates on a repeat)
       [() => replyDraftRepo.save(B.workspaceId, B.connA, "own", draft), (r) => assert.equal((r as { workspaceId: string }).workspaceId, B.workspaceId)],
       [() => replyDraftRepo.save(B.workspaceId, B.connA, "own", { providerDraftId: "again", openUrl: null }), (r) => assert.equal((r as { providerDraftId: string }).providerDraftId, "again")],
+    ],
+  },
+
+  {
+    repo: "replyDraftRepo",
+    fn: "remove",
+    cases: () => [
+      // A's row, by its message and by its draft id: nothing is deleted (the row stays, which the snapshot proves).
+      [() => replyDraftRepo.remove(A.connA, "m1", A.draftId) as Promise<unknown>, isZero],
+      [() => replyDraftRepo.remove(A.connA, "m1", "any-draft") as Promise<unknown>, isZero],
+    ],
+  },
+
+  // ----- runJobRepo -----
+  {
+    repo: "runJobRepo",
+    fn: "create",
+    cases: () => [
+      // A run on A's connection, with A's workspace id or B's own: refused (the foreign key is checked without row-level security).
+      [() => runJobRepo.create(A.connA, A.workspaceId, { jobKey: "evil-1", kind: "free", payload: {} }), throwsOwnerNotFound],
+      [() => runJobRepo.create(A.connA, B.workspaceId, { jobKey: "evil-2", kind: "free", payload: {} }), throwsOwnerNotFound],
+      [() => runJobRepo.create(A.connA, A.workspaceId, { jobKey: A.runWait, kind: "free", payload: {} }), throwsOwnerNotFound],
+      // B's own connection still takes runs, and a repeat of the key is the same run.
+      [() => runJobRepo.create(B.connA, B.workspaceId, { jobKey: "own-run", kind: "free", payload: {} }), (r) => assert.equal((r as { created: boolean }).created, true)],
+      [() => runJobRepo.create(B.connA, B.workspaceId, { jobKey: "own-run", kind: "free", payload: {} }), (r) => assert.equal((r as { created: boolean }).created, false)],
+    ],
+  },
+  {
+    repo: "runJobRepo",
+    fn: "claim",
+    cases: () => [
+      [() => runJobRepo.claim(A.runWait, A.workspaceId), isNull],
+      [() => runJobRepo.claim(A.runActive, A.workspaceId), isNull],
+      [() => runJobRepo.claim(A.runDone, A.workspaceId), isNull],
+      // Naming B's own workspace does not help either: the row is A's.
+      [() => runJobRepo.claim(A.runWait, B.workspaceId), isNull],
+    ],
+  },
+  {
+    repo: "runJobRepo",
+    fn: "requeueStale",
+    cases: () => [
+      [() => runJobRepo.requeueStale(A.runActive, A.workspaceId, new Date(Date.now() + 3_600_000)), isFalse],
+      [() => runJobRepo.requeueStale(A.runActive, B.workspaceId, new Date(Date.now() + 3_600_000)), isFalse],
+    ],
+  },
+  {
+    repo: "runJobRepo",
+    fn: "failStale",
+    cases: () => [
+      [() => runJobRepo.failStale(A.runActive, A.workspaceId, new Date(Date.now() + 3_600_000), "evil"), isFalse],
+      [() => runJobRepo.failStale(A.runActive, B.workspaceId, new Date(Date.now() + 3_600_000), "evil"), isFalse],
+    ],
+  },
+  {
+    repo: "runJobRepo",
+    fn: "staleWaiting",
+    cases: () => [
+      [
+        () => runJobRepo.staleWaiting(new Date(Date.now() + 3_600_000)),
+        (r) => {
+          const rows = r as { workspaceId: string }[];
+          assert.ok(rows.length >= 1, "B's own waiting run is stale");
+          assert.ok(rows.every((x) => x.workspaceId === B.workspaceId));
+        },
+      ],
+    ],
+  },
+  {
+    repo: "runJobRepo",
+    fn: "touchWaiting",
+    cases: () => [
+      [() => runJobRepo.touchWaiting(A.runWait, A.workspaceId, new Date(Date.now() + 3_600_000)), isFalse],
+      [() => runJobRepo.touchWaiting(A.runWait, B.workspaceId, new Date(Date.now() + 3_600_000)), isFalse],
+    ],
+  },
+  {
+    repo: "runJobRepo",
+    fn: "progress",
+    cases: () => [
+      [() => runJobRepo.progress(A.connA, { stage: "evil", fetched: 99, processed: 99 }), isUndefined],
+      [() => runJobRepo.progress(A.connB, { stage: "evil" }), isUndefined],
+    ],
+  },
+  {
+    repo: "runJobRepo",
+    fn: "finish",
+    cases: () => [
+      [() => runJobRepo.finish(A.runActive, "failed", "evil"), isUndefined],
+      [() => runJobRepo.finish(A.runActive, "completed"), isUndefined],
+    ],
+  },
+  { repo: "runJobRepo", fn: "requeue", cases: () => [[() => runJobRepo.requeue(A.runActive), isUndefined]] },
+  {
+    repo: "runJobRepo",
+    fn: "find",
+    cases: () => [
+      [() => runJobRepo.find(A.runWait), isNull],
+      [() => runJobRepo.find(A.runActive), isNull],
+    ],
+  },
+  {
+    repo: "runJobRepo",
+    fn: "listByStates",
+    cases: () => [
+      [() => runJobRepo.listByStates(["waiting", "active", "completed", "failed"], [A.connA, A.connB]), isEmpty],
+      // Without a connection filter: only B's own runs (the seed gives B three on its first connection).
+      [
+        () => runJobRepo.listByStates(["waiting", "active", "completed", "failed"]),
+        (r) => {
+          const rows = r as { workspaceId: string; connectionId: string }[];
+          assert.ok(rows.length >= 3);
+          assert.ok(rows.every((x) => x.workspaceId === B.workspaceId && x.connectionId === B.connA));
+        },
+      ],
+    ],
+  },
+  {
+    repo: "runJobRepo",
+    fn: "removeWaiting",
+    cases: () => [
+      [() => runJobRepo.removeWaiting(A.runWait), isFalse],
+      [() => runJobRepo.removeWaiting(A.runActive), isFalse],
+    ],
+  },
+  {
+    repo: "runJobRepo",
+    fn: "staleActive",
+    cases: () => [
+      [
+        () => runJobRepo.staleActive(new Date(Date.now() + 3_600_000)),
+        (r) => {
+          const rows = r as { workspaceId: string }[];
+          assert.ok(rows.length >= 1, "B's own active run is stale");
+          assert.ok(rows.every((x) => x.workspaceId === B.workspaceId));
+        },
+      ],
+    ],
+  },
+  {
+    repo: "runJobRepo",
+    fn: "prune",
+    cases: () => [
+      [() => runJobRepo.prune(A.connA, 0), isCountZero],
+      [() => runJobRepo.prune(A.connA), isCountZero],
     ],
   },
 
@@ -409,6 +614,15 @@ const TABLE: Entry[] = [
       // A's mailbox for A's account, then a fresh mailbox for A's account: B cannot attach anything to A's account.
       [() => connectionRepo.createGmail(A.accountId, tokens(A.addressA)), throwsOwnerNotFound],
       [() => connectionRepo.createGmail(A.accountId, tokens(`fresh-${randomUUID()}@rls.test`)), throwsOwnerNotFound],
+    ],
+  },
+  {
+    repo: "connectionRepo",
+    fn: "ensureFixed",
+    cases: () => [
+      // A's account (and A's address on it): B cannot see the account, so nothing is read or created.
+      [() => connectionRepo.ensureFixed(A.accountId, { ...tokens("conformance-probe@invalid"), providerAccountId: "probe:evil" }), throwsOwnerNotFound],
+      [() => connectionRepo.ensureFixed(A.accountId, tokens(A.addressA)), throwsOwnerNotFound],
     ],
   },
   { repo: "connectionRepo", fn: "updateTokens", cases: () => [[() => connectionRepo.updateTokens(A.connA, "evil", "evil") as Promise<unknown>, throwsNotFound]] },
@@ -537,6 +751,7 @@ const MODULES: Record<string, Record<string, unknown>> = {
   labelConfigRepo,
   processedMessageRepo: msgRepo,
   replyDraftRepo,
+  runJobRepo,
   tagLibraryRepo: tagRepo,
   workspace: workspaceRepo,
 };
@@ -567,8 +782,8 @@ test("rls sweep: the table of functions covers every export", () => {
   assert.deepEqual(stale, [], `table entries that are no longer exported: ${stale.join(", ")}`);
   assert.deepEqual(
     Object.keys(MODULES).sort(),
-    ["accountRepo", "connectionRepo", "identityRepo", "labelConfigRepo", "processedMessageRepo", "replyDraftRepo", "tagLibraryRepo", "workspace"],
-    "the eight repository modules",
+    ["accountRepo", "connectionRepo", "identityRepo", "labelConfigRepo", "processedMessageRepo", "replyDraftRepo", "runJobRepo", "tagLibraryRepo", "workspace"],
+    "the nine repository modules",
   );
 });
 
@@ -580,11 +795,15 @@ test("rls sweep: the seed has data a leak could show (guards against an empty sw
   // Workspace A sees its own rows through the same repos, so an empty answer for B really is row-level security.
   await s.as(WS_A, async () => {
     assert.equal((await accountRepo.findById(A.accountId))?.id, A.accountId);
+    assert.equal((await accountRepo.ensure(A.accountId, WS_A)).workspaceId, WS_A);
     assert.equal((await connectionRepo.findById(A.connA))?.id, A.connA);
     assert.equal((await msgRepo.findByMessage(A.connA, "m1"))?.subject, A.subject);
     assert.equal((await identityRepo.findPasswordByEmail(A.email))?.id, A.identityId);
     assert.equal((await labelConfigRepo.findOwnedLabel(A.accountId, A.labelId))?.name, A.labelName);
     assert.equal((await replyDraftRepo.find(A.connA, "m1"))?.providerDraftId, A.draftId);
+    assert.equal((await runJobRepo.find(A.runWait))?.connectionId, A.connA);
+    assert.equal((await runJobRepo.claim(A.runWait, A.workspaceId))?.state, "active"); // A can claim its own waiting run (undone below)
+    await runJobRepo.requeue(A.runWait);
     assert.equal((await connectionRepo.listScheduled()).length, 2);
     assert.equal((await msgRepo.findUnarchivedNoise([A.connA])).length, 1);
   });
@@ -624,6 +843,21 @@ for (const entry of TABLE) {
     assert.deepEqual(pointing, pointingBefore, `a row of another workspace now points at A's owners: ${JSON.stringify(pointing)}`);
   });
 }
+
+// The key is unique per workspace, not across them: two workspaces may hold a run with the same key, each sees only its own.
+test("rls sweep: the same job key in two workspaces is two runs", { skip }, async () => {
+  const key = `shared-${randomUUID()}`;
+  const mk = (ws: string, conn: string) => s.as(ws, () => runJobRepo.create(conn, ws, { jobKey: key, kind: "free", payload: {} }));
+  const [a, b] = [await mk(WS_A, A.connA), await mk(WS_B, B.connA)];
+  assert.ok(a.created && b.created);
+  assert.notEqual(a.row.id, b.row.id);
+  assert.equal((await s.as(WS_A, () => runJobRepo.find(key)))?.id, a.row.id);
+  assert.equal((await s.as(WS_B, () => runJobRepo.find(key)))?.id, b.row.id);
+  // B claims its own run; A's stays waiting.
+  assert.equal((await s.as(WS_B, () => runJobRepo.claim(key, WS_B)))?.id, b.row.id);
+  assert.equal((await s.as(WS_A, () => runJobRepo.find(key)))?.state, "waiting");
+  await s.admin.query(`delete from ${t("run_jobs")} where job_key = $1`, [key]);
+});
 
 test("rls sweep: the shared tag catalog is the one exception, and it is shared both ways", { skip }, async () => {
   const keyword = `exception-${randomUUID()}`;

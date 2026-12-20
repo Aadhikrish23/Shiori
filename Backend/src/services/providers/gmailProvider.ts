@@ -28,6 +28,10 @@ const REFERENCES_SCAN_CHARS = 16_384;
 const REPLY_HEADERS = ["From", "Reply-To", "Subject", "Message-ID", "References"];
 const MAX_REFERENCES = 10;
 
+// Where a reply goes: Reply-To when it holds a valid address, else From.
+const replyRecipient = (headers: gmail_v1.Schema$MessagePartHeader[] | undefined): string | null =>
+  extractAddress(incoming(headers, "Reply-To")) ?? extractAddress(incoming(headers, "From"));
+
 function extractBody(payload: any): string {
   if (!payload) return "";
 
@@ -182,6 +186,10 @@ export class GmailProvider implements MailProvider {
     return this.modify(externalId, { addLabelIds: [labelId] });
   }
 
+  removeLabel(externalId: string, labelId: string): Promise<void> {
+    return this.modify(externalId, { removeLabelIds: [labelId] });
+  }
+
   archive(externalId: string): Promise<string[]> {
     return this.guard(async () => {
       const message = await this.gmail.users.messages.get({ userId: "me", id: externalId });
@@ -224,7 +232,7 @@ export class GmailProvider implements MailProvider {
       });
       const headers = original.data.payload?.headers || [];
 
-      const to = extractAddress(incoming(headers, "Reply-To")) ?? extractAddress(incoming(headers, "From"));
+      const to = replyRecipient(headers);
       if (!to) throw new NoReplyAddress();
 
       const messageId = incoming(headers, "Message-ID");
@@ -273,6 +281,30 @@ export class GmailProvider implements MailProvider {
       const draftId = saved.id;
       if (!draftId) throw new Error("Gmail returned no draft id");
       return { draftId, openUrl: this.openUrl(saved.message?.id), to, updated };
+    });
+  }
+
+  // Deletes one draft with users.drafts.delete (covered by the gmail.modify scope). Never sends. Gone already is fine.
+  deleteReplyDraft(draftId: string): Promise<void> {
+    return this.guard(async () => {
+      try {
+        await this.gmail.users.drafts.delete({ userId: "me", id: draftId });
+      } catch (err) {
+        if (statusOf(err) !== 404) throw err;
+      }
+    });
+  }
+
+  // The address saveReplyDraft would write to, so a description can name it before anything is saved.
+  replyAddress(externalId: string): Promise<string | null> {
+    return this.guard(async () => {
+      const original = await this.gmail.users.messages.get({
+        userId: "me",
+        id: externalId,
+        format: "metadata",
+        metadataHeaders: REPLY_HEADERS,
+      });
+      return replyRecipient(original.data.payload?.headers || []);
     });
   }
 

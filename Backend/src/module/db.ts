@@ -16,7 +16,7 @@ let current: { prisma: ShioriPrisma; schema: string } | null = null;
 // Letters, digits and underscore, not starting with a digit. The name is always double-quoted in SQL, and an existing
 // standalone .env may use capitals, so this is wider than lowercase only.
 const SCHEMA_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const assertSchemaName = (schema: string): void => {
+export const assertSchemaName = (schema: string): void => {
   if (typeof schema !== "string" || !SCHEMA_NAME.test(schema)) throw new Error("invalid schema name");
 };
 

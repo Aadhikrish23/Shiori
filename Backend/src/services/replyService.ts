@@ -19,7 +19,7 @@ export const setReplySuggester = (fake: ReplySuggester | null) => {
   suggester = fake;
 };
 
-// The AI client is loaded on first use: it refuses to load without AI_SERVICE_URL.
+// The AI client is loaded on first use, so nothing else in this file pulls it in.
 const askAi: ReplySuggester = async (data, signal) =>
   suggester ? suggester(data, signal) : (await import("./aiService")).suggestReply(data, { signal });
 

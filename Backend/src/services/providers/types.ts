@@ -31,6 +31,8 @@ export interface MailProvider {
   }>;
   ensureLabel(name: string): Promise<string | null>;
   applyLabel(externalId: string, labelId: string): Promise<void>;
+  /** Takes one label (by id) off the message; the message and its other labels are untouched. */
+  removeLabel(externalId: string, labelId: string): Promise<void>;
   /** Removes the message from the inbox; returns its label ids from before the change. */
   archive(externalId: string): Promise<string[]>;
   unarchive(externalId: string, labelIds: string[]): Promise<void>;
@@ -46,6 +48,10 @@ export interface MailProvider {
     draft: { body: string },
     existingDraftId?: string,
   ): Promise<SavedReplyDraft>;
+  /** Deletes one draft this app saved, by the id `saveReplyDraft` returned. A draft that is already gone is not an error. */
+  deleteReplyDraft?(draftId: string): Promise<void>;
+  /** The bare address `saveReplyDraft` would address the reply to (Reply-To, else From), or null when there is none. */
+  replyAddress?(externalId: string): Promise<string | null>;
 }
 
 // Thrown when the mailbox says the message does not exist (deleted there, or a wrong id).

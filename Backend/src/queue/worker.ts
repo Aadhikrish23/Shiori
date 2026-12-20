@@ -1,12 +1,19 @@
-import { Worker, Job } from "bullmq";
-import { getRedisConnection } from "./connection";
-import { EMAIL_QUEUE_NAME } from "./emailQueue";
 import { processEmailsJob } from "../jobs/processEmailsJob";
+import { log } from "../module/runtime";
+import { errorFields } from "../utils/logFields";
 import * as connectionRepo from "../repositories/connectionRepo";
 import { publish } from "./publish";
 import type { Publish } from "./publish";
 
-// Collaborators of the worker; tests replace them. Nothing here touches Redis until `startWorker` runs.
+// The slice of a job the handler reads. A BullMQ job has this shape, and so does a run of the database-backed queue (inside
+// Hina), so the handler does not depend on either library.
+export interface JobLike {
+  id?: string;
+  name: string;
+  data: any;
+}
+
+// Collaborators of the worker; tests replace them.
 export interface WorkerDeps {
   process: typeof processEmailsJob;
   repo: Pick<typeof connectionRepo, "recordProcessed" | "finishRun">;
@@ -22,12 +29,12 @@ const defaultDeps: WorkerDeps = {
 // ==============================
 // 🧠 SHARED HANDLER
 // ==============================
-export async function handleJob(job: Job, overrides: Partial<WorkerDeps> = {}) {
+export async function handleJob(job: JobLike, overrides: Partial<WorkerDeps> = {}) {
   const deps: WorkerDeps = { ...defaultDeps, ...overrides };
   const { connectionId, accountId, startTime, endTime, includeProcessed, jobType } = job.data;
   const traceId = job.data.traceId || `trace-${job.id}`;
 
-  console.log("⚙️ WORKER START", {
+  log().info("worker start", {
     traceId,
     jobId: job.id,
     connectionId,
@@ -48,7 +55,7 @@ export async function handleJob(job: Job, overrides: Partial<WorkerDeps> = {}) {
     safeStartTime = new Date(now.getTime() - 24 * 60 * 60 * 1000);
   }
 
-  console.log("🚀 JOB DISPATCH", {
+  log().info("job dispatch", {
     traceId,
     startTime: safeStartTime,
     endTime: safeEndTime,
@@ -66,9 +73,11 @@ export async function handleJob(job: Job, overrides: Partial<WorkerDeps> = {}) {
         traceId,
       },
       job,
+      // Progress events go through the handler's publisher (the run's row also records them inside Hina).
+      { publish: deps.publish },
     );
 
-    console.log("✅ WORKER DONE", {
+    log().info("worker done", {
       traceId,
       processed: result?.processedCount,
     });
@@ -79,10 +88,8 @@ export async function handleJob(job: Job, overrides: Partial<WorkerDeps> = {}) {
 
     return result;
   } catch (err: any) {
-    console.error("❌ JOB FAILED", {
-      traceId,
-      error: err.message,
-    });
+    // Name and code only: the message of a mailbox or AI error can carry mail text.
+    log().error("job failed", { traceId, ...errorFields(err) });
     throw err;
   } finally {
     const isCron =
@@ -93,18 +100,14 @@ export async function handleJob(job: Job, overrides: Partial<WorkerDeps> = {}) {
     try {
       await deps.repo.finishRun(connectionId, !!isCron);
     } catch (e) {
-      console.error("❌ finishRun failed", {
-        traceId,
-        connectionId,
-        error: (e as { code?: string; name?: string })?.code ?? (e as Error)?.name,
-      });
+      log().error("finishRun failed", { traceId, connectionId, ...errorFields(e) });
     }
   }
 }
 
 // The job router: one queue, one job name.
-export async function routeJob(job: Job, overrides: Partial<WorkerDeps> = {}) {
-  console.log("👀 WORKER RECEIVED JOB", {
+export async function routeJob(job: JobLike, overrides: Partial<WorkerDeps> = {}) {
+  log().info("worker received job", {
     jobId: job.id,
     jobType: job.data.jobType,
   });
@@ -115,7 +118,7 @@ export async function routeJob(job: Job, overrides: Partial<WorkerDeps> = {}) {
 
   // 🔥 Normalize (prevents mismatch bugs)
   if (!["free", "premium", "bulk"].includes(jobType)) {
-    console.log("⚠️ UNKNOWN JOB TYPE → defaulting to free", {
+    log().warn("unknown job type, defaulting to free", {
       jobId: job.id,
       received: job.data.jobType,
     });
@@ -125,53 +128,3 @@ export async function routeJob(job: Job, overrides: Partial<WorkerDeps> = {}) {
   // premium and bulk get their priority from the queue; the handling is the same
   return await handleJob(job, overrides);
 }
-
-// ==============================
-// 🚀 START (called from server.ts only)
-// ==============================
-export const startWorker = (overrides: Partial<WorkerDeps> & { connection?: any } = {}) => {
-  console.log("🔥 Workers starting...");
-  const { connection, ...deps } = overrides;
-  const worker = new Worker(EMAIL_QUEUE_NAME, (job) => routeJob(job, deps), {
-    connection: connection ?? getRedisConnection(),
-    concurrency: 3, // adjust as needed
-  });
-
-  const publishNow: Publish = (channel, payload) =>
-    (deps.publish ?? defaultDeps.publish)(channel, payload);
-
-  // ==============================
-  // 🔥 EVENTS
-  // ==============================
-  worker.on("error", (err) => console.error("❌ Worker error:", err.message));
-
-  worker.on("completed", async (job) => {
-    try {
-      await publishNow("job-complete", {
-        accountId: job.data.accountId,
-        connectionId: job.data.connectionId,
-      });
-      console.log("🎉 JOB COMPLETED", { jobId: job.id });
-    } catch (error) {
-      console.error("❌ Completion emit failed:", error);
-    }
-  });
-
-  worker.on("failed", async (job, err) => {
-    console.error("❌ Job failed:", err.message);
-
-    if (job?.data?.accountId) {
-      try {
-        await publishNow("job-complete", {
-          accountId: job.data.accountId,
-          connectionId: job.data.connectionId,
-          error: true,
-        });
-      } catch (error) {
-        console.error("❌ Failure emit failed:", error);
-      }
-    }
-  });
-
-  return worker;
-};

@@ -54,6 +54,7 @@ class StubProvider implements MailProvider {
     return `L:${name}`;
   }
   async applyLabel() {}
+  async removeLabel() {}
   async archive(id: string) {
     this.calls.push(`archive ${id}`);
     const before = this.labels.get(id) ?? ["INBOX"];

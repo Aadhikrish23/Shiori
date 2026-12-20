@@ -8,6 +8,34 @@ export type { Account };
 export const create = (data: { displayName?: string }): Promise<Account> =>
   prisma.account.create({ data: { displayName: data.displayName } });
 
+const isUniqueViolation = (e: unknown) =>
+  (e as { code?: string })?.code === "P2002" || /Unique constraint/i.test((e as Error)?.message ?? "");
+
+// The id exists but belongs to another workspace (or, under row-level security, is invisible to this one). Never
+// overwritten and never returned: the caller's identity does not match the account.
+export class AccountWorkspaceMismatch extends Error {
+  constructor() {
+    super("account belongs to another workspace");
+    this.name = "AccountWorkspaceMismatch";
+  }
+}
+
+// Inside Hina the host owns identity: the account row is created on first sight with the host's ids and nothing else.
+// Idempotent under concurrency: of several simultaneous first requests one creates, the rest read it.
+export const ensure = async (id: string, workspaceId: string): Promise<Account> => {
+  if (!isUuid(id) || !isUuid(workspaceId)) throw new Error("account id and workspace id must be uuids");
+  let row: Account | null;
+  try {
+    row = await prisma.account.upsert({ where: { id }, create: { id, workspaceId }, update: {} });
+  } catch (e) {
+    // A concurrent create won between the upsert's read and its insert: read the winner's row.
+    if (!isUniqueViolation(e)) throw e;
+    row = await prisma.account.findUnique({ where: { id } });
+  }
+  if (!row || row.workspaceId !== workspaceId) throw new AccountWorkspaceMismatch();
+  return row;
+};
+
 export const findById = (id: string): Promise<Account | null> =>
   isUuid(id) ? prisma.account.findUnique({ where: { id } }) : Promise.resolve(null);
 

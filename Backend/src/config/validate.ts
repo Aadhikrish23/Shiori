@@ -1,4 +1,4 @@
-// Startup check, called by `startServer` (never at import, so tests that import the app are
+// Startup check, called by `startStandalone` (never at import, so tests that import the app are
 // unaffected). Reports every problem in one error and never includes a value.
 
 const NEEDED = [
@@ -16,6 +16,14 @@ const RENAMED = [
   ["GOOGLE_REDIRECT_URI", "GOOGLE_LOGIN_REDIRECT_URI"],
   ["GMAIL_REDIRECT_URI", "GOOGLE_CONNECT_REDIRECT_URI"],
 ] as const;
+
+// Names keys only, never values: safe to print as is.
+export class ConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ConfigError";
+  }
+}
 
 const isSet = (env: NodeJS.ProcessEnv, name: string) => !!env[name]?.trim();
 
@@ -39,6 +47,6 @@ export const validateConfig = (env: NodeJS.ProcessEnv = process.env): void => {
   }
 
   if (problems.length) {
-    throw new Error(`Invalid configuration (${problems.join("; ")}). See Backend/.env.example.`);
+    throw new ConfigError(`Invalid configuration (${problems.join("; ")}). See Backend/.env.example.`);
   }
 };

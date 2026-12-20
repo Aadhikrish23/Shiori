@@ -48,3 +48,10 @@ export async function save(
     });
   }
 }
+
+// Forgets the row that points at `providerDraftId` for this message (and only that draft). Zero rows when the row is
+// gone, points at another draft, or belongs to another workspace.
+export const remove = (connectionId: string, externalId: string, providerDraftId: string) =>
+  isUuid(connectionId)
+    ? prisma.replyDraft.deleteMany({ where: { connectionId, externalId, providerDraftId } })
+    : Promise.resolve({ count: 0 });

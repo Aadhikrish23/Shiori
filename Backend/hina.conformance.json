@@ -1,0 +1,33 @@
+{
+  "readTool": {
+    "tool": "shiori.search_messages",
+    "input": {
+      "isArchived": true
+    },
+    "listKey": "messages"
+  },
+  "writeTool": {
+    "tool": "shiori.archive_message",
+    "input": {
+      "messageId": "conformance-probe-message"
+    },
+    "undoable": true
+  },
+  "listRoute": {
+    "path": "/api/email/list?isArchived=true",
+    "listKey": "data"
+  },
+  "writeRoute": {
+    "method": "POST",
+    "path": "/api/email/archiveall",
+    "body": {}
+  },
+  "errorRoute": "/api/does-not-exist",
+  "config": {
+    "CRYPTO_SECRET": "0123456789abcdef0123456789abcdef",
+    "GOOGLE_CLIENT_ID": "probe",
+    "GOOGLE_CLIENT_SECRET": "probe",
+    "GOOGLE_CONNECT_REDIRECT_URI": "http://127.0.0.1:9/probe",
+    "CONFORMANCE_PROBE": "true"
+  }
+}

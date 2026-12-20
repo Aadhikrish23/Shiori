@@ -3,9 +3,16 @@ import type { AxiosInstance } from "axios";
 import axios from "axios";
 import { AiBadAnswer, AiRejected, AiUnavailable } from "./aiErrors";
 import type { Tone } from "../utils/replyText";
+import { runtime } from "../module/runtime";
 
-// The client refuses to load without AI_SERVICE_URL, so it is loaded when first used.
-const aiClient = async (): Promise<AxiosInstance> => (await import("../config/axios")).default;
+// Built from the bound settings when first used (and again if the URL changes). No URL: the assistant is not available.
+let cached: { url: string; client: AxiosInstance } | null = null;
+const aiClient = async (): Promise<AxiosInstance> => {
+  const url = runtime().settings.aiServiceUrl;
+  if (!url) throw new AiUnavailable();
+  if (cached?.url !== url) cached = { url, client: axios.create({ baseURL: url, timeout: 300000 }) };
+  return cached.client;
+};
 
 export async function classifyEmail(
   data: EmailInput
@@ -33,7 +40,7 @@ export type ReplyAiInput = {
 };
 
 // A reply is written in one pass by a model: 45 s, not the 300 s of the classifier.
-const replyTimeoutMs = () => Number(process.env.AI_REPLY_TIMEOUT_MS) || 45000;
+const replyTimeoutMs = () => runtime().settings.aiReplyTimeoutMs;
 
 // Asks the AI service for one reply. Sends exactly {email:{subject,sender,body}, tone} and nothing else.
 // No answer, a timeout or a 5xx is AiUnavailable; a 200 without text, or the service's own 502 (it got

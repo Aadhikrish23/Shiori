@@ -8,6 +8,7 @@ import { config } from "../config";
 import { createApp } from "../app";
 import * as connectionRepo from "../repositories/connectionRepo";
 import { decrypt } from "../utils/crypto";
+import { bindRuntime, runtime } from "../module/runtime";
 import { setMailTransport } from "../services/mailer";
 import { registerWithPassword, verifyEmail } from "../services/authService";
 import {
@@ -28,6 +29,9 @@ const PASSWORD = "correct horse battery";
 const servers: Server[] = [];
 const originalConnectRedirect = config.googleConnectRedirectUri;
 config.googleConnectRedirectUri = "http://localhost:3000/api/connections/google/callback";
+// The connect flow reads the redirect URI from the bound settings now; keep both in step.
+const originalRuntime = runtime();
+bindRuntime({ ...originalRuntime, settings: { ...originalRuntime.settings, googleConnectRedirectUri: config.googleConnectRedirectUri } });
 
 let lastMailToken = "";
 beforeEach(() => {
@@ -42,6 +46,7 @@ beforeEach(() => {
 
 after(async () => {
   config.googleConnectRedirectUri = originalConnectRedirect;
+  bindRuntime(originalRuntime);
   setMailTransport(null);
   setGoogleConnectClient(null);
   setOnConnectionRemoved(null);

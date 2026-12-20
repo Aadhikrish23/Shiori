@@ -7,7 +7,7 @@ export const setLabelDescriber = (fake: Describer | null) => {
   describer = fake;
 };
 
-// The AI client is loaded on first use: it refuses to load without AI_SERVICE_URL, and only create/update need it.
+// The AI client is loaded on first use: only create/update need it, so listing and deleting never pull it in.
 export const describeLabel: Describer = async (data) =>
   describer ? describer(data) : (await import("./aiService")).generateLabelDescription(data);
 

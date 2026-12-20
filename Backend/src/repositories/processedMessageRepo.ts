@@ -150,6 +150,8 @@ export const list = async (
     action?: string;
     type?: string;
     label?: string;
+    /** Matched (case-insensitively, `_` and `%` literally) against the subject and the sender. */
+    text?: string;
     page: number;
     limit: number;
     isImportant: boolean;
@@ -163,6 +165,15 @@ export const list = async (
   if (filters.action) where.action = asAction(filters.action);
   if (filters.type) where.type = asType(filters.type);
   if (filters.label) where.category = filters.label;
+  if (filters.text) {
+    // Prisma passes the text to ILIKE as it is, so "%" and "_" would act as wildcards (and "\" as the escape character):
+    // each is escaped, and the text is matched as the characters it holds.
+    const text = filters.text.replace(/[\\%_]/g, "\\$&");
+    where.OR = [
+      { subject: { contains: text, mode: "insensitive" } },
+      { from: { contains: text, mode: "insensitive" } },
+    ];
+  }
   if (filters.isImportant) where.isImportant = true;
   if (filters.isArchived) where.isArchived = true;
 
@@ -197,6 +208,15 @@ export const setAction = (connectionId: string, externalId: string, action: Emai
     ? prisma.processedMessage.updateMany({
         where: { connectionId, externalId },
         data: { action },
+      })
+    : Promise.resolve({ count: 0 });
+
+// Rewrites the category (the name of one of the account's labels) of one message; null clears it.
+export const setCategory = (connectionId: string, externalId: string, category: string | null) =>
+  isUuid(connectionId)
+    ? prisma.processedMessage.updateMany({
+        where: { connectionId, externalId },
+        data: { category },
       })
     : Promise.resolve({ count: 0 });
 
@@ -244,3 +264,37 @@ export const markNoiseArchived = (connectionIds: string[]) =>
     where: { connectionId: { in: validIds(connectionIds) }, action: "noise" },
     data: { isArchived: true, isImportant: false },
   });
+
+// Counts for the inbox summary, merged over the given connections.
+export const countFlags = async (connectionIds: string[]) => {
+  const ids = validIds(connectionIds);
+  const [needsAction, archived, important] = await Promise.all([
+    prisma.processedMessage.count({ where: { connectionId: { in: ids }, action: "needs_action" } }),
+    prisma.processedMessage.count({ where: { connectionId: { in: ids }, isArchived: true } }),
+    prisma.processedMessage.count({ where: { connectionId: { in: ids }, isImportant: true } }),
+  ]);
+  return { needsAction, archived, important };
+};
+
+const isUniqueViolation = (e: unknown) =>
+  (e as { code?: string })?.code === "P2002" || /Unique constraint/i.test((e as Error)?.message ?? "");
+
+// Creates the row when it is missing and never touches one that exists (a person's later changes survive a repeat).
+// Used to seed the conformance probe's one message; the snippet is stored encrypted like every other.
+export const seedIfMissing = async (
+  connectionId: string,
+  externalId: string,
+  data: { subject: string; from: string; snippet: string; category: string; type: EmailType; action: EmailAction },
+): Promise<void> => {
+  const workspaceId = await workspaceOfConnection(connectionId);
+  try {
+    await prisma.processedMessage.upsert({
+      where: key(connectionId, externalId),
+      create: { workspaceId, connectionId, externalId, ...data, snippet: encrypt(data.snippet) },
+      update: {},
+    });
+  } catch (e) {
+    // A concurrent seed created it between our read and our write: that is the row we wanted.
+    if (!isUniqueViolation(e)) throw e;
+  }
+};

@@ -1,9 +1,10 @@
 import crypto from "crypto";
 import { google } from "googleapis";
-import { config } from "../config";
+import { log, runtime } from "../module/runtime";
 import * as connectionRepo from "../repositories/connectionRepo";
 import { AlreadyConnected } from "../repositories/connectionRepo";
 import { decrypt, encrypt } from "../utils/crypto";
+import { errorFields } from "../utils/logFields";
 
 // The state kept in the session between /start and /callback. A reconnect carries the connection id.
 export type ConnectState = { nonce: string; createdAt: number; reconnectId?: string };
@@ -15,12 +16,6 @@ let now: () => number = () => Date.now();
 export const setConnectClock = (fn: (() => number) | null) => {
   now = fn ?? (() => Date.now());
 };
-
-declare module "express-session" {
-  interface SessionData {
-    connectState?: ConnectState;
-  }
-}
 
 export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.modify";
 export const EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email";
@@ -49,8 +44,10 @@ export interface GoogleConnectClient {
   revoke(token: string): Promise<void>;
 }
 
-const newOAuthClient = () =>
-  new google.auth.OAuth2(config.gmailClientId, config.gmailClientSecret, config.googleConnectRedirectUri);
+const newOAuthClient = () => {
+  const s = runtime().settings;
+  return new google.auth.OAuth2(s.googleClientId, s.googleClientSecret, s.googleConnectRedirectUri);
+};
 
 const realClient: GoogleConnectClient = {
   async exchangeCode(code) {
@@ -86,6 +83,16 @@ export const setOnConnectionRemoved = (fn: RemovedHook | null) => {
 
 // ---------- connect ----------
 
+// The Google consent URL both connect flows send the user to; `state` is whatever the flow verifies on the way back.
+export const buildGoogleAuthUrl = (state: string): string =>
+  newOAuthClient().generateAuthUrl({
+    access_type: "offline",
+    prompt: "consent",
+    include_granted_scopes: false,
+    scope: [GMAIL_SCOPE, EMAIL_SCOPE],
+    state,
+  });
+
 // Builds the Google URL. The caller stores `connectState` in the session before sending the user there.
 // A reconnect must name a connection this account owns; null is returned otherwise.
 export const startGoogleConnect = async (
@@ -98,14 +105,7 @@ export const startGoogleConnect = async (
     createdAt: now(),
     ...(reconnectId ? { reconnectId } : {}),
   };
-  const url = newOAuthClient().generateAuthUrl({
-    access_type: "offline",
-    prompt: "consent",
-    include_granted_scopes: false,
-    scope: [GMAIL_SCOPE, EMAIL_SCOPE],
-    state: connectState.nonce,
-  });
-  return { url, connectState };
+  return { url: buildGoogleAuthUrl(connectState.nonce), connectState };
 };
 
 // Compares bytes: equal string lengths can still be different byte lengths (multibyte input), and
@@ -129,6 +129,17 @@ export const completeGoogleConnect = async (
   if (!expected?.nonce || !state || !sameNonce(state, expected.nonce)) return { error: "state" };
   const age = now() - Number(expected.createdAt);
   if (!Number.isFinite(age) || age < 0 || age > CONNECT_STATE_TTL_MS) return { error: "state" };
+  return finishGoogleConnect(accountId, code, expected.reconnectId);
+};
+
+// Both connect flows end here, once their own state check has passed: exchange the code, validate what Google says and
+// store the tokens (encrypted). `reconnectId` names the connection being reconnected (an owned one, checked again here).
+// Never logs the code, tokens, scopes or Google's error body.
+export const finishGoogleConnect = async (
+  accountId: string,
+  code: string,
+  reconnectId?: string,
+): Promise<{ connectionId: string } | { error: ConnectError }> => {
   if (!code) return { error: "google_failed" };
 
   let result: GoogleConnectResult;
@@ -136,7 +147,7 @@ export const completeGoogleConnect = async (
     result = await client.exchangeCode(code);
   } catch (e) {
     // Never log the error object: it can carry the request, code included.
-    console.error("Google connect exchange failed:", (e as Error)?.name);
+    log().error("google connect exchange failed", errorFields(e));
     return { error: "google_failed" };
   }
 
@@ -149,12 +160,10 @@ export const completeGoogleConnect = async (
   const accessToken = encrypt(result.accessToken);
   const refreshToken = encrypt(result.refreshToken);
 
-  if (expected.reconnectId) {
-    const existing = await connectionRepo.findOwned(accountId, expected.reconnectId);
+  if (reconnectId) {
+    const existing = await connectionRepo.findOwned(accountId, reconnectId);
     if (!existing) return { error: "not_found" };
-    if (existing.address.toLowerCase() !== email) {
-        return { error: "address_mismatch" };
-    }
+    if (existing.address.toLowerCase() !== email) return { error: "address_mismatch" };
     await connectionRepo.updateTokens(existing.id, accessToken, refreshToken);
     await connectionRepo.markActive(existing.id);
     return { connectionId: existing.id };
@@ -169,9 +178,7 @@ export const completeGoogleConnect = async (
     });
     return { connectionId: created.id };
   } catch (e) {
-    if (e instanceof AlreadyConnected) {
-        return { error: "already_connected" };
-    }
+    if (e instanceof AlreadyConnected) return { error: "already_connected" };
     throw e;
   }
 };
@@ -188,7 +195,7 @@ export const removeConnection = async (accountId: string, id: string): Promise<b
     await client.revoke(decrypt(connection.refreshToken));
   } catch (e) {
     // Token values and Google's error bodies stay out of the log.
-    console.error("Token revoke failed:", { connectionId: id, status: (e as { code?: unknown })?.code });
+    log().error("token revoke failed", { connectionId: id, ...errorFields(e) });
   }
 
   const removed = await connectionRepo.remove(accountId, id);
@@ -197,7 +204,7 @@ export const removeConnection = async (accountId: string, id: string): Promise<b
   try {
     await onRemoved(id);
   } catch (e) {
-    console.error("onRemoved hook failed:", { connectionId: id, message: (e as Error)?.message });
+    log().error("onRemoved hook failed", { connectionId: id, ...errorFields(e) });
   }
   return true;
 };

@@ -9,8 +9,9 @@ import { encrypt } from "../../utils/crypto";
 import { setMailTransport } from "../../services/mailer";
 import { registerWithPassword, verifyEmail } from "../../services/authService";
 import type { EmailQueue, QueueJob } from "../../queue/emailQueue";
-import { ReconnectRequired } from "../../services/providers";
-import type { MailProvider, ProviderMessage } from "../../services/providers";
+import { MessageNotFound, ReconnectRequired } from "../../services/providers";
+import type { MailProvider, ProviderMessage, SavedReplyDraft } from "../../services/providers";
+import { extractAddress } from "../../utils/replyText";
 
 // Shared by the job, scheduler, socket and job-route tests. Everything is created under accounts that
 // the test deletes afterwards (cascade removes connections, labels and messages).
@@ -117,6 +118,9 @@ export class FakeProvider implements MailProvider {
   async applyLabel(id: string, labelId: string) {
     this.calls.push(`applyLabel ${id} ${labelId}`);
   }
+  async removeLabel(id: string, labelId: string) {
+    this.calls.push(`removeLabel ${id} ${labelId}`);
+  }
   async archive(id: string) {
     this.calls.push(`archive ${id}`);
     return ["INBOX", "CATEGORY_UPDATES"];
@@ -129,6 +133,83 @@ export class FakeProvider implements MailProvider {
   }
   async unstar(id: string) {
     this.calls.push(`unstar ${id}`);
+  }
+}
+
+// A mailbox that remembers every call (name and arguments, in order) and holds the messages it is given. Drafts live in
+// `drafts` (id -> text); saving to an id that exists updates it. Unknown messages are MessageNotFound, like Gmail's 404.
+export type MailboxMessage = { subject: string; from: string; body: string; snippet: string; replyTo?: string };
+
+export class RecordingMailbox implements MailProvider {
+  readonly provider = "gmail" as const;
+  capabilities = { canDraft: true };
+  calls: string[] = [];
+  drafts = new Map<string, string>();
+  private draftNo = 0;
+  constructor(public messages: Record<string, MailboxMessage> = {}) {}
+
+  private message(externalId: string): MailboxMessage {
+    const m = this.messages[externalId];
+    if (!m) throw new MessageNotFound();
+    return m;
+  }
+  /** The calls that change the mailbox (everything but reads). */
+  get writes(): string[] {
+    return this.calls.filter((c) => !/^(getMessage|replyAddress|countMessages) /.test(c));
+  }
+  async *fetchMessages() {}
+  async countMessages() {
+    this.calls.push("countMessages -");
+    return 0;
+  }
+  async getMessage(externalId: string) {
+    this.calls.push(`getMessage ${externalId}`);
+    const m = this.message(externalId);
+    return { externalId, subject: m.subject, from: m.from, body: m.body, snippet: m.snippet };
+  }
+  async replyAddress(externalId: string) {
+    this.calls.push(`replyAddress ${externalId}`);
+    const m = this.message(externalId);
+    return extractAddress(m.replyTo || "") ?? extractAddress(m.from);
+  }
+  async ensureLabel(name: string) {
+    this.calls.push(`ensureLabel ${name}`);
+    return `Label_${name.replace(/[^A-Za-z0-9]/g, "_")}`;
+  }
+  async applyLabel(id: string, labelId: string) {
+    this.calls.push(`applyLabel ${id} ${labelId}`);
+  }
+  async removeLabel(id: string, labelId: string) {
+    this.calls.push(`removeLabel ${id} ${labelId}`);
+  }
+  async archive(id: string) {
+    this.calls.push(`archive ${id}`);
+    return ["INBOX", "CATEGORY_UPDATES"];
+  }
+  async unarchive(id: string, labels: string[]) {
+    this.calls.push(`unarchive ${id} ${labels.join(",")}`);
+  }
+  async star(id: string) {
+    this.calls.push(`star ${id}`);
+  }
+  async unstar(id: string) {
+    this.calls.push(`unstar ${id}`);
+  }
+  async saveReplyDraft(externalId: string, draft: { body: string }, existingDraftId?: string): Promise<SavedReplyDraft> {
+    this.calls.push(`saveReplyDraft ${externalId}`);
+    const m = this.message(externalId);
+    const to = extractAddress(m.replyTo || "") ?? extractAddress(m.from) ?? "";
+    if (existingDraftId && this.drafts.has(existingDraftId)) {
+      this.drafts.set(existingDraftId, draft.body);
+      return { draftId: existingDraftId, openUrl: null, to, updated: true };
+    }
+    const draftId = `d${++this.draftNo}`;
+    this.drafts.set(draftId, draft.body);
+    return { draftId, openUrl: `https://mail.google.com/mail/#drafts?compose=${draftId}`, to, updated: false };
+  }
+  async deleteReplyDraft(draftId: string) {
+    this.calls.push(`deleteReplyDraft ${draftId}`);
+    this.drafts.delete(draftId);
   }
 }
 

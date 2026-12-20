@@ -241,3 +241,58 @@ test("migration: data section moves one profile into account + identity + connec
     await client.query(`drop schema "${scratch}" cascade`);
   }
 });
+
+// Replays every migration in a scratch schema, then the run_jobs one again (and again): re-running is a no-op.
+test("migration: run_jobs migration applied twice is a no-op", async () => {
+  const scratch = `mig_runjobs_${Date.now()}`;
+  const names = fs
+    .readdirSync(migrationsDir, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && fs.existsSync(path.join(migrationsDir, e.name, "migration.sql")))
+    .map((e) => e.name)
+    .sort();
+  const sql = readMigration("_run_jobs");
+  // (The guarded type creation is a DO block, whose body starts with BEGIN: only a statement of its own counts.)
+  const code = sql.replace(/--.*$/gm, ""); // the header comment names these words on purpose
+  assert.ok(!/^\s*(begin|commit)\s*;/im.test(code) && !/\bconcurrently\b/i.test(code), "no transaction control, no CONCURRENTLY");
+
+  await client.query(`create schema "${scratch}"`);
+  try {
+    const c = new Client({ connectionString });
+    await c.connect();
+    try {
+      await c.query(`set search_path to "${scratch}"`);
+      for (const name of names) await c.query(fs.readFileSync(path.join(migrationsDir, name, "migration.sql"), "utf8"));
+
+      const ws = "55555555-5555-4555-8555-555555555555";
+      await c.query(`insert into accounts (id, workspace_id) values ('66666666-6666-4666-8666-666666666666', $1)`, [ws]);
+      await c.query(
+        `insert into connections (id, workspace_id, account_id, provider, address, provider_account_id, access_token, refresh_token)
+         values ('77777777-7777-4777-8777-777777777777', $1, '66666666-6666-4666-8666-666666666666', 'gmail', 'a@x.test', 'a@x.test', 'a', 'r')`,
+        [ws],
+      );
+      const insertRun = () =>
+        c.query(
+          `insert into run_jobs (id, workspace_id, connection_id, job_key, kind, payload, updated_at)
+           values (gen_random_uuid(), $1, '77777777-7777-4777-8777-777777777777', 'k1', 'free', '{}', now())`,
+          [ws],
+        );
+      await insertRun();
+
+      await c.query(sql); // second application
+      await c.query(sql); // and a third
+
+      assert.equal((await c.query(`select count(*)::int as n from run_jobs`)).rows[0].n, 1, "the row survives");
+      const indexes = (await c.query(`select indexname from pg_indexes where schemaname = current_schema() and tablename = 'run_jobs'`)).rows.map((r) => r.indexname);
+      assert.deepEqual(indexes.sort(), ["run_jobs_pkey", "run_jobs_workspace_id_connection_id_state_idx", "run_jobs_workspace_id_job_key_key"]);
+      const types = await c.query(`select count(*)::int as n from pg_type t join pg_namespace n on n.oid = t.typnamespace where n.nspname = $1 and t.typname = 'RunState'`, [scratch]);
+      assert.equal(types.rows[0].n, 1, "one RunState type");
+      await assert.rejects(insertRun(), /unique|duplicate/i); // the key is unique per workspace
+      await c.query(`delete from connections where id = '77777777-7777-4777-8777-777777777777'`);
+      assert.equal((await c.query(`select count(*)::int as n from run_jobs`)).rows[0].n, 0, "the run goes with its connection");
+    } finally {
+      await c.end();
+    }
+  } finally {
+    await client.query(`drop schema "${scratch}" cascade`);
+  }
+});

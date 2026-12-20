@@ -6,6 +6,24 @@ import { inspect } from "node:util";
 import { AiBadAnswer, AiRejected, AiUnavailable, isCanceled } from "../services/aiErrors";
 import { startFakeAi, UPSTREAM_ERROR_TEXT } from "./helpers/fakeAi";
 import type { FakeAi } from "./helpers/fakeAi";
+import { bindRuntime, runtime } from "../module/runtime";
+import { settingsFrom } from "../module/settings";
+
+// The timeout now lives in the bound settings, not in process.env: these tests keep setting the env var as before and
+// call this to re-bind the settings the way the standalone bootstrap reads them.
+const bindTimeoutFromEnv = () => {
+  const rt = runtime();
+  const s = rt.settings;
+  const next = settingsFrom({
+    CRYPTO_SECRET: s.cryptoSecret,
+    GOOGLE_CLIENT_ID: s.googleClientId,
+    GOOGLE_CLIENT_SECRET: s.googleClientSecret,
+    GOOGLE_CONNECT_REDIRECT_URI: s.googleConnectRedirectUri,
+    AI_SERVICE_URL: s.aiServiceUrl,
+    AI_REPLY_TIMEOUT_MS: process.env.AI_REPLY_TIMEOUT_MS,
+  });
+  bindRuntime({ ...rt, settings: next });
+};
 
 // The AI client against an HTTP fake of the AI service. The fake proves the request shape and the error
 // mapping, nothing about what a real model does.
@@ -170,18 +188,24 @@ test("the timeout passed to the client is 45000 by default, AI_REPLY_TIMEOUT_MS 
   const before = process.env.AI_REPLY_TIMEOUT_MS;
   try {
     delete process.env.AI_REPLY_TIMEOUT_MS;
+    bindTimeoutFromEnv();
     await suggestReply(input, { http: spy });
     process.env.AI_REPLY_TIMEOUT_MS = "1234";
+    bindTimeoutFromEnv();
     await suggestReply(input, { http: spy });
     process.env.AI_REPLY_TIMEOUT_MS = "not a number";
+    bindTimeoutFromEnv();
     await suggestReply(input, { http: spy });
     process.env.AI_REPLY_TIMEOUT_MS = "0";
+    bindTimeoutFromEnv();
     await suggestReply(input, { http: spy });
     process.env.AI_REPLY_TIMEOUT_MS = "1234";
+    bindTimeoutFromEnv();
     await suggestReply(input, { http: spy, timeoutMs: 77 });
   } finally {
     if (before === undefined) delete process.env.AI_REPLY_TIMEOUT_MS;
     else process.env.AI_REPLY_TIMEOUT_MS = before;
+    bindTimeoutFromEnv();
   }
   assert.deepEqual(seen, [45000, 1234, 45000, 45000, 77]);
 });
@@ -190,10 +214,12 @@ test("a short AI_REPLY_TIMEOUT_MS really times out against a hanging service", a
   fake.hang();
   const before = process.env.AI_REPLY_TIMEOUT_MS;
   process.env.AI_REPLY_TIMEOUT_MS = "60";
+  bindTimeoutFromEnv();
   try {
     await assert.rejects(suggestReply(input, { http: client() }), (e: Error) => e instanceof AiUnavailable);
   } finally {
     if (before === undefined) delete process.env.AI_REPLY_TIMEOUT_MS;
     else process.env.AI_REPLY_TIMEOUT_MS = before;
+    bindTimeoutFromEnv();
   }
 });

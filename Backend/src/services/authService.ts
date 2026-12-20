@@ -1,3 +1,5 @@
+import { errorFields } from "../utils/logFields";
+import { consoleLogger } from "../standalone/logger";
 import { google } from "googleapis";
 import { config } from "../config";
 import * as accountRepo from "../repositories/accountRepo";
@@ -65,7 +67,7 @@ const sendVerification = async (identityId: string, email: string, pendingHash: 
     email,
     "Confirm your Shiori email",
     `Open this link to confirm your email address (valid for 24 hours):\n\n${link}\n\nIf you did not sign up, ignore this message.`,
-  ).catch((e) => console.error("Verification mail failed:", (e as Error)?.message));
+  ).catch((e) => consoleLogger.error("Verification mail failed", errorFields(e)));
 };
 
 // Succeeds the same way whether or not the email is already registered, so the caller learns nothing.

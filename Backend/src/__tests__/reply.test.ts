@@ -55,6 +55,7 @@ class Stub implements MailProvider {
     return null;
   }
   async applyLabel() {}
+  async removeLabel() {}
   async archive() {
     return [];
   }
@@ -305,6 +306,7 @@ class RouteStub implements MailProvider {
     return null;
   }
   async applyLabel() {}
+  async removeLabel() {}
   async archive() {
     return [];
   }

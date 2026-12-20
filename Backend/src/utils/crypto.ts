@@ -1,7 +1,9 @@
 import crypto from "crypto";
+import { runtime } from "../module/runtime";
 
 const ALGORITHM = "aes-256-cbc";
-const SECRET_KEY = process.env.CRYPTO_SECRET!; // must be 32 bytes
+// The key (32 bytes) comes from the bound runtime, read at call time.
+const secretKey = () => Buffer.from(runtime().settings.cryptoSecret);
 const IV_LENGTH = 16;
 
 // 🔐 Encrypt
@@ -10,7 +12,7 @@ export function encrypt(text: string): string {
 
   const cipher = crypto.createCipheriv(
     ALGORITHM,
-    Buffer.from(SECRET_KEY),
+    secretKey(),
     iv
   );
 
@@ -29,7 +31,7 @@ export function decrypt(text: string): string {
 
   const decipher = crypto.createDecipheriv(
     ALGORITHM,
-    Buffer.from(SECRET_KEY),
+    secretKey(),
     iv
   );
 
