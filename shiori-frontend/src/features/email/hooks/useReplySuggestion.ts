@@ -12,6 +12,9 @@ import { useEmailDetail } from "./useEmailDetail";
 /** The backend refuses a draft body outside 1 to 10000 characters (plan R5). */
 export const MAX_DRAFT_CHARS = 10_000;
 
+/** Characters as the backend counts them: code points, so an emoji is one, not two UTF-16 units. */
+export const countChars = (text: string) => Array.from(text).length;
+
 export type ReplyPhase = "idle" | "loading" | "ready";
 export type SavedState = Pick<SavedDraft, "savedIn" | "savedAt" | "openUrl">;
 
@@ -37,6 +40,8 @@ export const useReplySuggestion = (email: EmailListItem) => {
   const [generated, setGenerated] = useState("");
   const [failure, setFailure] = useState<ReplyFailure | null>(null);
   const [saving, setSaving] = useState(false);
+  /** The save was refused because the message has no address to reply to: retrying cannot work until a new suggestion or message. */
+  const [noAddress, setNoAddress] = useState(false);
   const [savedNow, setSavedNow] = useState<SavedState | null>(null);
   /** The text of the last successful save in this drawer; null when nothing was saved here (a draft may still exist). */
   const [savedText, setSavedText] = useState<string | null>(null);
@@ -82,6 +87,7 @@ export const useReplySuggestion = (email: EmailListItem) => {
       if (stale()) return dropped();
       setTextValue(res.suggestion.body);
       setGenerated(res.suggestion.body);
+      setNoAddress(false);
       setSuggestedCanDraft(res.canDraft);
       setHasResult(true);
       setReadyCount((n) => n + 1);
@@ -130,7 +136,7 @@ export const useReplySuggestion = (email: EmailListItem) => {
   const save = useCallback(async () => {
     if (savingRef.current) return;
     const body = text;
-    if (!body.trim() || body.length > MAX_DRAFT_CHARS) return;
+    if (noAddress || !body.trim() || countChars(body) > MAX_DRAFT_CHARS) return;
     const accountId = useAuthStore.getState().user?.id;
     if (!accountId) return;
     savingRef.current = true;
@@ -153,12 +159,15 @@ export const useReplySuggestion = (email: EmailListItem) => {
     } catch (err) {
       if (!alive.current || useAuthStore.getState().user?.id !== accountId) return;
       const failed = toReplyFailure(err, "save");
-      if (failed !== "canceled") setFailure(failed);
+      if (failed !== "canceled") {
+        setFailure(failed);
+        if (failed.kind === "no_address") setNoAddress(true);
+      }
     } finally {
       savingRef.current = false;
       if (alive.current) setSaving(false);
     }
-  }, [connectionId, externalId, queryClient, text]);
+  }, [connectionId, externalId, noAddress, queryClient, text]);
 
   const copy = useCallback(async () => {
     if (!text) return;
@@ -208,6 +217,7 @@ export const useReplySuggestion = (email: EmailListItem) => {
     dismissFailure: () => setFailure(null),
     retry,
     saving,
+    noAddress,
     saved: savedNow ?? data?.replyDraft ?? null,
     canDraft: suggestedCanDraft ?? data?.canDraft ?? false,
     announcement,

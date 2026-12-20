@@ -299,6 +299,35 @@ test.describe("failures", () => {
     await expect(dialog(page).getByText("Draft saved")).toHaveCount(0);
   });
 
+  test("no reply address: after the failed save, Save stays off with a hint and the text and Copy stay; a new suggestion re-enables it", async ({ page, expectResponse }) => {
+    expectResponse(`${SAVE} 422`);
+    const state = threeMailboxes();
+    state.emails[0].from = "Billing Team"; // no address in the From header: the backend answers 422 no_reply_address
+    await open(page, state);
+    await edit(page, "My careful edit");
+    const save = dialog(page).getByRole("button", { name: "Save as draft in Gmail" });
+    await expect(save).toBeEnabled();
+    await save.click();
+    const alert = dialog(page).getByRole("alert").filter({ hasText: "This message has no address to reply to." });
+    await expect(alert).toBeVisible();
+    await expect(save).toBeDisabled();
+    await expect(dialog(page).getByText("No address to reply to, so there is no draft to save. Copy the reply instead.")).toBeVisible();
+    await expect(textarea(page)).toHaveValue("My careful edit");
+    await expect(dialog(page).getByRole("button", { name: "Copy reply" })).toBeEnabled();
+    // Dismissing the notice does not bring a pointless retry back, and editing does not either.
+    await alert.getByRole("button", { name: "Dismiss" }).click();
+    await textarea(page).fill("My careful edit, again");
+    await expect(save).toBeDisabled();
+    await expect(dialog(page).getByText(/^No address to reply to/)).toBeVisible();
+    expect(saveCalls(state)).toBe(1);
+    // A new suggestion is a new chance: Save works again and the hint goes.
+    await dialog(page).getByRole("button", { name: "Suggest again" }).click();
+    await dialog(page).getByRole("button", { name: "Replace" }).click();
+    await expect(textarea(page)).toHaveValue(REPLY);
+    await expect(save).toBeEnabled();
+    await expect(dialog(page).getByText(/^No address to reply to/)).toHaveCount(0);
+  });
+
   test("a mailbox that refuses drafts says so and Copy stays", async ({ page, expectResponse }) => {
     expectResponse(`${SAVE} 422`);
     const { state } = await open(page);
@@ -432,6 +461,28 @@ test.describe("copy and save", () => {
     await expect(dialog(page).getByText("Draft saved in Gmail. Nothing was sent.")).toBeVisible();
     await expect(dialog(page).getByRole("link", { name: "Open draft in Gmail" })).toBeVisible();
     await expect(textarea(page)).toHaveCount(0);
+  });
+});
+
+test.describe("draft length", () => {
+  // The backend allows 10 000 characters (code points). An emoji is two UTF-16 units but one character.
+  test("the limit counts characters, not UTF-16 units: 6000 emoji are saved, 10001 are refused", async ({ page }) => {
+    const { state } = await open(page);
+    await suggest(page);
+    const save = dialog(page).getByRole("button", { name: "Save as draft in Gmail" });
+    await textarea(page).fill("😀".repeat(6000));
+    await expect(dialog(page).getByText(/too long to save as a draft/)).toHaveCount(0);
+    await expect(save).toBeEnabled();
+    await save.click();
+    await expect(dialog(page).getByText("Draft saved in Gmail. Nothing was sent.")).toBeVisible();
+    expect(saveCalls(state)).toBe(1);
+    expect((state.bodies.find((b) => b.call === SAVE)!.body.body as string).length).toBe(12_000);
+    await textarea(page).fill("😀".repeat(10_001));
+    await expect(dialog(page).getByText(/too long to save as a draft/)).toBeVisible();
+    await expect(dialog(page).getByRole("button", { name: "Update draft" })).toBeDisabled();
+    await textarea(page).fill("😀".repeat(10_000));
+    await expect(dialog(page).getByText(/too long to save as a draft/)).toHaveCount(0);
+    await expect(dialog(page).getByRole("button", { name: "Update draft" })).toBeEnabled();
   });
 });
 
@@ -774,6 +825,36 @@ test.describe("screenshots @shots", () => {
       await dialog(page).getByRole("button", { name: "Replace" }).click();
       await expect(dialog(page).getByRole("alert").filter({ hasText: "not available" })).toBeVisible();
       await snap("error");
+    });
+
+    test(`reply drawer no address and deleted message ${theme}`, async ({ page, expectResponse }, info) => {
+      expectResponse(`${SAVE} 422`);
+      expectResponse(`GET /email/${CONN_A}/ext2 404`);
+      const snap = async (name: string) => {
+        await settle(page);
+        await page.screenshot({ path: `e2e/screenshots/reply-${name}-${theme}-${info.project.name}.png`, fullPage: false });
+      };
+      await page.addInitScript((t) => {
+        try {
+          localStorage.setItem("theme", t);
+        } catch {
+          /* sandboxed frame */
+        }
+      }, theme);
+      const state = threeMailboxes();
+      state.emails[0].from = "Billing Team";
+      await open(page, state);
+      await suggest(page);
+      await dialog(page).getByRole("button", { name: "Save as draft in Gmail" }).click();
+      await expect(dialog(page).getByText(/^No address to reply to/)).toBeVisible();
+      await dialog(page).getByRole("heading", { level: 3, name: "Reply" }).evaluate((el) => el.scrollIntoView({ block: "start" }));
+      await snap("no-address");
+      await page.keyboard.press("Escape");
+      await expect(dialog(page)).toHaveCount(0);
+      state.forced[`GET /email/${CONN_A}/ext2`] = { status: 404, body: { message: "Not found" } };
+      await opener(page, "Your weekly digest").click();
+      await expect(dialog(page).getByRole("alert")).toContainText("This message is no longer in the mailbox.");
+      await snap("deleted");
     });
   }
 });

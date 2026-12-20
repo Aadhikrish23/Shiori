@@ -69,10 +69,16 @@ const Body = ({ email }: { email: EmailListItem }) => {
   }
 
   if (detail.isError) {
-    const needsReconnect = apiStatus(detail.error) === 409;
+    const status = apiStatus(detail.error);
+    const needsReconnect = status === 409;
     return (
       <div className="flex flex-col gap-3">
-        {needsReconnect ? (
+        {status === 404 ? (
+          // Deleted in the mailbox (or never there): nothing to retry.
+          <Notice tone="warn" urgent title="This message is no longer in the mailbox.">
+            This is the preview from the last time Shiori read it.
+          </Notice>
+        ) : needsReconnect ? (
           <Notice
             tone="warn"
             urgent

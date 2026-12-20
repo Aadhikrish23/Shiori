@@ -866,6 +866,19 @@ test.describe("message drawer", () => {
     await expect(dialog(page).locator("iframe")).toBeVisible();
   });
 
+  test("a message deleted in the mailbox says so calmly, with no Try again, and keeps the preview", async ({ page, expectResponse }) => {
+    expectResponse(`GET /email/${CONN_A}/ext1 404`);
+    const { state } = await open(page);
+    state.forced[`GET /email/${CONN_A}/ext1`] = { status: 404, body: { message: "Not found" } };
+    await opener(page, "Invoice 2214 is due Friday").click();
+    const notice = dialog(page).getByRole("alert");
+    await expect(notice).toContainText("This message is no longer in the mailbox.");
+    await expect(notice).not.toContainText("Could not load");
+    await expect(dialog(page).getByRole("button", { name: "Try again" })).toHaveCount(0);
+    await expect(dialog(page).getByText("Invoice 2214 is due Friday. Preview text for message 1.")).toBeVisible();
+    await expect(dialog(page).locator("iframe")).toHaveCount(0);
+  });
+
   test("Open in Gmail targets the right mailbox", async ({ page }) => {
     await open(page);
     await opener(page, "Venue contract for review").click();

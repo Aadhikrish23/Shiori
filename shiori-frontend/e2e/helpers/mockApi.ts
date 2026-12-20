@@ -804,7 +804,7 @@ const routes: Array<[string, RegExp, Handler]> = [
       const target = replyTarget(state, route, params[0], params[1]);
       if (!target) return;
       const text = typeof body.body === "string" ? body.body.trim() : "";
-      if (!text || text.length > 10_000)
+      if (!text || Array.from(text).length > 10_000) // the backend counts characters (code points), not UTF-16 units
         return json(route, 400, { message: "The draft must be 1 to 10000 characters.", code: "bad_request" });
       if (!state.reply.canDraft)
         return json(route, 422, { message: "This mailbox cannot save drafts.", code: "draft_not_supported" });

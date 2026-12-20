@@ -10,7 +10,7 @@ import Field, { Select, Textarea } from "../../../shared/ui/components/Field";
 import LinkButton from "../../../shared/ui/components/LinkButton";
 import Notice from "../../../shared/ui/components/Notice";
 import { providerLabel } from "../../../shared/ui/providerIcons";
-import { MAX_DRAFT_CHARS, useReplySuggestion } from "../hooks/useReplySuggestion";
+import { MAX_DRAFT_CHARS, countChars, useReplySuggestion } from "../hooks/useReplySuggestion";
 import { safeDraftUrl } from "../lib/draftUrl";
 import { hasPlaceholders } from "../lib/placeholders";
 import type { ReplyFailure } from "../lib/replyFailure";
@@ -143,8 +143,8 @@ const ReplySuggestion = ({ email, onDirtyChange, leaveRequested = false, onDisca
   const address = email.connection.address;
   const mailbox = providerLabel(email.connection.provider);
   const draftUrl = safeDraftUrl(r.saved?.openUrl);
-  const overBy = r.text.length - MAX_DRAFT_CHARS;
-  const canSave = r.canDraft && r.text.trim() !== "" && overBy <= 0;
+  const overBy = countChars(r.text) - MAX_DRAFT_CHARS;
+  const canSave = r.canDraft && !r.noAddress && r.text.trim() !== "" && overBy <= 0;
   const failureHere = (step: ReplyFailure["step"]) => (r.failure?.step === step ? r.failure : null);
 
   // Controls that stay mounted for the whole life of the section, so focus can always land on one of them.
@@ -293,6 +293,9 @@ const ReplySuggestion = ({ email, onDirtyChange, leaveRequested = false, onDisca
               </Button>
             )}
           </div>
+          {r.canDraft && r.noAddress && (
+            <p className="text-sm text-muted">No address to reply to, so there is no draft to save. Copy the reply instead.</p>
+          )}
           {r.copyFailed && <p className="text-sm text-muted">Could not copy. Select the text and copy it yourself.</p>}
           {r.canDraft && r.saved && (
             <p className="text-sm text-muted">Replaces the saved draft with this text, including any edits made in {providerLabel(r.saved.savedIn)}.</p>
