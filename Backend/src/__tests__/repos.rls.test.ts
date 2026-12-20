@@ -223,6 +223,23 @@ const TABLE: Entry[] = [
     // Accounts get a random workspace from the database, which the policy refuses for B: nothing is created anywhere.
     cases: () => [[() => accountRepo.create({ displayName: "evil" }), throwsRls]],
   },
+  {
+    repo: "accountRepo",
+    fn: "ensure",
+    cases: () => [
+      // A's account id under B's own workspace: the row is invisible to B, so the insert hits the primary key and the
+      // answer is "this id belongs to someone else". Nothing of A is returned or overwritten.
+      [() => accountRepo.ensure(A.accountId, WS_B), new Rejects((e) => e instanceof accountRepo.AccountWorkspaceMismatch, "AccountWorkspaceMismatch")],
+      // A's id under A's workspace, asked by B: the policy refuses the write outright.
+      [() => accountRepo.ensure(A.accountId, WS_A), throwsRls],
+    ],
+  },
+  {
+    repo: "accountRepo",
+    fn: "AccountWorkspaceMismatch",
+    pure: true,
+    cases: () => [[async () => new accountRepo.AccountWorkspaceMismatch().message, (r) => assert.equal(r, "account belongs to another workspace")]],
+  },
   { repo: "accountRepo", fn: "findById", cases: () => [[() => accountRepo.findById(A.accountId), isNull]] },
   { repo: "accountRepo", fn: "remove", cases: () => [[() => accountRepo.remove(A.accountId), isUndefined]] },
 
@@ -580,6 +597,7 @@ test("rls sweep: the seed has data a leak could show (guards against an empty sw
   // Workspace A sees its own rows through the same repos, so an empty answer for B really is row-level security.
   await s.as(WS_A, async () => {
     assert.equal((await accountRepo.findById(A.accountId))?.id, A.accountId);
+    assert.equal((await accountRepo.ensure(A.accountId, WS_A)).workspaceId, WS_A);
     assert.equal((await connectionRepo.findById(A.connA))?.id, A.connA);
     assert.equal((await msgRepo.findByMessage(A.connA, "m1"))?.subject, A.subject);
     assert.equal((await identityRepo.findPasswordByEmail(A.email))?.id, A.identityId);
