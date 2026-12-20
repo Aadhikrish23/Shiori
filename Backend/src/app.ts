@@ -13,6 +13,7 @@ import labelConfigRoutes from "./routes/labelConfig.routes";
 import scheduleRoutes from "./routes/schedule.routes";
 import { makeRequireAuth, requireAuth } from "./middlewares/auth.middleware";
 import { requireSameOrigin } from "./middlewares/originCheck";
+import type { AuthRequest } from "./types/express";
 
 export type CreateAppOptions = {
   // Mount the tag router.
@@ -22,6 +23,10 @@ export type CreateAppOptions = {
   sessionSecret?: string;
   // Reverse proxies in front of the app (hops). Defaults to TRUST_PROXY; unset means none.
   trustProxy?: number;
+  // Per-account limits of the two reply routes (default: 20 suggestions and 60 draft saves per 10 minutes, on unless
+  // `rateLimit` is false). An object overrides the numbers even when `rateLimit` is false; `false` turns that one off.
+  suggestRateLimit?: false | { limit: number; windowMs: number };
+  draftRateLimit?: false | { limit: number; windowMs: number };
 };
 
 const resolveSessionSecret = (given?: string) => {
@@ -74,6 +79,24 @@ export const createApp = (options: CreateAppOptions = {}) => {
     });
   const limiters = rateLimitOption ? { login: makeLimiter(true), register: makeLimiter(false) } : undefined;
 
+  // Reply routes: counted per signed-in account (never per address), so one account cannot use up another's turns.
+  const replyLimiter = (given: CreateAppOptions["suggestRateLimit"], dflt: { limit: number; windowMs: number }) => {
+    const chosen = given === undefined ? (rateLimitOption === false ? false : dflt) : given;
+    if (!chosen) return undefined;
+    return rateLimit({
+      windowMs: chosen.windowMs,
+      limit: chosen.limit,
+      standardHeaders: "draft-7",
+      legacyHeaders: false,
+      keyGenerator: (req) => (req as AuthRequest).user?.id ?? "anonymous",
+      message: { message: "Too many reply requests. Try again in a few minutes.", code: "rate_limited" },
+    });
+  };
+  const replyLimiters = {
+    suggestLimiter: replyLimiter(options.suggestRateLimit, { limit: 20, windowMs: 10 * 60 * 1000 }),
+    draftLimiter: replyLimiter(options.draftRateLimit, { limit: 60, windowMs: 10 * 60 * 1000 }),
+  };
+
   app.use("/api/auth", createAuthRoutes({ limiters }));
   // A browser that opens the Google connect link without a session goes to the sign-in page, not to a JSON 401.
   const connectGuard = makeRequireAuth(undefined, { htmlRedirect: () => `${config.frontendUrl}/auth/login` });
@@ -87,7 +110,7 @@ export const createApp = (options: CreateAppOptions = {}) => {
   // message routes come after the process routes: both live under /api/email.
   const emailRouter = Router();
   emailRouter.use(createProcessRoutes());
-  emailRouter.use(createMessageRoutes());
+  emailRouter.use(createMessageRoutes(replyLimiters));
   app.use("/api/email", requireAuth, emailRouter);
   app.use("/api/labels", requireAuth, labelConfigRoutes);
   app.use("/api/schedule", requireAuth, scheduleRoutes);

@@ -221,9 +221,51 @@ test("hostile html: normal-size results stay correct next to the hostile shapes"
   assert.equal(toPlainText("<p>&amp;lt; &AMP; &unknown; &#0; &#xD800;</p>"), "&lt; & &unknown; &#0; &#xD800;");
 });
 
-test("a tag that does not close within 2000 characters is text, a short one is a tag", () => {
-  assert.equal(toPlainText("<p>ok</p><a " + "x".repeat(3000) + ">tail"), "ok\n<a " + "x".repeat(3000) + ">tail");
+test("a tag that does not close within 100000 characters is text; a long data: URI or tracking href is still a tag", () => {
+  assert.equal(toPlainText("<p>ok</p><a " + "x".repeat(150_000) + ">tail"), "ok\n<a " + "x".repeat(150_000) + ">tail");
   assert.equal(toPlainText('<a href="' + "x".repeat(1500) + '">link</a>'), "link");
+  // Not mangled any more: a tag longer than the old 2000-character limit.
+  assert.equal(toPlainText('<p>ok</p><a href="data:image/png;base64,' + "A".repeat(50_000) + '">img</a>tail'), "ok\nimg tail");
+  assert.equal(toPlainText('<a href="https://t.test/c?u=' + "z".repeat(3000) + '">go</a> now'), "go now");
+});
+
+test("hostile html: long tags and far-away > stay linear at 1 MB (the lookahead is not what keeps it fast)", () => {
+  const shapes: [string, string][] = [
+    ["<a + 1 MB of x, no >", "<a " + "x".repeat(HOSTILE)],
+    ["<a + 1 MB then >", "<a " + "x".repeat(HOSTILE) + ">tail"],
+    ["<p + 99 990 x + > repeated", fill("<p " + "x".repeat(99_990) + ">")],
+    ["<p + 100 010 x + > repeated", fill("<p " + "x".repeat(100_010) + ">")],
+    ["<a<a<a...> where > is 99 000 away", fill("<a") + ">"],
+    ["<a ...> x N with 5 KB hrefs", fill('<a href="' + "q".repeat(5000) + '">l</a>')],
+  ];
+  for (const [name, html] of shapes) {
+    const text = timed(`toPlainText ${name}`, () => toPlainText(html));
+    assert.equal(typeof text, "string", name);
+    const prepared = timed(`prepare ${name}`, () => prepareEmailForModel({ subject: "s", from: "f", body: html, snippet: "" }));
+    assert.ok(prepared.body.length <= 6000 + "\n[...truncated]".length, name);
+  }
+});
+
+test("prepareEmailForModel: a 26 MB plain-text body is cut before it is scanned (under 200 ms)", () => {
+  for (const [name, unit] of [
+    ["words", "lorem ipsum dolor "],
+    ["CRLF lines", "line of text\r\n"],
+    ["zero-width", "a\u200B"],
+    ["one 26 MB word", "x"],
+    ["lone <", "< "],
+  ] as const) {
+    const big = unit.repeat(Math.ceil(26_000_000 / unit.length));
+    const out = timed(`prepare ${name}`, () => prepareEmailForModel({ subject: "s", from: "f", body: big, snippet: "" }));
+    assert.ok(out.body.length > 0 && out.body.length <= 6000 + "\n[...truncated]".length, name);
+  }
+  // The start of the text is what is kept.
+  const out = prepareEmailForModel({ subject: "s", from: "f", body: "START " + "y".repeat(26_000_000), snippet: "" });
+  assert.ok(out.body.startsWith("START yyy"));
+  // A huge snippet used as the fallback is cut too.
+  const snip = timed("prepare huge snippet", () =>
+    prepareEmailForModel({ subject: "s", from: "f", body: "", snippet: "&amp; ".repeat(5_000_000) }),
+  );
+  assert.ok(snip.body.length <= 6000 + "\n[...truncated]".length);
 });
 
 test("html is cut to 400 KB before anything runs, and the text before the cut is kept", () => {

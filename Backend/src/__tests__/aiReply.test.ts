@@ -86,7 +86,7 @@ test("ai down: refused, timeout (timeoutMs 50 vs hang) and upstream 503 are all 
 });
 
 test("an upstream 4xx is AiRejected and carries only the status number", async () => {
-  for (const code of [400, 404, 422, 429]) {
+  for (const code of [400, 401, 403, 404, 413, 422]) {
     fake.status(code);
     await assert.rejects(suggestReply(input, { http: client() }), (thrown: unknown) => {
       assert.ok(thrown instanceof AiRejected);
@@ -103,6 +103,21 @@ test("an upstream 4xx is AiRejected and carries only the status number", async (
       for (const secret of [UPSTREAM_ERROR_TEXT, "Friday", "pat@x.test", "Lunch?", fake.url]) {
         assert.ok(!shown.includes(secret), `${secret} must not appear`);
       }
+      return true;
+    });
+  }
+});
+
+test("an upstream 408 and 429 are AiUnavailable (busy or slow, not our bug), with no upstream text", async () => {
+  for (const code of [408, 429]) {
+    fake.status(code);
+    await assert.rejects(suggestReply(input, { http: client() }), (thrown: unknown) => {
+      assert.ok(thrown instanceof AiUnavailable, `${code}`);
+      assert.ok(!(thrown instanceof AiRejected));
+      const e = thrown as Error;
+      assert.equal(e.message, "The reply assistant is not available right now.");
+      const shown = [e.message, e.stack ?? "", inspect(e, { depth: 6, showHidden: true })].join("\n");
+      assert.ok(!shown.includes(UPSTREAM_ERROR_TEXT) && !shown.includes("Friday"));
       return true;
     });
   }

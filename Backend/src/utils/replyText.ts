@@ -148,7 +148,9 @@ export const isTone = (v: unknown): v is Tone => typeof v === "string" && (TONES
 
 const TRUNCATED = "\n[...truncated]";
 const HTML_INPUT_CAP = 400_000; // a pathological body is cut before any scan
-const TAG_LOOKAHEAD = 2000; // a "<" whose ">" is further away is text, not a tag
+// A "<" whose ">" is further away is text, not a tag. Long enough for a data: URI or a tracking href. Not what keeps
+// the scan linear: the next ">" is remembered, so a failed search is never repeated.
+const TAG_LOOKAHEAD = 100_000;
 const MODEL_REPLY_INPUT_CAP = 100_000;
 const MODEL_SUBJECT_CAP = 300;
 const MODEL_SENDER_CAP = 200;
@@ -291,8 +293,10 @@ export function prepareEmailForModel(m: { subject: string; from: string; body: s
   sender: string;
   body: string;
 } {
-  const text =
-    stripInvisible(toPlainText(m.body)).trim() || stripInvisible(decodeEntities(String(m.snippet ?? ""))).trim();
+  // Cut first: whatever scans the text (HTML or not) never sees more than 400 KB, whatever the mail holds.
+  const body = String(m.body ?? "").slice(0, HTML_INPUT_CAP);
+  const snippet = String(m.snippet ?? "").slice(0, HTML_INPUT_CAP);
+  const text = stripInvisible(toPlainText(body)).trim() || stripInvisible(decodeEntities(snippet)).trim();
   return {
     subject: cutCodePoints(oneLine(String(m.subject ?? "").slice(0, SUBJECT_INPUT_CAP)), MODEL_SUBJECT_CAP),
     sender: cutCodePoints(oneLine(String(m.from ?? "").slice(0, SUBJECT_INPUT_CAP)), MODEL_SENDER_CAP),

@@ -141,8 +141,9 @@ model Connection {
   isRunning          Boolean      @default(false) @map("is_running")
   runningType        RunningType? @map("running_type")
 
-  messages ProcessedMessage[]
-  labels   LabelConnection[]
+  messages    ProcessedMessage[]
+  labels      LabelConnection[]
+  replyDrafts ReplyDraft[]
 
   // One mailbox can belong to one account only (the DB index spans workspaces on purpose).
   @@unique([provider, providerAccountId])
@@ -181,6 +182,24 @@ model ProcessedMessage {
   @@index([connectionId, processedAt])
   @@index([connectionId, isArchived, isImportant])
   @@map("processed_messages")
+}
+
+// One reply draft per (connection, message): ids only, never any text of the email or of the draft.
+// A repeat save updates the draft named here instead of making a second one.
+model ReplyDraft {
+  id              String     @id @default(uuid()) @db.Uuid
+  workspaceId     String     @map("workspace_id") @db.Uuid
+  connectionId    String     @map("connection_id") @db.Uuid
+  connection      Connection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  externalId      String     @map("external_id")
+  providerDraftId String     @map("provider_draft_id")
+  openUrl         String?    @map("open_url")
+  createdAt       DateTime   @default(now()) @map("created_at")
+  updatedAt       DateTime   @updatedAt @map("updated_at")
+
+  @@unique([connectionId, externalId])
+  @@index([workspaceId, connectionId])
+  @@map("reply_drafts")
 }
 
 // Label definitions belong to the account and are shared by its connections.

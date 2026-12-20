@@ -37,7 +37,7 @@ const replyTimeoutMs = () => Number(process.env.AI_REPLY_TIMEOUT_MS) || 45000;
 
 // Asks the AI service for one reply. Sends exactly {email:{subject,sender,body}, tone} and nothing else.
 // No answer, a timeout or a 5xx is AiUnavailable; a 200 without text, or the service's own 502 (it got
-// nothing usable from the model), is AiBadAnswer; a 4xx is our bug and
+// nothing usable from the model), is AiBadAnswer; a 4xx other than 408/429 is our bug and
 // becomes AiRejected (the status number only); a cancel (opts.signal) is rethrown so the caller can ignore it.
 export async function suggestReply(
   data: ReplyAiInput,
@@ -58,7 +58,9 @@ export async function suggestReply(
       const status = err.response?.status;
       // The AI service answers 502 when the model said nothing usable (its contract), which is not "down".
       if (status === 502) throw new AiBadAnswer();
-      if (status === undefined || status >= 500) throw new AiUnavailable(); // refused, DNS, timeout, 5xx
+      // Refused, DNS, timeout, 5xx; and 408/429 (the service or a gateway in front of it is slow or busy, which
+      // is "not available right now", not a bug of ours).
+      if (status === undefined || status >= 500 || status === 408 || status === 429) throw new AiUnavailable();
       throw new AiRejected(status); // 4xx: only the number is kept
     }
     throw err;
