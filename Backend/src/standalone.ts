@@ -13,6 +13,7 @@ import type { StandaloneJobs } from "./standalone/bullJobs";
 import { createStandaloneContext, createStandaloneDb } from "./standalone/ctx";
 import { readEnv } from "./standalone/env";
 import { consoleLogger } from "./standalone/logger";
+import { errorFields } from "./utils/logFields";
 import { createRedisBus, redisPublisher, startSocketRelay } from "./standalone/socketRelay";
 import type { RedisBus } from "./standalone/socketRelay";
 
@@ -54,7 +55,7 @@ export async function startStandalone(options: StandaloneOptions = {}): Promise<
       try {
         await step();
       } catch (err) {
-        console.error("shutdown step failed:", err);
+        consoleLogger.error("shutdown step failed", errorFields(err));
       }
     }
   };

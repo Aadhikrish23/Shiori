@@ -11,6 +11,15 @@ import { cleanupAccounts, makeAccount, newRun } from "./helpers/fakes";
 import { recordingLogger, testEnvironment } from "./helpers/ctx";
 
 const accounts: string[] = [];
+
+// True when `needle` appears anywhere in the value, walking objects, arrays and Error instances (message, stack, own props).
+const containsText = (value: unknown, needle: string, seen = new Set<unknown>()): boolean => {
+  if (typeof value === "string") return value.includes(needle);
+  if (value === null || typeof value !== "object" || seen.has(value)) return false;
+  seen.add(value);
+  if (value instanceof Error && (value.message.includes(needle) || (value.stack ?? "").includes(needle))) return true;
+  return Reflect.ownKeys(value).some((k) => containsText((value as Record<PropertyKey, unknown>)[k], needle, seen));
+};
 const env = readEnv(testEnvironment());
 const open = (extra: Partial<Parameters<typeof createStandaloneDb>[0]> = {}) => {
   const logger = recordingLogger();
@@ -40,14 +49,15 @@ test("standaloneCtx: forEachWorkspace visits each account's workspace once and s
       await new Promise((r) => setImmediate(r));
       running--;
       seen.push(ws);
-      if (ws === a.workspaceId) throw new Error("boom in one workspace");
+      if (ws === a.workspaceId) throw Object.assign(new Error("boom in one workspace SELECT token='s3cret'"), { code: "P2002", meta: { query: "s3cret" } });
     });
     assert.equal(overlap, 1, "one after another");
     for (const ws of mine) assert.equal(seen.filter((x) => x === ws).length, 1, `workspace ${ws} visited once`);
     assert.equal(new Set(seen).size, seen.length, "no workspace twice");
     const failures = logger.lines.filter((l) => l.level === "error" && l.message === "job failed for a workspace");
     assert.deepEqual(failures.map((f) => f.fields?.workspaceId), [a.workspaceId]);
-    assert.equal(failures[0]!.fields?.error, "boom in one workspace");
+    assert.deepEqual(failures[0]!.fields, { workspaceId: a.workspaceId, errorName: "Error", errorCode: "P2002" });
+    assert.ok(!containsText(logger.lines, "boom in one workspace") && !containsText(logger.lines, "s3cret"), "the message text and what it carries are never logged");
   } finally {
     await close();
   }

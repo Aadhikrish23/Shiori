@@ -23,12 +23,29 @@ export const createModule: CreateModule = async (ctx: ModuleContext): Promise<Hi
   const pool = ctx.db.createPool(pg.Pool);
   const client = new PrismaClient({ adapter: new PrismaPg(pool, { schema: ctx.db.schema }) });
 
-  bindDb({ prisma: withoutBatching(client), schema: ctx.db.schema });
-  bindRuntime({ settings, logger: ctx.logger, now: ctx.clock, random: ctx.random });
-  setEmailQueue(new RunJobsQueue({ enqueue: ctx.jobs.enqueue.bind(ctx.jobs) }));
-  registerJobs({ jobs: ctx.jobs, db: ctx.db, now: ctx.clock });
+  const unwind = async (endPool: boolean) => {
+    await client.$disconnect().catch(() => {});
+    // On a normal shutdown the host ends the pools it handed out. A module that never got that far ends its own.
+    if (endPool && !pool.ended) await pool.end().catch(() => {});
+    unbindDb();
+    unbindRuntime();
+    setEmailQueue(null);
+    setPublisher(null);
+  };
 
-  const router = createShioriRouter({ authenticated: createAuthenticated(ctx.auth.getAuth), tags: true });
+  // The caller never receives onShutdown when this throws, so a failure after the first binding undoes what was bound.
+  let router: ReturnType<typeof createShioriRouter>;
+  try {
+    bindDb({ prisma: withoutBatching(client), schema: ctx.db.schema });
+    bindRuntime({ settings, logger: ctx.logger, now: ctx.clock, random: ctx.random });
+    setEmailQueue(new RunJobsQueue({ enqueue: ctx.jobs.enqueue.bind(ctx.jobs) }));
+    registerJobs({ jobs: ctx.jobs, db: ctx.db, now: ctx.clock });
+
+    router = createShioriRouter({ authenticated: createAuthenticated(ctx.auth.getAuth), tags: true });
+  } catch (err) {
+    await unwind(true);
+    throw err;
+  }
 
   return {
     router,
@@ -44,12 +61,7 @@ export const createModule: CreateModule = async (ctx: ModuleContext): Promise<Hi
       }
     },
     async onShutdown() {
-      // The host ends the pools it created; the client only lets go of what it holds.
-      await client.$disconnect().catch(() => {});
-      unbindDb();
-      unbindRuntime();
-      setEmailQueue(null);
-      setPublisher(null);
+      await unwind(false);
     },
   };
 };

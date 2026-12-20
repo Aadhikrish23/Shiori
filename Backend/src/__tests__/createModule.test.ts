@@ -1,6 +1,7 @@
 import { test, after, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import IORedis from "ioredis";
+import pg from "pg";
 import cron from "node-cron";
 import { prisma } from "../db/prisma";
 import { createModule } from "../hina";
@@ -102,6 +103,36 @@ test("createModule: never constructs a BullMQ Queue, Worker, IORedis or node-cro
     assert.equal(m.jobs.enqueued.length, 0);
   } finally {
     await m.down();
+  }
+});
+
+test("createModule: a failure after the first binding unbinds everything and ends the pool", async () => {
+  const t = testContext();
+  let pool: pg.Pool | undefined;
+  const createPool = t.ctx.db.createPool.bind(t.ctx.db);
+  const ctx = {
+    ...t.ctx,
+    db: { ...t.ctx.db, createPool: (<P,>(C: new (config: Record<string, unknown>) => P) => (pool = createPool(C) as unknown as pg.Pool) as unknown as P) as typeof t.ctx.db.createPool, forEachWorkspace: t.ctx.db.forEachWorkspace, withWorkspace: t.ctx.db.withWorkspace },
+    jobs: {
+      ...t.jobs,
+      handle: () => {
+        throw new Error("registerJobs broke");
+      },
+    },
+  };
+  try {
+    const published: string[] = [];
+    setPublisher(async (channel) => void published.push(channel));
+    await assert.rejects(async () => createModule(ctx), /registerJobs broke/);
+    assert.throws(() => schemaName(), DbNotBound);
+    assert.throws(() => runtime(), RuntimeNotBound);
+    assert.throws(() => getEmailQueue(), QueueNotBound);
+    await publish("x", {});
+    assert.deepEqual(published, [], "the publisher is back to the no-op");
+    assert.ok(pool, "the module asked for its pool");
+    assert.equal((pool as pg.Pool & { ended: boolean }).ended, true, "the pool it took is ended");
+  } finally {
+    await t.standaloneDb.close();
   }
 });
 

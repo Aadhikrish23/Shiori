@@ -4,6 +4,7 @@ import { ProblemError } from "../module/contract";
 import { assertSchemaName } from "../module/db";
 import type { AuthRequest } from "../types/express";
 import type { StandaloneEnv } from "./env";
+import { errorFields } from "../utils/logFields";
 import { consoleLogger } from "./logger";
 
 // The module context standalone Shiori hands to createModule (the same one the Hina host builds, from different parts).
@@ -19,8 +20,6 @@ export interface StandaloneDb {
 // A session timezone of UTC (Hina convention) so time-of-day logic never depends on the machine.
 const poolConfig = (connectionString: string): Record<string, unknown> => ({ connectionString, options: "-c timezone=UTC" });
 
-const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
 // The module's database access without a host: the one Postgres of this install, no row-level security. Whatever scoping
 // there is comes from the module's own filters, which is why `forEachWorkspace` can simply visit every workspace.
 export function createStandaloneDb(o: { connectionString: string; schema: string; logger: Logger; Pool?: typeof pg.Pool }): StandaloneDb {
@@ -28,7 +27,7 @@ export function createStandaloneDb(o: { connectionString: string; schema: string
   const Base = o.Pool ?? pg.Pool;
   const pools: pg.Pool[] = [];
   const track = (pool: pg.Pool) => {
-    pool.on("error", (err: Error) => o.logger.warn("module pool error", { error: err.message }));
+    pool.on("error", (err: Error) => o.logger.warn("module pool error", errorFields(err)));
     pools.push(pool);
     return pool;
   };
@@ -45,7 +44,7 @@ export function createStandaloneDb(o: { connectionString: string; schema: string
         try {
           await fn(workspaceId);
         } catch (err) {
-          o.logger.error("job failed for a workspace", { workspaceId, error: messageOf(err) });
+          o.logger.error("job failed for a workspace", { workspaceId, ...errorFields(err) });
         }
       }
     },

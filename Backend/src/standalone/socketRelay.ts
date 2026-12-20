@@ -3,6 +3,8 @@ import type { RequestHandler } from "express";
 import { createClient } from "redis";
 import { accountRoom, initSocket } from "../config/socket";
 import type { Publish } from "../queue/publish";
+import { errorFields } from "../utils/logFields";
+import { consoleLogger } from "./logger";
 
 // The Redis side of live job progress: the worker publishes "job-progress" / "job-complete" on Redis, and every account's
 // sockets (room acct:<id>) receive the ones that carry their accountId.
@@ -18,7 +20,7 @@ export interface RedisBus {
 export function createRedisBus(url: string): RedisBus {
   const pub = createClient({ url });
   const sub = createClient({ url });
-  const onError = (label: string) => (err: unknown) => console.error(`❌ Redis ${label} error:`, err);
+  const onError = (label: string) => (err: unknown) => consoleLogger.error(`Redis ${label} error`, errorFields(err));
   pub.on("error", onError("pub"));
   sub.on("error", onError("sub"));
   return {
@@ -49,7 +51,7 @@ const relay = (io: ReturnType<typeof initSocket>, event: "job-progress" | "job-c
     if (typeof data?.accountId !== "string") return;
     io.to(accountRoom(data.accountId)).emit(event, data);
   } catch (err) {
-    console.error("❌ Socket emit error:", err);
+    consoleLogger.error("Socket emit error", errorFields(err));
   }
 };
 
