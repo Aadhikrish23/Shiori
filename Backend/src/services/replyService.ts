@@ -82,6 +82,9 @@ export async function suggest(
 
 // Saves for one message run one after another: a double click or a second tab updates the draft the first
 // one made instead of making another. Keyed by connection and message; the unique index is the backstop.
+// Per process only, like the rate limiter. With two instances (or a restart mid-save) two saves for one message
+// can run at once and make two drafts in the mailbox. And if the provider call succeeds but the reply_drafts row save then
+// fails, the draft exists in the mailbox without a row, so the next save creates a duplicate. Both are known.
 const queues = new Map<string, Promise<unknown>>();
 function inQueue<T>(key: string, job: () => Promise<T>): Promise<T> {
   const run = (queues.get(key) ?? Promise.resolve()).then(job);
@@ -123,11 +126,13 @@ export async function saveDraft(connection: Connection, externalId: string, body
     const existing = await replyDraftRepo.find(connection.id, externalId);
     // The provider falls back to a new draft when the stored one is gone (sent or deleted by the person).
     const saved = await provider.saveReplyDraft!(externalId, { body: text }, existing?.providerDraftId);
+    // A link is kept only when it is https (never http:, javascript: or data:); the frontend checks it again.
+    const openUrl = typeof saved.openUrl === "string" && saved.openUrl.startsWith("https://") ? saved.openUrl : null;
     const row = await replyDraftRepo.save(connection.workspaceId, connection.id, externalId, {
       providerDraftId: saved.draftId,
-      openUrl: saved.openUrl,
+      openUrl,
     });
-    return { ...saved, savedAt: row.updatedAt, savedIn: provider.provider };
+    return { ...saved, openUrl, savedAt: row.updatedAt, savedIn: provider.provider };
   });
 }
 

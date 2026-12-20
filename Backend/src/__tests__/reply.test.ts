@@ -515,10 +515,15 @@ const sendOffences = (sources: Record<string, string>) =>
   Object.entries(sources).flatMap(([file, text]) =>
     SEND_PATTERNS.filter(([, re]) => re.test(text)).map(([name]) => `${file}: ${name}`),
   );
-const SCOPE_URL = /https:\/\/www\.googleapis\.com\/auth\/[A-Za-z0-9._-]+/g;
+// Any Google scope URL in the source must be one of the two we use. The full-access scope is the bare
+// https://mail.google.com/ (it can send); links like https://mail.google.com/mail/?authuser=... are not scopes.
+const SCOPE_URLS = [
+  /https:\/\/www\.googleapis\.com\/auth\/[A-Za-z0-9._-]+/g,
+  /https:\/\/mail\.google\.com\/(?![A-Za-z0-9._~%?#&=+-])/g,
+];
 const scopeOffences = (sources: Record<string, string>) =>
   Object.entries(sources).flatMap(([file, text]) =>
-    (text.match(SCOPE_URL) ?? [])
+    SCOPE_URLS.flatMap((re) => text.match(re) ?? [])
       .filter((u) => u !== GMAIL_SCOPE && u !== EMAIL_SCOPE)
       .map((u) => `${file}: unexpected scope ${u}`),
   );
@@ -539,7 +544,10 @@ const readSources = (): Record<string, string> => {
   return out;
 };
 
-test("no send: no provider method, scope or API call can send", () => {
+// gmail.modify alone does NOT stop a send (users.messages.send accepts it too), so this is not a permission
+// proof: it proves that no send code, route or extra scope exists in the source. gmailNoSend.test.ts proves it
+// at run time for the Gmail provider.
+test("no send: the source holds no send call, send route or extra scope (gmail.modify alone does not prevent sending; the absence of send code does)", () => {
   assert.equal(GMAIL_SCOPE, "https://www.googleapis.com/auth/gmail.modify");
   assert.equal(EMAIL_SCOPE, "https://www.googleapis.com/auth/userinfo.email");
   const sources = readSources();
@@ -590,6 +598,23 @@ test("no send: the guard fails on a send call or a send scope (proven on samples
   // The scope check catches any scope beyond the two.
   assert.notDeepEqual(scopeOffences({ "x.ts": 'const s = "https://www.googleapis.com/auth/gmail.send"' }), []);
   assert.notDeepEqual(scopeOffences({ "x.ts": 'const s = "https://www.googleapis.com/auth/gmail.compose"' }), []);
+  // The full-access scope (can send) in any quoting; ordinary mail.google.com links are not scopes.
+  for (const full of [
+    'const s = "https://mail.google.com/"',
+    "scope: ['https://mail.google.com/']",
+    "const s = `https://mail.google.com/`;",
+    'scopes: ["https://mail.google.com/", "x"]',
+    "https://mail.google.com/",
+  ]) {
+    assert.notDeepEqual(scopeOffences({ "x.ts": full }), [], `must be caught: ${full}`);
+  }
+  for (const link of [
+    "`https://mail.google.com/mail/${authuser}#drafts?compose=${id}`",
+    '"https://mail.google.com/mail/?authuser=a%40b.test#inbox"',
+    "https://mail.google.com/mail/u/0/",
+  ]) {
+    assert.deepEqual(scopeOffences({ "x.ts": link }), [], `must not be flagged: ${link}`);
+  }
   assert.deepEqual(scopeOffences({ "x.ts": `const s = "${GMAIL_SCOPE}"; const t = "${EMAIL_SCOPE}"` }), []);
 });
 
@@ -931,6 +956,38 @@ test("second save updates the same draft, one create", async () => {
     "ids only: no text column",
   );
   assert.ok(!JSON.stringify(rows).includes("version"), "no draft text is stored");
+});
+
+test("openUrl is stored and returned only when it starts with https://, else null", async () => {
+  const a = await user();
+  const stub = await stubOf(a.connection.id);
+  const real = stub.saveReplyDraft!.bind(stub);
+  const cases: [string, string][] = [
+    ["m1", "http://mail.google.com/mail/#drafts?compose=1"],
+    ["m2", "javascript:alert(1)"],
+  ];
+  for (const [id, url] of cases) {
+    stub.saveReplyDraft = async (externalId, draft, existing) => ({ ...(await real(externalId, draft, existing)), openUrl: url });
+    const r = await a.c.post(`${reply(a.connection.id, id)}/reply-draft`, { body: "Hello" });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.draft.openUrl, null, `response for ${url}`);
+    const row = await prisma.replyDraft.findFirst({ where: { connectionId: a.connection.id, externalId: id } });
+    assert.equal(row!.openUrl, null, `stored for ${url}`);
+  }
+  // An https link is kept as given; a null from the provider stays null.
+  stub.saveReplyDraft = async (externalId, draft, existing) => ({
+    ...(await real(externalId, draft, existing)),
+    openUrl: "https://mail.google.com/mail/#drafts?compose=zz",
+  });
+  const ok = await a.c.post(`${reply(a.connection.id, "m1")}/reply-draft`, { body: "Hello again" });
+  assert.equal(ok.json.draft.openUrl, "https://mail.google.com/mail/#drafts?compose=zz");
+  assert.equal((await prisma.replyDraft.findFirst({ where: { connectionId: a.connection.id, externalId: "m1" } }))!.openUrl, "https://mail.google.com/mail/#drafts?compose=zz");
+  stub.saveReplyDraft = async (externalId, draft, existing) => ({ ...(await real(externalId, draft, existing)), openUrl: null });
+  const none = await a.c.post(`${reply(a.connection.id, "m1")}/reply-draft`, { body: "Third" });
+  assert.equal(none.json.draft.openUrl, null);
+  // The detail shows the same stored value.
+  const detail = await a.c.get(reply(a.connection.id, "m1"));
+  assert.equal(detail.json.replyDraft.openUrl, null);
 });
 
 test("two concurrent saves make one draft (and different messages are not serialised)", async () => {
