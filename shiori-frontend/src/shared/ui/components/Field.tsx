@@ -1,5 +1,5 @@
 import { cloneElement, useId } from "react";
-import type { InputHTMLAttributes, ReactElement, SelectHTMLAttributes } from "react";
+import type { ComponentProps, InputHTMLAttributes, ReactElement, SelectHTMLAttributes } from "react";
 import { cn } from "../cn";
 
 interface FieldProps {
@@ -40,12 +40,13 @@ export const Field = ({ label, hint, error, children, className }: FieldProps) =
   );
 };
 
-const control =
-  "h-11 w-full rounded-control border border-line-strong bg-surface px-3 text-base text-ink placeholder:text-faint " +
+const fieldBase =
+  "w-full rounded-control border border-line-strong bg-surface px-3 text-base text-ink placeholder:text-faint " +
   "transition-[border-color] duration-[120ms] ease-out-soft hover:border-ink aria-[invalid=true]:border-danger " +
   // One ring, not a border and a ring side by side: the border turns accent and the outline sits flush against it.
   "focus-visible:border-accent focus-visible:outline-offset-0 aria-[invalid=true]:focus-visible:border-danger aria-[invalid=true]:focus-visible:outline-danger " +
-  "disabled:cursor-not-allowed disabled:opacity-50 md:h-9";
+  "disabled:cursor-not-allowed disabled:opacity-50";
+const control = `${fieldBase} h-11 md:h-9`;
 
 export const Input = ({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) => (
   <input className={cn(control, className)} {...rest} />
@@ -55,6 +56,11 @@ export const Select = ({ className, children, ...rest }: SelectHTMLAttributes<HT
   <select className={cn(control, "pr-8", className)} {...rest}>
     {children}
   </select>
+);
+
+/** Several lines of text. Same border and focus rules as Input; grows with the person's drag, never past the column. */
+export const Textarea = ({ className, ...rest }: ComponentProps<"textarea">) => (
+  <textarea className={cn(fieldBase, "min-h-40 resize-y py-2 leading-normal", className)} {...rest} />
 );
 
 export default Field;

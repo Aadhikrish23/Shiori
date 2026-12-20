@@ -82,7 +82,7 @@ export interface MockDraft {
   externalId: string;
   draftId: string;
   body: string;
-  /** Set when saved through the API; a draft seeded by a test without it is shown as saved "now". */
+  /** Set when saved through the API; a draft seeded by a test without it is stamped the first time the detail is read. */
   savedAt?: string;
 }
 
@@ -761,6 +761,8 @@ const routes: Array<[string, RegExp, Handler]> = [
       if (!e) return json(route, 404, NOT_FOUND);
       if (c.status === "needs_reconnect") return json(route, 409, RECONNECT_BODY);
       const saved = state.drafts.find((d) => d.connectionId === c.id && d.externalId === e.externalId);
+      // A draft a test seeded without a time is stamped on first sight, so every later read of it says the same thing.
+      if (saved) saved.savedAt ??= new Date().toISOString();
       return json(route, 200, {
         messageId: e.externalId,
         connectionId: e.connectionId,
@@ -770,7 +772,7 @@ const routes: Array<[string, RegExp, Handler]> = [
         snippet: e.snippet,
         canDraft: state.reply.canDraft,
         replyDraft: saved
-          ? { savedIn: "gmail", savedAt: saved.savedAt ?? new Date().toISOString(), openUrl: draftUrl(c, saved.draftId) }
+          ? { savedIn: "gmail", savedAt: saved.savedAt, openUrl: draftUrl(c, saved.draftId) }
           : null,
       });
     }),

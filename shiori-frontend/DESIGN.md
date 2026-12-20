@@ -179,6 +179,17 @@ message came from.
   full-page capture of a fixed layer is not evidence of anything. The phone project runs at `deviceScaleFactor: 1`, because
   with 2 Chrome lays a sandboxed message frame out at half its size and any capture of the drawer looks clipped.
 
+## Reply section (message drawer)
+
+"Reply" is an h3 section under the message's action row, divided from it by a 1 px `--border` rule, not a card. One quiet
+line says nothing is sent and what leaves the browser. The tone select and the one primary button share a row (stacked,
+full width, on phones); the button is primary until there is a suggestion, then "Suggest again" is secondary and "Save as
+draft in Gmail" takes the accent. The suggestion is a plain `<textarea dir="auto">`, never HTML, and Copy comes before Save
+so the reading order matches the keyboard order. Waiting is the button's own spinner with the label "Writing a reply" and a
+Cancel beside it; nothing else moves. Failures are `urgent` Notices chosen by kind (the server's text is never shown);
+a saved draft is an `ok` Notice with the link to Gmail as its action. Status goes to one always-present polite live region
+("Writing a reply", "Reply ready", "Copied", "Draft saved"), not to a progress feed. There is no send action anywhere.
+
 ## Ban list
 
 Gradient orbs and ambient blurred blobs; cursor glow or any pointer-following effect; particle fields; glassmorphism and
@@ -191,6 +202,6 @@ headings; a modal where an inline notice will do.
 ## Components (shared/ui)
 
 Button (primary, secondary, ghost, danger, danger-outline and danger-quiet for a destructive action that is offered but not the next step; sm/md; loading), DismissButton, Card/Panel (+ title slot), Badge (neutral, accent, ok, warn,
-danger), Field (label, hint, error, `aria-describedby`) and Input/Select, ConnectionChip, EmptyState, Dialog (portal,
+danger), Field (label, hint, error, `aria-describedby`) and Input/Select/Textarea (the same border and focus rules; the textarea is at least 10rem tall and resizes vertically only), ConnectionChip, EmptyState, Dialog (portal,
 focus trap, Esc, `aria-modal`, returns focus), Spinner and Skeleton, Notice (inline) and Toast. Layout: AppShell with skip
 link, Sidebar (rail), top bar, drawer under 768 px, theme toggle (Sun/Moon, `aria-label` states the action).

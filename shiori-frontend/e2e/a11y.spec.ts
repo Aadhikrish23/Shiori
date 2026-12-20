@@ -172,6 +172,14 @@ for (const theme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: "Invoice 2214 is due Friday", exact: true }).click();
       await expect(dialog).toBeVisible();
       await visit("message drawer");
+      // the Reply section in its states: a suggestion with a placeholder hint, the saved draft, and a failure
+      await dialog.getByRole("button", { name: "Suggest reply" }).click();
+      await expect(dialog.getByRole("textbox", { name: /^Suggested reply/ })).toBeVisible();
+      await visit("message drawer, reply ready");
+      await dialog.getByRole("button", { name: "Save as draft in Gmail" }).click();
+      await expect(dialog.getByText("Draft saved in Gmail. Nothing was sent.")).toBeVisible();
+      await visit("message drawer, draft saved");
+      expect(await h1Count(page)).toBe(1);
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Process mailboxes" }).click();
       await expect(dialog).toBeVisible();

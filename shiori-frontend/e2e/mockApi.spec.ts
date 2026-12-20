@@ -176,7 +176,7 @@ test.describe("mock API contract", () => {
       body: { suggestion: { subject: "Re: Invoice 2214 is due Friday", body: "Hello. [your answer]" }, canDraft: true },
     });
     expect(state.bodies.filter((b) => b.call.endsWith("/suggest-reply")).map((b) => b.body)).toEqual([{ tone: "formal" }]);
-    // No tone is neutral; an unknown tone is a 400 with a code and nothing is generated.
+    // A request with no tone is accepted (the backend reads it as neutral); the unknown tone is refused in the next test.
     expect((await call(page, "POST", `/email/${CONN_A}/ext1/suggest-reply`, {})).status).toBe(200);
   });
 
@@ -236,6 +236,17 @@ test.describe("mock API contract", () => {
     const noAddress = await call(page, "POST", path, { body: "text" });
     expect(noAddress.status).toBe(422);
     expect(noAddress.body.code).toBe("no_reply_address");
+  });
+
+  test("mock: a seeded draft without a time reports the same savedAt on every read", async ({ page }) => {
+    const { state } = await mockApi(page, seededState());
+    state.drafts.push({ connectionId: CONN_A, externalId: "ext1", draftId: "seed-1", body: "earlier" });
+    await page.goto("/dashboard");
+    const first = (await call(page, "GET", `/email/${CONN_A}/ext1`)).body.replyDraft;
+    await expect.poll(() => Date.now() - Date.parse(first.savedAt)).toBeGreaterThan(5); // time passes between the reads
+    const second = (await call(page, "GET", `/email/${CONN_A}/ext1`)).body.replyDraft;
+    expect(first.savedAt).toMatch(/^\d{4}-\d\d-\d\dT/);
+    expect(second.savedAt).toBe(first.savedAt);
   });
 
   test("mock: detail carries canDraft and replyDraft after a save", async ({ page }) => {
@@ -301,7 +312,9 @@ test.describe("mock API contract", () => {
       }
     }, `http://localhost:3000/api/email/${CONN_A}/ext1/suggest-reply`);
     expect(outcome).toBe("AbortError");
-    await page.waitForTimeout(450);
+    // The aborted request's timer was set first and has the same length as this one's, so once this answer is back the
+    // aborted handler has run to its end: no sleeping, and a throw inside it would already have failed the fixture.
+    expect((await call(page, "POST", `/email/${CONN_A}/ext1/suggest-reply`, {})).status).toBe(200);
     expect((await call(page, "GET", "/connections")).status).toBe(200); // the mock is still answering
   });
 

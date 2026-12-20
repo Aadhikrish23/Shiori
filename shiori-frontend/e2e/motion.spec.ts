@@ -136,6 +136,13 @@ const tour = async (page: Page, isMobile: boolean, mode: "normal" | "reduced", p
     await page.getByRole("button", { name: "Invoice 2214 is due Friday", exact: true }).click();
     await expect(dialog).toBeVisible();
     await check("message drawer");
+    // the Reply section: writing (the spinner), the suggestion, the saved draft
+    await dialog.getByRole("button", { name: "Suggest reply" }).click();
+    await expect(dialog.getByRole("textbox", { name: /^Suggested reply/ })).toBeVisible();
+    await check("message drawer, reply ready");
+    await dialog.getByRole("button", { name: "Save as draft in Gmail" }).click();
+    await expect(dialog.getByText("Draft saved in Gmail. Nothing was sent.")).toBeVisible();
+    await check("message drawer, draft saved");
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await page.getByRole("button", { name: "Process mailboxes" }).click();

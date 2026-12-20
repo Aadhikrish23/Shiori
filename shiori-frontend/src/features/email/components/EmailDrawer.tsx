@@ -15,6 +15,7 @@ import { useMessageActions } from "../hooks/useMessageActions";
 import type { ActionFailure, MessageAction } from "../hooks/useMessageActions";
 import { buildSrcDoc, hasRemoteImages, looksLikeHtml } from "../lib/messageHtml";
 import ActionNotice from "./ActionNotice";
+import ReplySuggestion from "./ReplySuggestion";
 
 const ACTION_LABEL: Record<EmailAction, string> = {
   needs_action: "Needs action",
@@ -200,6 +201,8 @@ const EmailDrawer = ({ email, colorIndex, onClose, onUpdate }: Props) => {
           </div>
 
           {failure && <ActionNotice failure={failure} onDismiss={() => setFailure(null)} />}
+
+          <ReplySuggestion key={`reply:${email.connectionId}/${email.externalId}`} email={email} />
 
           <Body key={`${email.connectionId}/${email.externalId}`} email={email} />
         </div>
