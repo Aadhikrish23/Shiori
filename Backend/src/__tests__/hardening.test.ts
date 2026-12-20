@@ -265,6 +265,36 @@ test("any other error is a 500 { message: 'Something went wrong' } that leaks no
   }
 });
 
+test("an upstream client error (axios or gaxios, any 4xx status) is a plain 500, never passed through", async () => {
+  const app = express();
+  const upstream = (status: number, extra: object = {}) =>
+    Object.assign(new Error(`Request failed with status code ${status}`), { status, isAxiosError: true, ...extra });
+  app.get("/u401", () => {
+    throw upstream(401, { response: { status: 401 } });
+  });
+  app.get("/u429", () => {
+    throw upstream(429, { response: { status: 429 } });
+  });
+  app.get("/u403", () => {
+    throw Object.assign(new Error("insufficient permissions"), { code: 403, statusCode: 403, status: 403 });
+  });
+  app.use(errorHandler);
+  const base = await serve(app);
+  const originalError = console.error;
+  const logged: string[] = [];
+  console.error = (...args: unknown[]) => void logged.push(args.map(String).join(" "));
+  try {
+    for (const path of ["/u401", "/u429", "/u403"]) {
+      const r = await send(base, "GET", path);
+      assert.equal(r.status, 500, path);
+      assert.deepEqual(r.json, { message: "Something went wrong" }, path);
+    }
+  } finally {
+    console.error = originalError;
+  }
+  assert.equal(logged.length, 3, "the detail is logged");
+});
+
 // ---------- B6: origin check ----------
 
 test("state-changing requests from another origin are 403; no Origin and the frontend's own pass", async () => {
