@@ -84,6 +84,14 @@ const FailureNotice = ({
 
 interface Props {
   email: EmailListItem;
+  /** Tells the drawer whether the person has typed edits that exist nowhere else (it asks before closing then). */
+  onDirtyChange?: (dirty: boolean) => void;
+  /** The drawer was asked to close while there are such edits: ask what to do instead of discarding them. */
+  leaveRequested?: boolean;
+  /** "Discard": the person agreed to lose the edits, the drawer may close. */
+  onDiscard?: () => void;
+  /** "Keep editing": stay. */
+  onKeepEditing?: () => void;
 }
 
 /**
@@ -91,20 +99,37 @@ interface Props {
  * a draft in the mailbox the mail arrived in. There is no send action anywhere: the person sends from their mailbox.
  * Mount it with a `key` of connection and message, so another message starts clean and leaving aborts the request.
  */
-const ReplySuggestion = ({ email }: Props) => {
+const ReplySuggestion = ({ email, onDirtyChange, leaveRequested = false, onDiscard, onKeepEditing }: Props) => {
   const r = useReplySuggestion(email);
   const uid = useId();
   const rootRef = useRef<HTMLElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const lastReady = useRef(0);
 
-  // A finished suggestion puts the cursor in the text, ready to edit.
+  // A finished suggestion puts the cursor in the text, ready to edit. Only when focus is still where the person pressed
+  // the button (or nowhere): someone who has already moved on to Copy, Save or the message is not pulled back.
   useEffect(() => {
     if (r.readyCount > lastReady.current) {
       lastReady.current = r.readyCount;
-      textRef.current?.focus();
+      const active = document.activeElement;
+      const panel = rootRef.current?.closest('[role="dialog"]');
+      if (!active || active === document.body || active === panel || active.hasAttribute("data-reply-generate")) textRef.current?.focus();
     }
   }, [r.readyCount]);
+
+  const dirtyForClose = r.dirtyForClose;
+  useEffect(() => {
+    onDirtyChange?.(dirtyForClose);
+  }, [dirtyForClose, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+
+  const showLeave = leaveRequested && dirtyForClose;
+  const leaveRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!showLeave) return;
+    leaveRef.current?.scrollIntoView({ block: "nearest" });
+    leaveRef.current?.querySelector<HTMLElement>("[data-reply-keep]")?.focus();
+  }, [showLeave]);
 
   if (!r.available) return null;
 
@@ -117,12 +142,28 @@ const ReplySuggestion = ({ email }: Props) => {
   const canSave = r.canDraft && r.text.trim() !== "" && overBy <= 0;
   const failureHere = (step: ReplyFailure["step"]) => (r.failure?.step === step ? r.failure : null);
 
+  // Controls that stay mounted for the whole life of the section, so focus can always land on one of them.
+  const focusOn = (attr: "data-reply-generate" | "data-reply-save") => {
+    const el = rootRef.current?.querySelector<HTMLElement>(`[${attr}]`) ?? rootRef.current?.querySelector<HTMLElement>("[data-reply-generate]");
+    el?.focus();
+  };
   const onCancel = () => {
     r.cancel();
-    rootRef.current?.querySelector<HTMLElement>("[data-reply-generate]")?.focus();
+    focusOn("data-reply-generate");
+  };
+  const homeOf = (f: ReplyFailure) => (f.step === "save" ? "data-reply-save" : "data-reply-generate");
+  const onRetry = () => {
+    const f = r.failure;
+    r.retry();
+    if (f) focusOn(homeOf(f)); // the notice goes away with the press; focus stays on a control that is still there
+  };
+  const onDismissFailure = () => {
+    const f = r.failure;
+    r.dismissFailure();
+    if (f) focusOn(homeOf(f));
   };
 
-  const notice = (f: ReplyFailure) => <FailureNotice failure={f} address={address} onRetry={r.retry} onDismiss={r.dismissFailure} />;
+  const notice = (f: ReplyFailure) => <FailureNotice failure={f} address={address} onRetry={onRetry} onDismiss={onDismissFailure} />;
   const suggestFailure = failureHere("suggest");
   const saveFailure = failureHere("save");
 
@@ -132,7 +173,7 @@ const ReplySuggestion = ({ email }: Props) => {
         <h3 id={`${uid}-title`} className="text-md font-semibold text-ink">
           Reply
         </h3>
-        <p className="mt-0.5 text-pretty text-sm text-muted">Nothing is sent. The message text goes to the reply assistant when you press the button, and Shiori keeps no copy.</p>
+        <p className="mt-0.5 max-w-[62ch] text-pretty text-sm text-muted">Nothing is sent. The message text goes to the reply assistant when you press the button, and Shiori keeps no copy.</p>
       </div>
 
       {/* One always-present polite live region: the few things worth saying, not a progress feed. */}
@@ -161,7 +202,7 @@ const ReplySuggestion = ({ email }: Props) => {
             {loading ? "Writing a reply" : hasText ? "Suggest again" : "Suggest reply"}
           </Button>
           {loading && (
-            <Button variant="ghost" onClick={onCancel} className="w-full sm:w-auto">
+            <Button variant="secondary" onClick={onCancel} className="w-full sm:w-auto">
               Cancel
             </Button>
           )}
@@ -176,10 +217,24 @@ const ReplySuggestion = ({ email }: Props) => {
           title="Replace your edits with a new suggestion?"
           action={
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="secondary" onClick={r.confirmReplace}>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  r.confirmReplace();
+                  focusOn("data-reply-generate"); // the row goes away with the press
+                }}
+              >
                 Replace
               </Button>
-              <Button size="sm" variant="ghost" onClick={r.keepEdits}>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  r.keepEdits();
+                  textRef.current?.focus();
+                }}
+              >
                 Keep my edits
               </Button>
             </div>
@@ -222,6 +277,7 @@ const ReplySuggestion = ({ email }: Props) => {
             </Button>
             {r.canDraft && (
               <Button
+                data-reply-save
                 variant={r.saved ? "secondary" : "primary"}
                 loading={r.saving}
                 disabled={!canSave && !r.saving}
@@ -234,9 +290,39 @@ const ReplySuggestion = ({ email }: Props) => {
           </div>
           {r.copyFailed && <p className="text-sm text-muted">Could not copy. Select the text and copy it yourself.</p>}
           {r.canDraft && r.saved && (
-            <p className="text-sm text-muted">Replaces the saved draft with this text, including any edits made in Gmail.</p>
+            <p className="text-sm text-muted">Replaces the saved draft with this text, including any edits made in {providerLabel(r.saved.savedIn)}.</p>
           )}
         </>
+      )}
+
+      {showLeave && (
+        <div ref={leaveRef}>
+          <Notice
+            tone="warn"
+            urgent
+            title="Discard your edits?"
+            action={
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="secondary" onClick={() => onDiscard?.()}>
+                  Discard
+                </Button>
+                <Button
+                  data-reply-keep
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    onKeepEditing?.();
+                    textRef.current?.focus();
+                  }}
+                >
+                  Keep editing
+                </Button>
+              </div>
+            }
+          >
+            Your changes to the reply are kept nowhere else.
+          </Notice>
+        </div>
       )}
 
       {saveFailure && notice(saveFailure)}
@@ -254,7 +340,9 @@ const ReplySuggestion = ({ email }: Props) => {
               </a>
             ) : undefined
           }
-        />
+        >
+          {hasText && r.text !== r.savedText ? "The saved draft differs from the text above." : undefined}
+        </Notice>
       )}
     </section>
   );

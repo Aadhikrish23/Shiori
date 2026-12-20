@@ -1,5 +1,5 @@
 import { Archive, ArchiveRestore, ExternalLink, Star } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import Badge from "../../../shared/ui/components/Badge";
 import Button from "../../../shared/ui/components/Button";
 import { buttonClasses } from "../../../shared/ui/buttonClasses";
@@ -149,6 +149,22 @@ const Body = ({ email }: { email: EmailListItem }) => {
 const EmailDrawer = ({ email, colorIndex, onClose, onUpdate }: Props) => {
   const { perform, isBusy } = useMessageActions();
   const [failure, setFailure] = useState<ActionFailure | null>(null);
+  // Typed edits in the reply section exist nowhere else: closing (Esc, scrim, X) asks first instead of dropping them.
+  const dirtyRef = useRef(false);
+  const [leaving, setLeaving] = useState(false);
+  const onDirtyChange = useCallback((dirty: boolean) => {
+    dirtyRef.current = dirty;
+    if (!dirty) setLeaving(false);
+  }, []);
+  const requestClose = () => {
+    if (dirtyRef.current) setLeaving(true);
+    else onClose();
+  };
+  const discard = () => {
+    dirtyRef.current = false;
+    setLeaving(false);
+    onClose();
+  };
 
   const run = async (action: MessageAction) => {
     if (!email) return;
@@ -163,7 +179,7 @@ const EmailDrawer = ({ email, colorIndex, onClose, onUpdate }: Props) => {
   const busy = email ? isBusy(email) : false;
 
   return (
-    <Dialog open={!!email} onClose={onClose} title={subject} variant="side">
+    <Dialog open={!!email} onClose={requestClose} title={subject} variant="side">
       {email && (
         <div className="flex flex-col gap-4 p-5 pt-3">
           <div className="min-w-0">
@@ -202,9 +218,16 @@ const EmailDrawer = ({ email, colorIndex, onClose, onUpdate }: Props) => {
 
           {failure && <ActionNotice failure={failure} onDismiss={() => setFailure(null)} />}
 
-          <ReplySuggestion key={`reply:${email.connectionId}/${email.externalId}`} email={email} />
-
           <Body key={`${email.connectionId}/${email.externalId}`} email={email} />
+
+          <ReplySuggestion
+            key={`reply:${email.connectionId}/${email.externalId}`}
+            email={email}
+            onDirtyChange={onDirtyChange}
+            leaveRequested={leaving}
+            onDiscard={discard}
+            onKeepEditing={() => setLeaving(false)}
+          />
         </div>
       )}
     </Dialog>

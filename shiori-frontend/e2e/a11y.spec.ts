@@ -150,7 +150,9 @@ for (const theme of ["light", "dark"] as const) {
       expect(found).toEqual([]);
     });
 
-    test("signed-in screens: contrast, one h1, focus rings", async ({ page }) => {
+    test("signed-in screens: contrast, one h1, focus rings", async ({ page, expectResponse }) => {
+      expectResponse("POST /email/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/ext1/suggest-reply 503");
+      expectResponse("POST /email/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/ext1/suggest-reply 429");
       test.setTimeout(240_000); // every signed-in screen, dialogs and drawers included, scanned twice: 2 minutes on a busy machine
       const found: Low[] = [];
       const dialog = page.getByRole("dialog");
@@ -159,7 +161,7 @@ for (const theme of ["light", "dark"] as const) {
         found.push(...(await lowContrast(page, where)));
         if (rings) found.push(...(await focusRings(page, where)));
       };
-      await mockApi(page, threeMailboxes());
+      const { state } = await mockApi(page, threeMailboxes());
       await page.goto("/dashboard");
       await expect(page.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
       expect(await h1Count(page)).toBe(1);
@@ -180,7 +182,32 @@ for (const theme of ["light", "dark"] as const) {
       await expect(dialog.getByText("Draft saved in Gmail. Nothing was sent.")).toBeVisible();
       await visit("message drawer, draft saved");
       expect(await h1Count(page)).toBe(1);
+      // the rest of the notices: edits that differ from the saved draft, the confirm row, the leave question, a danger
+      // notice (assistant down) and a warn notice (too many requests)
+      const suggestPath = "POST /email/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/ext1/suggest-reply";
+      await dialog.getByRole("textbox", { name: /^Suggested reply/ }).fill("My own edit of the reply");
+      await expect(dialog.getByText("The saved draft differs from the text above.")).toBeVisible();
+      await visit("message drawer, edited after saving");
+      await dialog.getByRole("button", { name: "Suggest again" }).click();
+      await expect(dialog.getByText("Replace your edits with a new suggestion?")).toBeVisible();
+      await visit("message drawer, replace question");
+      await dialog.getByRole("button", { name: "Keep my edits" }).click();
       await page.keyboard.press("Escape");
+      await expect(dialog.getByText("Discard your edits?")).toBeVisible();
+      await visit("message drawer, discard question");
+      await dialog.getByRole("button", { name: "Keep editing" }).click();
+      state.forced[suggestPath] = { status: 503, body: { message: "down", code: "ai_unavailable" } };
+      await dialog.getByRole("button", { name: "Suggest again" }).click();
+      await dialog.getByRole("button", { name: "Replace" }).click();
+      await expect(dialog.getByRole("alert").filter({ hasText: "not available" })).toBeVisible();
+      await visit("message drawer, assistant down");
+      state.forced[suggestPath] = { status: 429, body: { message: "slow down", code: "rate_limited" } };
+      await dialog.getByRole("button", { name: "Try again" }).click();
+      await expect(dialog.getByRole("alert").filter({ hasText: "many replies" })).toBeVisible();
+      await visit("message drawer, rate limited");
+      await page.keyboard.press("Escape");
+      await dialog.getByRole("button", { name: "Discard" }).click();
+      await expect(dialog).toHaveCount(0);
       await page.getByRole("button", { name: "Process mailboxes" }).click();
       await expect(dialog).toBeVisible();
       await visit("process modal");

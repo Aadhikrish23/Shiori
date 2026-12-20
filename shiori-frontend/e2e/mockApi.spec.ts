@@ -361,6 +361,12 @@ test.describe("mock API contract", () => {
       "https://mail.google.com@evil.example/",
       "https://user:pw@mail.google.com/",
       "https://mail.google.com:8443/",
+      "https://user@mail.google.com/mail/",
+      "https://evilmail.google.com/mail/",
+      "https://notmail.google.com/",
+      "https://mail.google.com.evil.example/x",
+      "https://sub.mail.google.com/mail/",
+      "https://google.com/mail/",
       "javascript:alert(1)",
       "data:text/html,hi",
       "//mail.google.com/mail",
@@ -371,6 +377,9 @@ test.describe("mock API contract", () => {
       expect(safeDraftUrl(bad), bad).toBeNull();
     expect(safeDraftUrl(null)).toBeNull();
     expect(safeDraftUrl(undefined)).toBeNull();
+    // a capitalised host is the same host; the default https port is no port
+    expect(safeDraftUrl("https://MAIL.GOOGLE.COM/mail/")).toBe("https://mail.google.com/mail/");
+    expect(safeDraftUrl("https://mail.google.com:443/mail/")).toBe("https://mail.google.com/mail/");
   });
 
   test("hasPlaceholders finds a short [bracketed] phrase only", () => {

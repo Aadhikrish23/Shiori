@@ -38,6 +38,8 @@ export const useReplySuggestion = (email: EmailListItem) => {
   const [failure, setFailure] = useState<ReplyFailure | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedNow, setSavedNow] = useState<SavedState | null>(null);
+  /** The text of the last successful save in this drawer; null when nothing was saved here (a draft may still exist). */
+  const [savedText, setSavedText] = useState<string | null>(null);
   const [suggestedCanDraft, setSuggestedCanDraft] = useState<boolean | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [confirmingReplace, setConfirmingReplace] = useState(false);
@@ -64,6 +66,11 @@ export const useReplySuggestion = (email: EmailListItem) => {
     if (!accountId) return;
     const ac = new AbortController();
     controller.current = ac;
+    const stale = () => useAuthStore.getState().user?.id !== accountId;
+    const dropped = () => {
+      setLoading(false);
+      setAnnouncement("");
+    };
     setFailure(null);
     setConfirmingReplace(false);
     setLoading(true);
@@ -71,7 +78,8 @@ export const useReplySuggestion = (email: EmailListItem) => {
     try {
       const res = await suggestReply(connectionId, externalId, tone, ac.signal);
       // Dropped when the person canceled, left the message, or another account took over this tab meanwhile.
-      if (!alive.current || ac.signal.aborted || useAuthStore.getState().user?.id !== accountId) return;
+      if (!alive.current || ac.signal.aborted) return;
+      if (stale()) return dropped();
       setTextValue(res.suggestion.body);
       setGenerated(res.suggestion.body);
       setSuggestedCanDraft(res.canDraft);
@@ -81,6 +89,7 @@ export const useReplySuggestion = (email: EmailListItem) => {
       setAnnouncement("Reply ready");
     } catch (err) {
       if (!alive.current || ac.signal.aborted) return;
+      if (stale()) return dropped(); // an answer about another account's session says nothing to this one
       const failed = toReplyFailure(err, "suggest");
       if (failed === "canceled") return;
       setFailure(failed);
@@ -92,6 +101,8 @@ export const useReplySuggestion = (email: EmailListItem) => {
   }, [connectionId, externalId, tone]);
 
   const dirty = hasResult && text !== generated;
+  /** Typed edits that exist nowhere else: not the suggestion as it came, and not the text of the last save. */
+  const dirtyForClose = dirty && text !== savedText;
 
   const generate = useCallback(async () => {
     if (controller.current) return;
@@ -135,11 +146,12 @@ export const useReplySuggestion = (email: EmailListItem) => {
         queryClient.setQueryData<EmailDetail>(messageKeys.detail(accountId, connectionId, externalId), (d) => d && { ...d, replyDraft });
         if (alive.current) {
           setSavedNow(replyDraft);
+          setSavedText(body);
           setAnnouncement("Draft saved");
         }
       }
     } catch (err) {
-      if (!alive.current) return;
+      if (!alive.current || useAuthStore.getState().user?.id !== accountId) return;
       const failed = toReplyFailure(err, "save");
       if (failed !== "canceled") setFailure(failed);
     } finally {
@@ -190,6 +202,8 @@ export const useReplySuggestion = (email: EmailListItem) => {
     text,
     setText,
     dirty,
+    dirtyForClose,
+    savedText,
     failure,
     dismissFailure: () => setFailure(null),
     retry,

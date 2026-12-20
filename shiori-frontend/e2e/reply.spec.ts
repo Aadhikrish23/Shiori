@@ -52,6 +52,12 @@ const suggest = async (page: Page) => {
   await expect(textarea(page)).toBeVisible();
 };
 
+/** Asks for a reply and types over it: edits that exist nowhere else. */
+const edit = async (page: Page, text = "My own words, not saved anywhere") => {
+  await suggest(page);
+  await textarea(page).fill(text);
+};
+
 test.describe("reply section", () => {
   test("shows the Reply section for a Gmail message and sends nothing until the button is pressed", async ({ page }) => {
     const { state } = await open(page);
@@ -122,7 +128,7 @@ test.describe("reply section", () => {
 
   test("Cancel aborts the request, returns focus to Suggest reply, and a late answer is ignored", async ({ page }) => {
     const state = threeMailboxes();
-    state.reply.delayMs = 5000;
+    state.reply.delayMs = 20_000; // long enough that a slow machine cannot see the answer before Cancel is pressed
     const aborted: string[] = [];
     page.on("requestfailed", (r) => {
       if (r.url().endsWith("/suggest-reply") && (r.failure()?.errorText ?? "").includes("ABORTED")) aborted.push(r.url());
@@ -196,6 +202,9 @@ test.describe("reply section", () => {
     expect(state.sessionAccountId).toBe(second);
   });
 
+  // Both "late answer" tests rely on the request being aborted (Cancel, or the section unmounting when the session ends):
+  // an aborted request cannot deliver anything. The account check inside the hook is the second line, for an answer that
+  // would still arrive; it is covered by reading, not by a browser test (a real response cannot be forced through an abort).
   test("an answer that arrives after another account took over the session is dropped", async ({ page }) => {
     const second = "22222222-2222-4222-8222-222222222222";
     const state = threeMailboxes();
@@ -214,7 +223,6 @@ test.describe("reply section", () => {
     await expect(page).toHaveURL(/\/auth\/login/);
     release();
     await expect(page.getByRole("textbox", { name: /^Suggested reply/ })).toHaveCount(0);
-    await expect(page.getByText(REPLY)).toHaveCount(0);
   });
 });
 
@@ -321,18 +329,33 @@ test.describe("copy and save", () => {
     await expect(dialog(page).getByRole("button", { name: "Save as draft in Gmail" })).toHaveCount(0);
     await expect(dialog(page).getByRole("button", { name: "Update draft" })).toBeVisible();
     await expect(dialog(page).getByText("Replaces the saved draft with this text, including any edits made in Gmail.")).toBeVisible();
-    expect(state.drafts).toHaveLength(1);
-    expect(state.drafts[0].body).toBe("Edited and ready");
   });
 
   test("a non-Google openUrl shows no link", async ({ page }) => {
     const { state } = await open(page);
     await suggest(page);
-    for (const openUrl of ["https://evil.example/mail", "javascript:alert(1)", "http://mail.google.com/x", "https://mail.google.com.evil.example/x"]) {
+    const saveNow = () => dialog(page).getByRole("button", { name: /^(Save as draft in Gmail|Update draft)$/ });
+    const answer = (openUrl: string | null) => {
       state.forced[SAVE] = { status: 200, body: { draft: { savedIn: "gmail", savedAt: new Date().toISOString(), openUrl, to: "billing@vendor.example", updated: false } } };
-      await dialog(page).getByRole("button", { name: /^(Save as draft in Gmail|Update draft)$/ }).click();
+    };
+    const link = dialog(page).getByRole("link", { name: "Open draft in Gmail" });
+    /** Presses Save and waits until that request has been answered and the page has drawn the answer. */
+    const press = async (expectedCalls: number) => {
+      await saveNow().click();
+      await expect.poll(() => saveCalls(state)).toBe(expectedCalls);
+      await expect(dialog(page).getByRole("button", { name: "Update draft" })).toBeEnabled();
       await expect(dialog(page).getByText("Draft saved in Gmail. Nothing was sent.")).toBeVisible();
-      await expect(dialog(page).getByRole("link", { name: "Open draft in Gmail" }), openUrl).toHaveCount(0);
+    };
+    const hostile = ["https://evil.example/mail", "javascript:alert(1)", "http://mail.google.com/x", "https://mail.google.com.evil.example/x", null];
+    let calls = 0;
+    for (const openUrl of hostile) {
+      // a good answer first puts a real link on screen, so "no link" after the hostile one is a change, not an absence
+      answer("https://mail.google.com/mail/?authuser=asha@example.com#drafts?compose=good");
+      await press(++calls);
+      await expect(link).toHaveAttribute("href", /^https:\/\/mail\.google\.com\//);
+      answer(openUrl);
+      await press(++calls);
+      await expect(link, String(openUrl)).toHaveCount(0);
     }
   });
 
@@ -345,10 +368,9 @@ test.describe("copy and save", () => {
     release();
     await expect(dialog(page).getByText("Draft saved in Gmail. Nothing was sent.")).toBeVisible();
     expect(saveCalls(state)).toBe(1);
-    expect(state.drafts).toHaveLength(1);
   });
 
-  test("Update draft sends again and the mock holds one draft", async ({ page }) => {
+  test("Update draft sends the new text in a second request", async ({ page }) => {
     const { state } = await open(page);
     await suggest(page);
     await dialog(page).getByRole("button", { name: "Save as draft in Gmail" }).click();
@@ -357,8 +379,6 @@ test.describe("copy and save", () => {
     await dialog(page).getByRole("button", { name: "Update draft" }).click();
     await expect.poll(() => saveCalls(state)).toBe(2);
     await expect(dialog(page).getByRole("button", { name: "Update draft" })).toBeEnabled();
-    expect(state.drafts).toHaveLength(1);
-    expect(state.drafts[0].body).toBe("Second version");
     expect(state.bodies.filter((b) => b.call === SAVE).map((b) => b.body)).toEqual([{ body: REPLY }, { body: "Second version" }]);
   });
 
@@ -386,6 +406,8 @@ test.describe("copy and save", () => {
     await suggest(page);
     await expect(dialog(page).getByRole("button", { name: "Update draft" })).toBeVisible();
     await expect(dialog(page).getByText("Replaces the saved draft with this text, including any edits made in Gmail.")).toBeVisible();
+    // the draft that is saved is an earlier one, not this text: say so
+    await expect(dialog(page).getByText("The saved draft differs from the text above.")).toBeVisible();
   });
 
   test("Draft saved survives closing and reopening the drawer", async ({ page }) => {
@@ -466,9 +488,130 @@ test.describe("editing", () => {
     await opener(page, SUBJECT).click();
     await expect(dialog(page).getByRole("heading", { level: 3, name: "Reply" })).toBeVisible();
     await expect(textarea(page)).toHaveCount(0);
-    await expect(page.getByText("Zebra")).toHaveCount(0);
+    // a new suggestion on the reopened drawer is the new text, with nothing of the earlier edits in it
+    state.reply.text = "Fresh suggestion";
+    await suggest(page);
+    await expect(textarea(page)).toHaveValue("Fresh suggestion");
     const after = await kept();
     expect(after.cache).not.toContain("Zebra");
+  });
+});
+
+test.describe("unsaved edits", () => {
+  const leave = (page: Page) => dialog(page).getByText("Discard your edits?");
+
+  test("Esc with typed edits asks first; Keep editing keeps the text and the cursor in the textarea", async ({ page }) => {
+    await open(page);
+    await edit(page);
+    await page.keyboard.press("Escape");
+    await expect(leave(page)).toBeVisible();
+    await expect(dialog(page)).toBeVisible();
+    await expect(dialog(page).getByRole("button", { name: "Keep editing" })).toBeFocused();
+    await dialog(page).getByRole("button", { name: "Keep editing" }).click();
+    await expect(leave(page)).toHaveCount(0);
+    await expect(textarea(page)).toHaveValue("My own words, not saved anywhere");
+    await expect(textarea(page)).toBeFocused();
+    await expect(dialog(page)).toBeVisible();
+  });
+
+  test("Discard closes the drawer and the edits are gone on reopening", async ({ page }) => {
+    await open(page);
+    await edit(page);
+    await page.keyboard.press("Escape");
+    await dialog(page).getByRole("button", { name: "Discard" }).click();
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(opener(page, SUBJECT)).toBeFocused();
+    await opener(page, SUBJECT).click();
+    await expect(textarea(page)).toHaveCount(0);
+  });
+
+  test("the X button and the scrim ask too", async ({ page }) => {
+    await open(page);
+    await edit(page);
+    await dialog(page).getByRole("button", { name: "Close" }).click();
+    await expect(leave(page)).toBeVisible();
+    await dialog(page).getByRole("button", { name: "Keep editing" }).click();
+    if (!isPhone(page)) {
+      await page.mouse.click(40, 400); // the scrim, left of the drawer
+      await expect(leave(page)).toBeVisible();
+      await expect(dialog(page)).toBeVisible();
+    }
+    await expect(textarea(page)).toHaveValue("My own words, not saved anywhere");
+  });
+
+  test("no question when the text is as suggested, when nothing was asked for, or when the edits are saved", async ({ page }) => {
+    await open(page);
+    await page.keyboard.press("Escape"); // nothing asked for
+    await expect(dialog(page)).toHaveCount(0);
+    await opener(page, SUBJECT).click();
+    await suggest(page);
+    await page.keyboard.press("Escape"); // untouched suggestion
+    await expect(dialog(page)).toHaveCount(0);
+    await opener(page, SUBJECT).click();
+    await edit(page, "Edited and then saved");
+    await dialog(page).getByRole("button", { name: /^Save as draft/ }).click();
+    await expect(dialog(page).getByText("Draft saved in Gmail. Nothing was sent.")).toBeVisible();
+    await expect(dialog(page).getByText("The saved draft differs from the text above.")).toHaveCount(0);
+    await page.keyboard.press("Escape"); // the edits are in the draft
+    await expect(dialog(page)).toHaveCount(0);
+  });
+
+  test("editing again after a save asks again, and the saved notice says which text the draft holds", async ({ page }) => {
+    await open(page);
+    await edit(page, "Version one");
+    await dialog(page).getByRole("button", { name: /^Save as draft/ }).click();
+    await expect(dialog(page).getByText("Draft saved in Gmail. Nothing was sent.")).toBeVisible();
+    await textarea(page).fill("Version two");
+    await expect(dialog(page).getByText("The saved draft differs from the text above.")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(leave(page)).toBeVisible();
+    await dialog(page).getByRole("button", { name: "Keep editing" }).click();
+    await textarea(page).fill("Version one"); // back to what is saved
+    await expect(dialog(page).getByText("The saved draft differs from the text above.")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(dialog(page)).toHaveCount(0);
+  });
+});
+
+test.describe("focus", () => {
+  test("Keep my edits puts the cursor back in the text; Dismiss returns to Suggest again", async ({ page, expectResponse }) => {
+    expectResponse(`${SUGGEST} 503`);
+    const { state } = await open(page);
+    await edit(page);
+    await dialog(page).getByRole("button", { name: "Suggest again" }).click();
+    await dialog(page).getByRole("button", { name: "Keep my edits" }).click();
+    await expect(textarea(page)).toBeFocused();
+    // Replace, and the assistant is down: focus is on a control that is still there, then Dismiss keeps it there
+    state.forced[SUGGEST] = { status: 503, body: AI_DOWN };
+    await dialog(page).getByRole("button", { name: "Suggest again" }).click();
+    await dialog(page).getByRole("button", { name: "Replace" }).click();
+    const alert = dialog(page).getByRole("alert").filter({ hasText: "not available" });
+    await expect(alert).toBeVisible();
+    await expect(dialog(page).getByRole("button", { name: "Suggest again" })).toBeFocused();
+    await expect(textarea(page)).toHaveValue("My own words, not saved anywhere"); // the edits survived the failure
+    await alert.getByRole("button", { name: "Dismiss" }).click();
+    await expect(alert).toHaveCount(0);
+    await expect(dialog(page).getByRole("button", { name: "Suggest again" })).toBeFocused();
+    // Try again on a failure keeps focus on a control as well
+    await dialog(page).getByRole("button", { name: "Suggest again" }).click();
+    await dialog(page).getByRole("button", { name: "Replace" }).click();
+    await expect(alert).toBeVisible();
+    delete state.forced[SUGGEST];
+    await alert.getByRole("button", { name: "Try again" }).click();
+    await expect(textarea(page)).toHaveValue(REPLY);
+    await expect(textarea(page)).toBeFocused();
+  });
+
+  test("an arriving suggestion does not pull focus from where the person has moved", async ({ page }) => {
+    await open(page);
+    const release = await hold(page, `**/api/email/${CONN_A}/ext1/suggest-reply`);
+    await suggestButton(page).click();
+    await expect(dialog(page).getByRole("button", { name: "Cancel" })).toBeVisible();
+    const star = dialog(page).getByRole("button", { name: /^(Star|Unstar)$/ });
+    await star.focus();
+    release();
+    await expect(textarea(page)).toBeVisible();
+    await expect(star).toBeFocused();
   });
 });
 
@@ -477,7 +620,8 @@ test.describe("keyboard and phone", () => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     const { state } = await open(page);
     const d = dialog(page);
-    await d.getByRole("link", { name: "Open in Gmail" }).focus();
+    // reading order: the message first, then the reply section
+    await d.locator("iframe").focus();
     await page.keyboard.press("Tab");
     await expect(d.getByLabel("Tone")).toBeFocused();
     await page.keyboard.press("ArrowDown");
@@ -498,7 +642,7 @@ test.describe("keyboard and phone", () => {
     await page.keyboard.press("Enter");
     await expect(d.getByText("Draft saved in Gmail. Nothing was sent.")).toBeVisible();
     expect(state.bodies.find((b) => b.call === SUGGEST)?.body).toEqual({ tone: "formal" });
-    expect(state.drafts[0].body).toBe(`${REPLY} Kind regards, Asha`.trim());
+    expect(state.bodies.find((b) => b.call === SAVE)?.body).toEqual({ body: `${REPLY} Kind regards, Asha` });
     expect(await clipboard(page)).toBe(`${REPLY} Kind regards, Asha`);
   });
 
@@ -565,6 +709,9 @@ test.describe("screenshots @shots", () => {
       const state = threeMailboxes();
       state.emails[0].body = `<div style="font-family:Georgia"><p>Hello Asha,</p><p>Invoice 2214 for 412.00 is due on Friday. Could you confirm that you can pay by then?</p><p>Thank you,<br>Billing</p></div>`;
       await open(page, state);
+      const toReply = () => dialog(page).getByRole("heading", { level: 3, name: "Reply" }).evaluate((el) => el.scrollIntoView({ block: "start" }));
+      await snap("message");
+      await toReply();
       await snap("idle");
       state.reply.delayMs = 60_000;
       await suggestButton(page).click();
@@ -573,7 +720,7 @@ test.describe("screenshots @shots", () => {
       await dialog(page).getByRole("button", { name: "Cancel" }).click();
       state.reply.delayMs = 0;
       await suggest(page);
-      await dialog(page).getByRole("heading", { level: 3, name: "Reply" }).scrollIntoViewIfNeeded();
+      await toReply();
       await snap("ready");
       await dialog(page).getByRole("button", { name: "Save as draft in Gmail" }).click();
       await expect(dialog(page).getByText("Draft saved in Gmail. Nothing was sent.")).toBeVisible();
@@ -583,10 +730,14 @@ test.describe("screenshots @shots", () => {
       await expect(dialog(page).getByText("Replace your edits with a new suggestion?")).toBeVisible();
       await snap("confirm");
       await dialog(page).getByRole("button", { name: "Keep my edits" }).click();
+      await page.keyboard.press("Escape");
+      await expect(dialog(page).getByText("Discard your edits?")).toBeVisible();
+      await snap("discard");
+      await dialog(page).getByRole("button", { name: "Keep editing" }).click();
       state.forced[SUGGEST] = { status: 503, body: AI_DOWN };
       await dialog(page).getByRole("button", { name: "Suggest again" }).click();
       await dialog(page).getByRole("button", { name: "Replace" }).click();
-      await expect(dialog(page).getByRole("alert")).toBeVisible();
+      await expect(dialog(page).getByRole("alert").filter({ hasText: "not available" })).toBeVisible();
       await snap("error");
     });
   }
