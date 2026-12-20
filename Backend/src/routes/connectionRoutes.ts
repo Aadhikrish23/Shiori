@@ -6,6 +6,7 @@ import {
   reconnect,
   remove,
 } from "../controllers/connectionController";
+import { complete, link } from "../controllers/connectLinkController";
 import { loadOwnedConnection } from "../middlewares/ownedConnection";
 
 // The connection routes both deployments share (list and disconnect). Mounted at /api/connections behind the
@@ -13,7 +14,9 @@ import { loadOwnedConnection } from "../middlewares/ownedConnection";
 export const createConnectionRoutes = () => {
   const router = Router();
   router.get("/", list);
-  // Task B5 adds the session-less POST /google/link and /google/complete routes here, before /:id.
+  // The session-less Gmail connect (Hina's replacement for the browser-session flow); before /:id.
+  router.post("/google/link", link);
+  router.post("/google/complete", complete);
   router.delete("/:id", loadOwnedConnection, remove);
   return router;
 };

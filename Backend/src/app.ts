@@ -16,7 +16,8 @@ export type CreateAppOptions = {
   // Mount the tag router.
   legacyRoutes?: boolean;
   // Replaces the default Shiori router (createShioriRouter with the pass-through guard, the tag router and the reply
-  // limiters of this app). The standalone guards and /api/auth routes stay in front of it.
+  // limiters of this app). The standalone guards and /api/auth routes stay in front of it: the session guards on
+  // /api/connections, /api/me, /api/email, /api/labels, /api/schedule and /api/tags still apply to an injected router.
   router?: Router;
   // Per-IP limit on /auth/login and /auth/register. `false` disables it.
   rateLimit?: boolean | { limit: number; windowMs: number };
