@@ -1,6 +1,7 @@
 import asyncio
 import re
 
+import requests
 from fastapi import HTTPException
 
 from app.prompts.reply_suggestion import build_reply_messages, INVISIBLE_CHARS, CONTROL_CHARS
@@ -44,9 +45,10 @@ async def suggest_reply(data: ReplyRequest, call=call_model) -> dict:
     except HTTPException:
         raise
     except Exception as exc:
-        # openai's own timeout class is named APITimeoutError. Only the class
-        # name is looked at; the exception text is never logged or returned.
-        if type(exc).__name__ == "APITimeoutError":
+        # openai's timeout class is APITimeoutError; Ollama goes through requests
+        # (ReadTimeout, ConnectTimeout). Only the type is looked at; the exception
+        # text is never logged or returned.
+        if type(exc).__name__ == "APITimeoutError" or isinstance(exc, requests.exceptions.Timeout):
             raise HTTPException(status_code=504, detail="The model took too long to answer.")
         raise HTTPException(status_code=503, detail="The model is not available.")
 

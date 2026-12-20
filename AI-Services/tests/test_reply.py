@@ -153,11 +153,11 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(len(set(TONES.values())), 4)
 
     def test_invisible_and_bidi_characters_are_stripped(self):
-        nasty = "a\u200bb\u200fc\u202ed\u202ce\u2060f\u2066g\u2069h\ufeffi\U000e0041j\x00k\x07l\x1bm"
+        nasty = "\u061c\u00ad\u180ea\u200bb\u200fc\u202ed\u202ce\u2060f\u2066g\u2069h\ufeffi\U000e0041j\x00k\x07l\x1bm"
         _, user = build_reply_messages(
             make_email(subject="s" + nasty, sender="f" + nasty, body="b" + nasty), "neutral"
         )
-        for ch in "\u200b\u200f\u202e\u202c\u2060\u2066\u2069\ufeff\U000e0041\x00\x07\x1b":
+        for ch in "\u061c\u00ad\u180e\u200b\u200f\u202e\u202c\u2060\u2066\u2069\ufeff\U000e0041\x00\x07\x1b":
             self.assertNotIn(ch, user)
         self.assertIn("Subject: sabcdefghijklm", user)
         self.assertIn("From: fabcdefghijklm", user)
@@ -231,6 +231,12 @@ class SuggestReplyTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(out["body"], "Sounds good.\n\nSee you.\n\n  Best regards,")
 
+    async def test_reply_text_strips_the_extra_invisible_characters(self):
+        out = await reply_service.suggest_reply(
+            ReplyRequest(email=make_email()), call=_const("Hi\u061c \u00adthere\u180e!")
+        )
+        self.assertEqual(out["body"], "Hi there!")
+
     async def test_only_a_leading_subject_line_is_removed(self):
         out = await reply_service.suggest_reply(
             ReplyRequest(email=make_email()), call=_const("Hello,\nSubject: kept in the middle\nBye")
@@ -277,6 +283,35 @@ class SuggestReplyTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(HTTPException) as ctx:
             await reply_service.suggest_reply(ReplyRequest(email=make_email()), call=boom)
         self.assertEqual(ctx.exception.status_code, 504)
+
+    async def test_requests_timeouts_are_504(self):
+        import requests
+        for exc in (requests.exceptions.ReadTimeout("x"), requests.exceptions.ConnectTimeout("x"),
+                    requests.exceptions.Timeout("x")):
+            with self.subTest(exc=type(exc).__name__):
+                with self.assertRaises(HTTPException) as ctx:
+                    await reply_service.suggest_reply(ReplyRequest(email=make_email()), call=_raiser(exc))
+                self.assertEqual(ctx.exception.status_code, 504)
+
+    async def test_ollama_error_json_through_call_model_is_503_not_502(self):
+        fake_response = mock.Mock()
+        fake_response.json.return_value = {"error": "model not found"}
+        with mock.patch.object(ollama_provider.requests, "post", return_value=fake_response), \
+                mock.patch.object(model_service.settings, "AI_PROVIDER", "ollama"), \
+                mock.patch.object(model_service.settings, "OLLAMA_MODEL_FAST", "m"):
+            with self.assertRaises(HTTPException) as ctx:
+                await reply_service.suggest_reply(ReplyRequest(email=make_email()))
+        self.assertEqual(ctx.exception.status_code, 503)
+
+    async def test_ollama_empty_response_through_call_model_is_502(self):
+        fake_response = mock.Mock()
+        fake_response.json.return_value = {"response": "  "}
+        with mock.patch.object(ollama_provider.requests, "post", return_value=fake_response), \
+                mock.patch.object(model_service.settings, "AI_PROVIDER", "ollama"), \
+                mock.patch.object(model_service.settings, "OLLAMA_MODEL_FAST", "m"):
+            with self.assertRaises(HTTPException) as ctx:
+                await reply_service.suggest_reply(ReplyRequest(email=make_email()))
+        self.assertEqual(ctx.exception.status_code, 502)
 
     async def test_other_model_failure_is_a_clean_503_without_the_error_text(self):
         async def boom(prompt, *, system=None, max_tokens=None):
@@ -372,6 +407,29 @@ class ProviderParameterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["options"]["num_predict"], 1200)
         self.assertEqual(body["model"], "mdl")
         self.assertFalse(body["stream"])
+
+    async def test_ollama_reply_path_has_context_and_timeout(self):
+        fake_response = mock.Mock()
+        fake_response.json.return_value = {"response": "x"}
+        with mock.patch.object(ollama_provider.requests, "post", return_value=fake_response) as post:
+            ollama_provider.generate("P", "mdl", system="SYS", max_tokens=1200)
+        self.assertEqual(post.call_args.kwargs["json"]["options"],
+                         {"temperature": 0.2, "num_predict": 1200, "num_ctx": 8192})
+        self.assertEqual(post.call_args.kwargs["timeout"], 40)
+
+    async def test_ollama_error_json_on_reply_path_raises(self):
+        for data in ({"error": "model 'x' not found"}, {}, {"error": "boom", "response": "partial"}):
+            fake_response = mock.Mock()
+            fake_response.json.return_value = data
+            with mock.patch.object(ollama_provider.requests, "post", return_value=fake_response):
+                with self.assertRaises(ollama_provider.OllamaError):
+                    ollama_provider.generate("P", "mdl", system="SYS", max_tokens=1200)
+
+    async def test_ollama_classifier_path_still_returns_empty_on_error_json(self):
+        fake_response = mock.Mock()
+        fake_response.json.return_value = {"error": "x"}
+        with mock.patch.object(ollama_provider.requests, "post", return_value=fake_response):
+            self.assertEqual(ollama_provider.generate("P", "mdl"), "")
 
     async def test_ollama_classifier_settings_unchanged(self):
         fake_response = mock.Mock()

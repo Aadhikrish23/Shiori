@@ -25,6 +25,7 @@ async def describe_label(data: dict):
     return await generate_label(data)
 
 
+# This service has no authentication. Run it with --host 127.0.0.1 and do not expose it.
 @app.post("/ai/email/suggest-reply", response_model=ReplyResponse)
 async def suggest_reply_route(data: ReplyRequest):
     return await suggest_reply(data)
