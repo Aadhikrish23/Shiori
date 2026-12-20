@@ -157,8 +157,8 @@ const EmailDrawer = ({ email, colorIndex, onClose, onUpdate }: Props) => {
     if (!dirty) setLeaving(false);
   }, []);
   const requestClose = () => {
-    if (dirtyRef.current) setLeaving(true);
-    else onClose();
+    if (!dirtyRef.current) onClose();
+    else setLeaving((asking) => !asking); // asked already: Esc or the scrim again means "Keep editing", not a second question
   };
   const discard = () => {
     dirtyRef.current = false;

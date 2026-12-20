@@ -177,6 +177,7 @@ for (const theme of ["light", "dark"] as const) {
       // the Reply section in its states: a suggestion with a placeholder hint, the saved draft, and a failure
       await dialog.getByRole("button", { name: "Suggest reply" }).click();
       await expect(dialog.getByRole("textbox", { name: /^Suggested reply/ })).toBeVisible();
+      await expect(dialog.getByText("Suggested reply (edit it before you use it)")).toBeVisible(); // the label is on screen, not only in the name
       await visit("message drawer, reply ready");
       await dialog.getByRole("button", { name: "Save as draft in Gmail" }).click();
       await expect(dialog.getByText("Draft saved in Gmail. Nothing was sent.")).toBeVisible();

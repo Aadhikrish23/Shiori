@@ -23,6 +23,14 @@ const textarea = (page: Page) => dialog(page).getByRole("textbox", { name: /^Sug
 const live = (page: Page) => dialog(page).locator('[role="status"][aria-live="polite"]');
 const saveCalls = (state: MockState) => state.calls.filter((c) => c === SAVE).length;
 const suggestCalls = (state: MockState) => state.calls.filter((c) => c === SUGGEST).length;
+/** Counts the suggest-reply requests the page itself sends (a request held and then aborted never reaches the mock). */
+const countSuggestRequests = (page: Page) => {
+  const sent = { n: 0 };
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().endsWith("/suggest-reply")) sent.n++;
+  });
+  return sent;
+};
 const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1440) < 768;
 
 /** Opens the app on the merged inbox and the drawer of one message. */
@@ -128,12 +136,14 @@ test.describe("reply section", () => {
 
   test("Cancel aborts the request, returns focus to Suggest reply, and a late answer is ignored", async ({ page }) => {
     const state = threeMailboxes();
-    state.reply.delayMs = 20_000; // long enough that a slow machine cannot see the answer before Cancel is pressed
     const aborted: string[] = [];
+    const sent = countSuggestRequests(page);
     page.on("requestfailed", (r) => {
       if (r.url().endsWith("/suggest-reply") && (r.failure()?.errorText ?? "").includes("ABORTED")) aborted.push(r.url());
     });
     await open(page, state);
+    // The request is held by the test, not delayed by a timer: nothing can answer before Cancel is pressed.
+    const release = await hold(page, `**/api/email/${CONN_A}/ext1/suggest-reply`);
     await suggestButton(page).click();
     const writing = dialog(page).getByRole("button", { name: "Writing a reply" });
     await expect(writing).toBeVisible();
@@ -146,15 +156,16 @@ test.describe("reply section", () => {
     await expect(dialog(page).getByRole("button", { name: "Suggest reply" })).toBeFocused();
     await expect(dialog(page).getByRole("button", { name: "Cancel" })).toHaveCount(0);
     await expect(textarea(page)).toHaveCount(0);
-    expect(suggestCalls(state)).toBe(1);
-    // Asking again after a cancel works.
-    state.reply.delayMs = 0;
+    expect(sent.n).toBe(1);
+    // Asking again after a cancel works (the held request is let go: it was aborted, so it reaches no one).
+    release();
     await suggest(page);
-    expect(suggestCalls(state)).toBe(2);
+    expect(sent.n).toBe(2);
   });
 
   test("switching to another message mid-request drops the result", async ({ page }) => {
-    const { state } = await open(page);
+    const sent = countSuggestRequests(page);
+    await open(page);
     const release = await hold(page, `**/api/email/${CONN_A}/ext1/suggest-reply`);
     await suggestButton(page).click();
     await expect(dialog(page).getByRole("button", { name: "Cancel" })).toBeVisible();
@@ -170,7 +181,7 @@ test.describe("reply section", () => {
     await opener(page, SUBJECT).click();
     await expect(dialog(page).getByRole("button", { name: "Suggest reply" })).toBeEnabled();
     await expect(textarea(page)).toHaveCount(0);
-    expect(suggestCalls(state)).toBe(1);
+    expect(sent.n).toBe(1);
   });
 
   test("sign out and sign in as another account shows no suggestion or draft state", async ({ page }) => {
@@ -512,6 +523,30 @@ test.describe("unsaved edits", () => {
     await expect(textarea(page)).toHaveValue("My own words, not saved anywhere");
     await expect(textarea(page)).toBeFocused();
     await expect(dialog(page)).toBeVisible();
+  });
+
+  test("Esc or the scrim while the question is open means Keep editing: it closes the question, not the drawer", async ({ page }) => {
+    await open(page);
+    await edit(page);
+    await page.keyboard.press("Escape");
+    await expect(leave(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(leave(page)).toHaveCount(0);
+    await expect(dialog(page)).toBeVisible();
+    await expect(textarea(page)).toBeFocused();
+    await expect(textarea(page)).toHaveValue("My own words, not saved anywhere");
+    if (!isPhone(page)) {
+      await page.keyboard.press("Escape");
+      await expect(leave(page)).toBeVisible();
+      await page.mouse.click(40, 400); // the scrim
+      await expect(leave(page)).toHaveCount(0);
+      await expect(dialog(page)).toBeVisible();
+      await expect(textarea(page)).toBeFocused();
+    }
+    // asked again, Discard still closes
+    await page.keyboard.press("Escape");
+    await dialog(page).getByRole("button", { name: "Discard" }).click();
+    await expect(dialog(page)).toHaveCount(0);
   });
 
   test("Discard closes the drawer and the edits are gone on reopening", async ({ page }) => {

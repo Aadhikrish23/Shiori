@@ -125,11 +125,16 @@ const ReplySuggestion = ({ email, onDirtyChange, leaveRequested = false, onDisca
 
   const showLeave = leaveRequested && dirtyForClose;
   const leaveRef = useRef<HTMLDivElement>(null);
+  const wasLeaving = useRef(false);
   useEffect(() => {
-    if (!showLeave) return;
-    leaveRef.current?.scrollIntoView({ block: "nearest" });
-    leaveRef.current?.querySelector<HTMLElement>("[data-reply-keep]")?.focus();
-  }, [showLeave]);
+    if (showLeave) {
+      leaveRef.current?.scrollIntoView({ block: "nearest" });
+      leaveRef.current?.querySelector<HTMLElement>("[data-reply-keep]")?.focus();
+    } else if (wasLeaving.current && dirtyForClose) {
+      textRef.current?.focus(); // the question was answered with "stay" (button, Esc or the scrim): back to the text
+    }
+    wasLeaving.current = showLeave;
+  }, [showLeave, dirtyForClose]);
 
   if (!r.available) return null;
 
@@ -310,17 +315,14 @@ const ReplySuggestion = ({ email, onDirtyChange, leaveRequested = false, onDisca
                   data-reply-keep
                   size="sm"
                   variant="ghost"
-                  onClick={() => {
-                    onKeepEditing?.();
-                    textRef.current?.focus();
-                  }}
+                  onClick={() => onKeepEditing?.()}
                 >
                   Keep editing
                 </Button>
               </div>
             }
           >
-            Your changes to the reply are kept nowhere else.
+            These edits are not saved anywhere yet.
           </Notice>
         </div>
       )}

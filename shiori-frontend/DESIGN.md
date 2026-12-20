@@ -179,16 +179,33 @@ message came from.
   full-page capture of a fixed layer is not evidence of anything. The phone project runs at `deviceScaleFactor: 1`, because
   with 2 Chrome lays a sandboxed message frame out at half its size and any capture of the drawer looks clipped.
 
-## Reply section (message drawer)
+## Reply suggestion (message drawer)
 
-"Reply" is an h3 section under the message's action row, divided from it by a 1 px `--border` rule, not a card. One quiet
-line says nothing is sent and what leaves the browser. The tone select and the one primary button share a row (stacked,
-full width, on phones); the button is primary until there is a suggestion, then "Suggest again" is secondary and "Save as
-draft in Gmail" takes the accent. The suggestion is a plain `<textarea dir="auto">`, never HTML, and Copy comes before Save
-so the reading order matches the keyboard order. Waiting is the button's own spinner with the label "Writing a reply" and a
-Cancel beside it; nothing else moves. Failures are `urgent` Notices chosen by kind (the server's text is never shown);
-a saved draft is an `ok` Notice with the link to Gmail as its action. Status goes to one always-present polite live region
-("Writing a reply", "Reply ready", "Copied", "Draft saved"), not to a progress feed. There is no send action anywhere.
+"Reply" is an h3 section at the bottom of the message drawer, below the message body (read first, answer second), divided
+from it by a 1 px `--border` rule, not a card. Under the heading one quiet line (max 62ch) says nothing is sent and what
+leaves the browser: "Nothing is sent. The message text goes to the reply assistant when you press the button, and Shiori
+keeps no copy."
+
+- **Asking.** The Tone select (Neutral, Friendly, Formal, Brief) and one button share a row (stacked, full width, on phones).
+  The button is primary until there is a suggestion; then "Suggest again" is secondary and "Save as draft in Gmail" takes the
+  accent. While the assistant writes, the same button shows its own spinner and the label "Writing a reply", with a
+  secondary "Cancel" beside it; the spinner is the only thing that moves and it stops under reduced motion.
+- **The text.** A plain `<textarea dir="auto">` (never HTML, never linkified), labelled "Suggested reply (edit it before you
+  use it)", with the `Textarea` rules of Field (border-strong, one focus ring, 10rem minimum, vertical resize). A hint under
+  it names `[placeholders]` while any remain. Copy comes before Save so reading order equals Tab order; after a save the
+  button reads "Update draft" with one line saying it replaces the saved draft, including edits made in Gmail.
+- **Notices** (the shared `Notice`, inline, never a modal): failures are chosen by kind and step, never from the server's
+  text, and are `urgent` (Try again and Dismiss, or Reconnect in Settings); "Replace your edits with a new suggestion?"
+  with Replace (secondary) and Keep my edits (ghost); "Discard your edits?" ("These edits are not saved anywhere yet.") with
+  Discard and Keep editing when Esc, the scrim or X would drop typed edits (Esc or the scrim again means Keep editing, and
+  focus returns to the text); "Draft saved in Gmail. Nothing was sent." as an `ok` Notice with "Open draft in Gmail" as its
+  action, plus "The saved draft differs from the text above." when the text was edited after the save. Questions land on a
+  safe default (Keep my edits, Keep editing).
+- **Status** goes to one always-present polite live region ("Writing a reply", "Reply ready", "Copied", "Draft saved"), not
+  to a progress feed. Focus moves to the text when a suggestion arrives (only if the person has not already moved on), back
+  to the generate button on Cancel and on Dismiss.
+- No new motion, no emoji, no send action anywhere; every target is 44 px on phones. e2e/reply.spec.ts, a11y.spec.ts and
+  motion.spec.ts cover the states in both themes and under reduced motion.
 
 ## Ban list
 

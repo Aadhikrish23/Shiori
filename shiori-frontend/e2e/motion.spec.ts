@@ -136,10 +136,28 @@ const tour = async (page: Page, isMobile: boolean, mode: "normal" | "reduced", p
     await page.getByRole("button", { name: "Invoice 2214 is due Friday", exact: true }).click();
     await expect(dialog).toBeVisible();
     await check("message drawer");
-    // the Reply section: writing (the spinner), the suggestion, the saved draft
+    // the Reply section: writing (only the spinner moves), the suggestion, the replace question, the leave question, the saved draft
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/api/email/*/ext1/suggest-reply", async (route) => {
+      await gate;
+      await route.fallback();
+    });
     await dialog.getByRole("button", { name: "Suggest reply" }).click();
+    await expect(dialog.getByRole("button", { name: "Writing a reply" })).toBeVisible();
+    await check("message drawer, reply loading");
+    release();
     await expect(dialog.getByRole("textbox", { name: /^Suggested reply/ })).toBeVisible();
     await check("message drawer, reply ready");
+    await dialog.getByRole("textbox", { name: /^Suggested reply/ }).fill("My own words");
+    await dialog.getByRole("button", { name: "Suggest again" }).click();
+    await expect(dialog.getByText("Replace your edits with a new suggestion?")).toBeVisible();
+    await check("message drawer, replace question");
+    await dialog.getByRole("button", { name: "Keep my edits" }).click();
+    await page.keyboard.press("Escape");
+    await expect(dialog.getByText("Discard your edits?")).toBeVisible();
+    await check("message drawer, discard question");
+    await dialog.getByRole("button", { name: "Keep editing" }).click();
     await dialog.getByRole("button", { name: "Save as draft in Gmail" }).click();
     await expect(dialog.getByText("Draft saved in Gmail. Nothing was sent.")).toBeVisible();
     await check("message drawer, draft saved");
