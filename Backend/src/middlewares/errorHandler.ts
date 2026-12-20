@@ -19,6 +19,11 @@ const BODY_PARSER_TYPES = new Set([
   "parameters.too.many",
 ]);
 
+// An error marked `hinaProblem === true` (ProblemError in module/contract.ts, or any object shaped like it) carries a 4xx
+// status and a code chosen by the module, so it keeps both. This is how identity failures from createAuthenticated
+// (401 unauthenticated, 403 workspace_mismatch) answer in standalone; inside Hina the host formats them as problem+json.
+// The body is the shape Shiori's own 4xx use, plus the code. A 5xx is never passed through.
+//
 // A body-parser error keeps its 4xx status, with a fixed message so no parser detail leaks. Anything
 // else is a 500 that tells the client nothing; the detail is only logged.
 export function errorHandler(
@@ -29,6 +34,10 @@ export function errorHandler(
 ) {
   if (res.headersSent) return next(err);
   const status = Number(err?.status ?? err?.statusCode);
+  if (err?.hinaProblem === true && Number.isInteger(status) && status >= 400 && status < 500) {
+    const message = [err.detail, err.title].find((t) => typeof t === "string" && t) ?? "Bad request";
+    return res.status(status).json({ message, code: String(err.code) });
+  }
   if (BODY_PARSER_TYPES.has(err?.type) && Number.isInteger(status) && status >= 400 && status < 500) {
     return res.status(status).json({ message: CLIENT_MESSAGES[status] ?? "Bad request" });
   }

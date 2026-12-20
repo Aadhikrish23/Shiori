@@ -1,16 +1,13 @@
 import crypto from "crypto";
-import express, { Request, Response, Router } from "express";
+import express, { Request, RequestHandler, Response, Router } from "express";
 import session from "express-session";
 import cors from "cors";
 import { rateLimit } from "express-rate-limit";
 import { config } from "./config";
 import { errorHandler } from "./middlewares/errorHandler";
 import { createAuthRoutes } from "./routes/authRoutes";
-import { createConnectionRoutes } from "./routes/connectionRoutes";
-import { createProcessRoutes } from "./routes/processRoutes";
-import { createMessageRoutes } from "./routes/emailRoutes";
-import labelConfigRoutes from "./routes/labelConfig.routes";
-import scheduleRoutes from "./routes/schedule.routes";
+import { createStandaloneConnectRoutes } from "./routes/connectionRoutes";
+import { createShioriRouter } from "./module/router";
 import { makeRequireAuth, requireAuth } from "./middlewares/auth.middleware";
 import { requireSameOrigin } from "./middlewares/originCheck";
 import type { AuthRequest } from "./types/express";
@@ -18,6 +15,9 @@ import type { AuthRequest } from "./types/express";
 export type CreateAppOptions = {
   // Mount the tag router.
   legacyRoutes?: boolean;
+  // Replaces the default Shiori router (createShioriRouter with the pass-through guard, the tag router and the reply
+  // limiters of this app). The standalone guards and /api/auth routes stay in front of it.
+  router?: Router;
   // Per-IP limit on /auth/login and /auth/register. `false` disables it.
   rateLimit?: boolean | { limit: number; windowMs: number };
   sessionSecret?: string;
@@ -98,27 +98,24 @@ export const createApp = (options: CreateAppOptions = {}) => {
   };
 
   app.use("/api/auth", createAuthRoutes({ limiters }));
+
+  // Standalone identity is the browser session: each prefix sits behind requireAuth here, so the shared router needs no
+  // guard of its own (a pass-through) and the 401 bodies stay exactly as they were.
   // A browser that opens the Google connect link without a session goes to the sign-in page, not to a JSON 401.
   const connectGuard = makeRequireAuth(undefined, { htmlRedirect: () => `${config.frontendUrl}/auth/login` });
-  app.use(
-    "/api/connections",
-    (req, res, next) => (req.path === "/google/start" ? connectGuard(req, res, next) : requireAuth(req, res, next)),
-    createConnectionRoutes(),
+  app.use("/api/connections", (req, res, next) =>
+    req.path === "/google/start" ? connectGuard(req, res, next) : requireAuth(req, res, next),
   );
-  // Job, schedule and message routes sit under one guard. Job and schedule routes only reach the queue
-  // through `getEmailQueue`, which opens Redis on first use, so mounting them is safe in tests. The
-  // message routes come after the process routes: both live under /api/email.
-  const emailRouter = Router();
-  emailRouter.use(createProcessRoutes());
-  emailRouter.use(createMessageRoutes(replyLimiters));
-  app.use("/api/email", requireAuth, emailRouter);
-  app.use("/api/labels", requireAuth, labelConfigRoutes);
-  app.use("/api/schedule", requireAuth, scheduleRoutes);
-
-  if (legacyRoutes) {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    require("./routes").mountLegacyRoutes(app);
+  for (const prefix of ["/api/me", "/api/email", "/api/labels", "/api/schedule", ...(legacyRoutes ? ["/api/tags"] : [])]) {
+    app.use(prefix, requireAuth);
   }
+  // The session-based Google connect routes exist only here, before the shared /api/connections/:id routes.
+  app.use("/api/connections", createStandaloneConnectRoutes());
+
+  // Job, schedule and message routes only reach the queue through `getEmailQueue`, which opens Redis on first use, so
+  // mounting them is safe in tests.
+  const passThrough: RequestHandler = (_req, _res, next) => next();
+  app.use(options.router ?? createShioriRouter({ authenticated: passThrough, tags: legacyRoutes, replyLimiters }));
 
   app.get("/", (_req: Request, res: Response) => {
     res.send("Server is working...🥳🥳");

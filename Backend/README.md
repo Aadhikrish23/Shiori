@@ -78,7 +78,7 @@ Two steps, two routes (both under `/api/email/:connectionId/:id/`, both need a s
 ## Configuration
 `npm run dev` / `startServer` refuses to start and names every missing variable: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_LOGIN_REDIRECT_URI`, `GOOGLE_CONNECT_REDIRECT_URI`, `CRYPTO_SECRET` (exactly 32 bytes) and `DATABASE_URL`; in production also `SESSION_SECRET` and `FRONTEND_URL`. The old `GOOGLE_REDIRECT_URI` / `GMAIL_REDIRECT_URI` were renamed to `GOOGLE_LOGIN_REDIRECT_URI` / `GOOGLE_CONNECT_REDIRECT_URI`.
 - `TRUST_PROXY`: number of reverse proxies in front of the app (for example `1`). Unset means none. See below.
-- `AI_SERVICE_URL`: where the AI service listens (required). `AI_REPLY_TIMEOUT_MS`: how long a reply suggestion waits for it, default `45000`.
+- `AI_SERVICE_URL`: where the AI service listens. Optional: without it the app starts and the AI features answer "not available". `AI_REPLY_TIMEOUT_MS`: how long a reply suggestion waits for it, default `45000`.
 - `SMTP_HOST`, `MAIL_FROM`: **NOT IMPLEMENTED.** Password sign-up works only in development (the link is printed to the server console); outside development only Google sign-in works.
 
 ## Not ready for production
