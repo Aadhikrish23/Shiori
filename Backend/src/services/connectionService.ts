@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { google } from "googleapis";
-import { config } from "../config";
+import { runtime } from "../module/runtime";
 import * as connectionRepo from "../repositories/connectionRepo";
 import { AlreadyConnected } from "../repositories/connectionRepo";
 import { decrypt, encrypt } from "../utils/crypto";
@@ -49,8 +49,10 @@ export interface GoogleConnectClient {
   revoke(token: string): Promise<void>;
 }
 
-const newOAuthClient = () =>
-  new google.auth.OAuth2(config.gmailClientId, config.gmailClientSecret, config.googleConnectRedirectUri);
+const newOAuthClient = () => {
+  const s = runtime().settings;
+  return new google.auth.OAuth2(s.googleClientId, s.googleClientSecret, s.googleConnectRedirectUri);
+};
 
 const realClient: GoogleConnectClient = {
   async exchangeCode(code) {

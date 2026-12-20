@@ -1,5 +1,5 @@
 import { google, gmail_v1 } from "googleapis";
-import { config } from "../../config";
+import { runtime } from "../../module/runtime";
 import * as connectionRepo from "../../repositories/connectionRepo";
 import { decrypt, encrypt } from "../../utils/crypto";
 import { GmailProvider } from "./gmailProvider";
@@ -23,10 +23,11 @@ export async function providerFor(
   if (!connection) throw new Error("Connection not found");
   if (connection.status === "needs_reconnect") throw new ReconnectRequired();
 
+  const settings = runtime().settings;
   const oAuth2Client = new google.auth.OAuth2(
-    config.gmailClientId,
-    config.gmailClientSecret,
-    config.googleConnectRedirectUri,
+    settings.googleClientId,
+    settings.googleClientSecret,
+    settings.googleConnectRedirectUri,
   );
 
   oAuth2Client.setCredentials({
