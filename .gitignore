@@ -19,5 +19,6 @@ logs/
 tmp/
 temp/
 merge/
-Docs/
+Docs/*
+!Docs/hina-conformance.md
 client/
