@@ -171,7 +171,7 @@ const cutCodePoints = (s: string, max: number) => headByCodePoints(s, max).text;
 // Zero-width, bidi and tag characters (R8b) and the C0/C1 control characters except tab and newline.
 // Line endings are normalised to LF (U+2028/U+2029 count as line endings).
 const INVISIBLE =
-  /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u{E0000}-\u{E007F}]|[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/gu;
+  /[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u{E0000}-\u{E007F}]|[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/gu;
 
 export function stripInvisible(s: string): string {
   return String(s ?? "")

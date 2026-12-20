@@ -10,6 +10,10 @@ import { GmailProvider } from "../services/providers/gmailProvider";
 
 type Seen = string[];
 
+// Every send attempt is recorded here BEFORE the proxy throws, so code that swallows the error (a try/catch
+// around the call) still fails the test.
+const attempts: string[] = [];
+
 class SendAttempt extends Error {
   constructor(path: string) {
     super(`send was reached: ${path}`);
@@ -18,16 +22,20 @@ class SendAttempt extends Error {
 
 // Wraps `target` so that reading any property named `send` throws, and records every path read.
 function guarded<T extends object>(target: T, seen: Seen, path = "gmail"): T {
+  const trip = (here: string): never => {
+    attempts.push(here);
+    throw new SendAttempt(here);
+  };
   return new Proxy(target, {
     get(obj, prop, receiver) {
       const here = `${path}.${String(prop)}`;
-      if (typeof prop === "string" && prop.toLowerCase() === "send") throw new SendAttempt(here);
+      if (typeof prop === "string" && prop.toLowerCase() === "send") trip(here);
       seen.push(here);
       const value = Reflect.get(obj, prop, receiver);
       return value !== null && typeof value === "object" ? guarded(value as object, seen, here) : value;
     },
     has(obj, prop) {
-      if (typeof prop === "string" && prop.toLowerCase() === "send") throw new SendAttempt(`${path}.${String(prop)}`);
+      if (typeof prop === "string" && prop.toLowerCase() === "send") trip(`${path}.${String(prop)}`);
       return Reflect.has(obj, prop);
     },
   });
@@ -73,7 +81,8 @@ function fakeGmail() {
   };
 }
 
-test("the guard really trips: reading send, at any depth, throws", () => {
+test("the guard really trips: reading send, at any depth, throws and is recorded", () => {
+  attempts.length = 0;
   const seen: Seen = [];
   const gmail = guarded(fakeGmail(), seen) as unknown as Record<string, any>;
   assert.throws(() => gmail.users.messages.send, SendAttempt);
@@ -82,9 +91,35 @@ test("the guard really trips: reading send, at any depth, throws", () => {
   assert.throws(() => gmail.send, SendAttempt);
   assert.throws(() => "send" in gmail.users.drafts, SendAttempt);
   assert.doesNotThrow(() => gmail.users.drafts.create);
+  assert.equal(attempts.length, 5, "every attempt was recorded before it threw");
+  attempts.length = 0;
+});
+
+// The provider methods the run below exercises. A new method on GmailProvider that is in neither list fails
+// the next test, so it cannot be added without being covered here (or being declared a private helper).
+const EXERCISED = [
+  "fetchMessages",
+  "countMessages",
+  "getMessage",
+  "ensureLabel",
+  "applyLabel",
+  "archive",
+  "unarchive",
+  "star",
+  "unstar",
+  "saveReplyDraft",
+];
+const PRIVATE_HELPERS = ["constructor", "guard", "openUrl", "modify"]; // reached only through the methods above
+
+test("every GmailProvider method is covered by the no-send run", () => {
+  const names = Object.getOwnPropertyNames(GmailProvider.prototype);
+  const uncovered = names.filter((n) => !EXERCISED.includes(n) && !PRIVATE_HELPERS.includes(n));
+  assert.deepEqual(uncovered, [], `add these methods to the no-send run and to EXERCISED: ${uncovered.join(", ")}`);
+  for (const n of EXERCISED) assert.ok(names.includes(n), `${n} still exists on GmailProvider`);
 });
 
 test("no send at run time: every GmailProvider method runs against a client that throws on any `send`", async () => {
+  attempts.length = 0;
   const seen: Seen = [];
   const gmail = guarded(fakeGmail(), seen) as unknown as gmail_v1.Gmail;
   const provider = new GmailProvider(gmail, undefined, "me@box.test");
@@ -120,4 +155,5 @@ test("no send at run time: every GmailProvider method runs against a client that
     assert.ok(seen.includes(used), `${used} was used`);
   }
   assert.ok(!seen.some((p) => /\.send$/i.test(p)), "no send property was read");
+  assert.deepEqual(attempts, [], "no send attempt was made, even one that was caught");
 });

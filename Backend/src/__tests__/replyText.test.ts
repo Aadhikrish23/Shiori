@@ -76,6 +76,9 @@ test("invisible unicode is stripped", () => {
   const input = `a${tag}b\u200Bc\u202Ed\uFEFFe\u2060f\u2066g\u2069h\u200Fi\u202Aj\u2064k\u{E007F}l`;
   assert.equal(stripInvisible(input), "abcdefghijkl");
   assert.equal(stripInvisible("normal text, \u00e9 and \u3042 and 😀 stay"), "normal text, \u00e9 and \u3042 and 😀 stay");
+  // soft hyphen, Arabic letter mark, Mongolian vowel separator: invisible, same set as the AI service
+  assert.equal(stripInvisible("a\u00ADb\u061Cc\u180Ed"), "abcd");
+  assert.equal(stripInvisible("co\u00ADoperate"), "cooperate");
 });
 
 test("stripInvisible removes control characters but keeps newline and tab", () => {
