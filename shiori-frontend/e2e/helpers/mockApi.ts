@@ -76,6 +76,16 @@ export interface MockJob {
   kind?: "user" | "custom" | "bulk";
 }
 
+/** A reply draft the mock mailbox holds (Backend ReplyDraft row plus the text; the real table keeps ids only). */
+export interface MockDraft {
+  connectionId: string;
+  externalId: string;
+  draftId: string;
+  body: string;
+  /** Set when saved through the API; a draft seeded by a test without it is shown as saved "now". */
+  savedAt?: string;
+}
+
 export interface MockState {
   accounts: MockAccount[];
   sessionAccountId: string | null;
@@ -98,6 +108,13 @@ export interface MockState {
    * `address_mismatch`, ...) makes the callback redirect to `/settings?error=<code>` as the backend does.
    */
   connectError: string | null;
+  /**
+   * What POST /email/:c/:id/suggest-reply answers: the text, how long it takes, and whether the mailbox can save drafts
+   * (`canDraft` is also what the message detail reports). The tone the page sent shows up in `bodies`.
+   */
+  reply: { text: string; delayMs: number; canDraft: boolean };
+  /** The drafts saved through POST /email/:c/:id/reply-draft, one per (connection, message). */
+  drafts: MockDraft[];
 }
 
 const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
@@ -136,6 +153,8 @@ export const emptyState = (): MockState => ({
   bodies: [],
   forced: {},
   connectError: null,
+  reply: { text: "Thanks for the note. [your answer]\n\nBest regards,", delayMs: 0, canDraft: true },
+  drafts: [],
 });
 
 /** One verified account, signed in, two Gmail connections (one needs a reconnect) and a few messages. */
@@ -335,6 +354,38 @@ const emailView = (state: MockState, e: MockEmail) => {
     processedAt: e.processedAt,
     receivedAt: e.receivedAt,
   };
+};
+
+const REPLY_TONES = ["neutral", "friendly", "formal", "brief"];
+
+/** Backend replySubject (plan R14): leading Re:/Aw:/Sv:/Antw: repeats are dropped, then one "Re: " goes on. */
+const replySubject = (original: string) => {
+  const rest = original.replace(/^(\s*(re|aw|sv|antw)\s*:)+/i, "").replace(/[\r\n]+/g, " ").trim();
+  return (rest ? `Re: ${rest}` : "Re:").slice(0, 300);
+};
+
+/** The one bare address of a From header, or null (the backend answers 422 no_reply_address then). */
+const bareAddress = (from: string) => {
+  const m = /<([^<>\s]+@[^<>\s]+)>/.exec(from) ?? /^\s*([^<>\s,;"]+@[^<>\s,;"]+)\s*$/.exec(from);
+  return m ? m[1] : null;
+};
+
+const draftUrl = (c: MockConnection, draftId: string) =>
+  `https://mail.google.com/mail/?authuser=${c.address}#drafts?compose=${draftId}`;
+
+/** The message of a reply route: not found, foreign, over-long id and unknown message are one 404; then 409 for a lost grant. */
+const replyTarget = (state: MockState, route: Route, connectionId: string, id: string) => {
+  const c = ownedConnections(state).find((x) => x.id === connectionId);
+  const e = c && id.length <= 512 ? state.emails.find((x) => x.connectionId === c.id && (x.externalId === id || x.id === id)) : undefined;
+  if (!c || !e) {
+    void json(route, 404, NOT_FOUND);
+    return undefined;
+  }
+  if (c.status === "needs_reconnect") {
+    void json(route, 409, RECONNECT_BODY);
+    return undefined;
+  }
+  return { c, e };
 };
 
 const startOfToday = () => {
@@ -709,6 +760,7 @@ const routes: Array<[string, RegExp, Handler]> = [
       const e = c && state.emails.find((x) => x.connectionId === c.id && (x.externalId === params[1] || x.id === params[1]));
       if (!e) return json(route, 404, NOT_FOUND);
       if (c.status === "needs_reconnect") return json(route, 409, RECONNECT_BODY);
+      const saved = state.drafts.find((d) => d.connectionId === c.id && d.externalId === e.externalId);
       return json(route, 200, {
         messageId: e.externalId,
         connectionId: e.connectionId,
@@ -716,6 +768,60 @@ const routes: Array<[string, RegExp, Handler]> = [
         from: e.from,
         body: e.body,
         snippet: e.snippet,
+        canDraft: state.reply.canDraft,
+        replyDraft: saved
+          ? { savedIn: "gmail", savedAt: saved.savedAt ?? new Date().toISOString(), openUrl: draftUrl(c, saved.draftId) }
+          : null,
+      });
+    }),
+  ],
+  // ---- email: reply suggestions (Backend emailController suggestReply / saveReplyDraft; nothing is ever sent) ----
+  [
+    "POST",
+    /^\/email\/([^/]+)\/([^/]+)\/suggest-reply$/,
+    requireSession(async ({ route, params, body, state }) => {
+      const target = replyTarget(state, route, params[0], params[1]);
+      if (!target) return;
+      if (body.tone !== undefined && !(typeof body.tone === "string" && REPLY_TONES.includes(body.tone)))
+        return json(route, 400, { message: "tone must be neutral, friendly, formal or brief", code: "bad_request" });
+      if (state.reply.delayMs > 0) await new Promise((r) => setTimeout(r, state.reply.delayMs));
+      try {
+        await json(route, 200, {
+          suggestion: { subject: replySubject(target.e.subject), body: state.reply.text },
+          canDraft: state.reply.canDraft,
+        });
+      } catch {
+        // The page canceled the request while the "assistant" was still writing: nobody is waiting for the answer.
+      }
+    }),
+  ],
+  [
+    "POST",
+    /^\/email\/([^/]+)\/([^/]+)\/reply-draft$/,
+    requireSession(({ route, params, body, state }) => {
+      const target = replyTarget(state, route, params[0], params[1]);
+      if (!target) return;
+      const text = typeof body.body === "string" ? body.body.trim() : "";
+      if (!text || text.length > 10_000)
+        return json(route, 400, { message: "The draft must be 1 to 10000 characters.", code: "bad_request" });
+      if (!state.reply.canDraft)
+        return json(route, 422, { message: "This mailbox cannot save drafts.", code: "draft_not_supported" });
+      const to = bareAddress(target.e.from);
+      if (!to) return json(route, 422, { message: "This message has no address to reply to.", code: "no_reply_address" });
+      const savedAt = new Date().toISOString();
+      const existing = state.drafts.find((d) => d.connectionId === target.c.id && d.externalId === target.e.externalId);
+      if (existing) Object.assign(existing, { body: text, savedAt });
+      else
+        state.drafts.push({
+          connectionId: target.c.id,
+          externalId: target.e.externalId,
+          draftId: `r-${state.drafts.length + 1}`,
+          body: text,
+          savedAt,
+        });
+      const draftId = (existing ?? state.drafts[state.drafts.length - 1]).draftId;
+      return json(route, 200, {
+        draft: { savedIn: "gmail", savedAt, openUrl: draftUrl(target.c, draftId), to, updated: !!existing },
       });
     }),
   ],
