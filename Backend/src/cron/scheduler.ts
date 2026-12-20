@@ -1,4 +1,3 @@
-import cron from "node-cron";
 import * as connectionRepo from "../repositories/connectionRepo";
 import type { Connection } from "../repositories/connectionRepo";
 import * as accountRepo from "../repositories/accountRepo";
@@ -186,8 +185,3 @@ export const runSchedulerTick = async (overrides: Partial<SchedulerDeps> = {}) =
     }
   }
 };
-
-export const startScheduler = () =>
-  cron.schedule("* * * * *", () => {
-    runSchedulerTick().catch((err) => log().error("scheduler tick failed", errorFields(err)));
-  });

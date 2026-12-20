@@ -5,7 +5,7 @@ import { validateConfig } from "./config/validate";
 import { connectPostgres } from "./config/postgres";
 import { connectRedis, subClient } from "./config/redis";
 import { initSocket, accountRoom } from "./config/socket";
-import { startScheduler } from "./cron/scheduler";
+import { startScheduler } from "./standalone/scheduler";
 import { removeQueuedJobsFor } from "./queue/emailQueue";
 import { startWorker } from "./standalone/bullQueue";
 import { setOnConnectionRemoved } from "./services/connectionService";

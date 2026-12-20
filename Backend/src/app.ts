@@ -113,8 +113,8 @@ export const createApp = (options: CreateAppOptions = {}) => {
   // The session-based Google connect routes exist only here, before the shared /api/connections/:id routes.
   app.use("/api/connections", createStandaloneConnectRoutes());
 
-  // Job, schedule and message routes only reach the queue through `getEmailQueue`, which opens Redis on first use, so
-  // mounting them is safe in tests.
+  // Job, schedule and message routes only reach the queue through `getEmailQueue`, which throws QueueNotBound until a queue is
+  // installed (standalone's startup or the host), so mounting them is safe in tests.
   const passThrough: RequestHandler = (_req, _res, next) => next();
   app.use(options.router ?? createShioriRouter({ authenticated: passThrough, tags: legacyRoutes, replyLimiters }));
 

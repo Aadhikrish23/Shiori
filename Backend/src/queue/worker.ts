@@ -73,6 +73,8 @@ export async function handleJob(job: JobLike, overrides: Partial<WorkerDeps> = {
         traceId,
       },
       job,
+      // Progress events go through the handler's publisher (the run's row also records them inside Hina).
+      { publish: deps.publish },
     );
 
     log().info("worker done", {

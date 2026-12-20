@@ -60,11 +60,12 @@ export const LIVE_STATES = ["active", "waiting", "prioritized", "delayed", "paus
 // finish: they exit cleanly once they find the connection gone. Never throws.
 export const removeQueuedJobsFor = async (
   connectionId: string,
-  q: EmailQueue = getEmailQueue(),
+  q?: EmailQueue,
 ): Promise<number> => {
   let removed = 0;
   try {
-    const jobs = await q.getJobs(PENDING_STATES);
+    const queue = q ?? getEmailQueue();
+    const jobs = await queue.getJobs(PENDING_STATES);
     for (const job of jobs) {
       if (job?.data?.connectionId !== connectionId) continue;
       try {
@@ -75,6 +76,8 @@ export const removeQueuedJobsFor = async (
       }
     }
   } catch (e) {
+    // No queue installed yet: nothing can be queued, so there is nothing to clear.
+    if (e instanceof QueueNotBound) return removed;
     log().error("could not clear queued jobs", { connectionId, ...errorFields(e) });
   }
   return removed;
