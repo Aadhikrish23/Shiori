@@ -1,6 +1,7 @@
 import http from "http";
 import { createApp } from "./app";
 import { config } from "./config";
+import { validateConfig } from "./config/validate";
 import { connectPostgres } from "./config/postgres";
 import { connectRedis, subClient } from "./config/redis";
 import { initSocket, accountRoom } from "./config/socket";
@@ -34,6 +35,7 @@ const relay = (event: "job-progress" | "job-complete") => (message: string) => {
 let io: ReturnType<typeof initSocket>;
 
 const startServer = async () => {
+  validateConfig();
   await connectPostgres();
   await connectRedis();
   io = initSocket(server, sessionMiddleware);

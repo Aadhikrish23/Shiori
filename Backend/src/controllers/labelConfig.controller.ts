@@ -2,8 +2,11 @@ import { NextFunction, Response } from "express";
 import * as labelService from "../services/labelService";
 import { NOT_FOUND_BODY } from "../middlewares/ownedConnection";
 import { AuthRequest } from "../types/express";
+import { isUniqueViolation } from "../repositories/identityRepo";
 
 // Labels belong to the account; req.user.id is the accountId (set by requireAuth).
+
+const DUPLICATE_BODY = { message: "A label with that name already exists" } as const;
 
 const MAX_NAME = 60;
 const MAX_TAGS = 30;
@@ -44,6 +47,8 @@ export const createLabelController = async (req: AuthRequest, res: Response, nex
     const description = await labelService.describeLabel({ name, tags });
     res.json(await labelService.createLabel(req.user!.id, name, tags, description));
   } catch (err) {
+    // Names are stored lowercase and unique per account, so "Work" and "work" collide.
+    if (isUniqueViolation(err)) return res.status(409).json(DUPLICATE_BODY);
     next(err);
   }
 };
@@ -66,6 +71,7 @@ export const updateLabelController = async (req: AuthRequest, res: Response, nex
     if (!updated) return res.status(404).json(NOT_FOUND_BODY);
     res.json(updated);
   } catch (err) {
+    if (isUniqueViolation(err)) return res.status(409).json(DUPLICATE_BODY);
     next(err);
   }
 };

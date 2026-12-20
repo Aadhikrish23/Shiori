@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import express, { Request, Response } from "express";
+import express, { Request, Response, Router } from "express";
 import session from "express-session";
 import cors from "cors";
 import { rateLimit } from "express-rate-limit";
@@ -11,7 +11,8 @@ import { createProcessRoutes } from "./routes/processRoutes";
 import { createMessageRoutes } from "./routes/emailRoutes";
 import labelConfigRoutes from "./routes/labelConfig.routes";
 import scheduleRoutes from "./routes/schedule.routes";
-import { requireAuth } from "./middlewares/auth.middleware";
+import { makeRequireAuth, requireAuth } from "./middlewares/auth.middleware";
+import { requireSameOrigin } from "./middlewares/originCheck";
 
 export type CreateAppOptions = {
   // Mount the tag router.
@@ -19,6 +20,8 @@ export type CreateAppOptions = {
   // Per-IP limit on /auth/login and /auth/register. `false` disables it.
   rateLimit?: boolean | { limit: number; windowMs: number };
   sessionSecret?: string;
+  // Reverse proxies in front of the app (hops). Defaults to TRUST_PROXY; unset means none.
+  trustProxy?: number;
 };
 
 const resolveSessionSecret = (given?: string) => {
@@ -36,6 +39,9 @@ export const createApp = (options: CreateAppOptions = {}) => {
   const { legacyRoutes = true, rateLimit: rateLimitOption = true } = options;
 
   const app = express();
+  const trustProxy = options.trustProxy ?? config.trustProxy;
+  // Behind a TLS-terminating proxy the secure session cookie needs X-Forwarded-Proto to be believed.
+  if (trustProxy) app.set("trust proxy", trustProxy);
   app.use(
     cors({
       origin: config.frontendUrl,
@@ -43,6 +49,7 @@ export const createApp = (options: CreateAppOptions = {}) => {
     }),
   );
   app.use(express.json());
+  app.use(requireSameOrigin);
 
   const sessionMiddleware = session({
     secret: resolveSessionSecret(options.sessionSecret),
@@ -68,12 +75,20 @@ export const createApp = (options: CreateAppOptions = {}) => {
   const limiters = rateLimitOption ? { login: makeLimiter(true), register: makeLimiter(false) } : undefined;
 
   app.use("/api/auth", createAuthRoutes({ limiters }));
-  app.use("/api/connections", requireAuth, createConnectionRoutes());
-  // Job and schedule routes are per connection. They only reach the queue through `getEmailQueue`,
-  // which opens Redis on first use, so mounting them is safe in tests.
-  app.use("/api/email", requireAuth, createProcessRoutes());
-  // Message routes come after the process routes: both live under /api/email.
-  app.use("/api/email", requireAuth, createMessageRoutes());
+  // A browser that opens the Google connect link without a session goes to the sign-in page, not to a JSON 401.
+  const connectGuard = makeRequireAuth(undefined, { htmlRedirect: () => `${config.frontendUrl}/auth/login` });
+  app.use(
+    "/api/connections",
+    (req, res, next) => (req.path === "/google/start" ? connectGuard(req, res, next) : requireAuth(req, res, next)),
+    createConnectionRoutes(),
+  );
+  // Job, schedule and message routes sit under one guard. Job and schedule routes only reach the queue
+  // through `getEmailQueue`, which opens Redis on first use, so mounting them is safe in tests. The
+  // message routes come after the process routes: both live under /api/email.
+  const emailRouter = Router();
+  emailRouter.use(createProcessRoutes());
+  emailRouter.use(createMessageRoutes());
+  app.use("/api/email", requireAuth, emailRouter);
   app.use("/api/labels", requireAuth, labelConfigRoutes);
   app.use("/api/schedule", requireAuth, scheduleRoutes);
 

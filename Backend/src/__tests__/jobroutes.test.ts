@@ -113,6 +113,15 @@ test("process-user: connectionIds picks some of the caller's connections", async
   assert.deepEqual(queue.jobs.map((j) => j.data.connectionId), [a.id]);
 });
 
+test("process-user: the same connection id in another letter case queues one job", async () => {
+  const { c, accountId } = await user();
+  const a = await makeConnection(accountId, `${run}-b3@x.test`);
+  const r = await c.post("/api/email/process-user", { connectionIds: [a.id, a.id.toUpperCase()] });
+  assert.equal(r.status, 200);
+  assert.deepEqual(queue.jobs.map((j) => j.data.connectionId), [a.id]);
+  assert.equal(r.json.jobs.length, 1);
+});
+
 test("process: another account's, unknown or malformed connection id is the same 404 and queues nothing", async () => {
   const mine = await user();
   const other = await user();

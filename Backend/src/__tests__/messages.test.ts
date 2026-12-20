@@ -621,6 +621,30 @@ test("labels: create, update and delete work for the owner; update answers 404 w
   assert.equal((await mine.c.get("/api/labels")).json.length, 0);
 });
 
+test("labels: a duplicate name is a 409 on create and on update (case does not matter); other accounts may reuse it", async () => {
+  const mine = await user();
+  const other = await user();
+  setLabelDescriber(async ({ name }) => `about ${name}`);
+  const work = await mine.c.post("/api/labels", { name: `${run}-Dup`, tags: ["a"] });
+  assert.equal(work.status, 200);
+
+  const CONFLICT = { message: "A label with that name already exists" };
+  const same = await mine.c.post("/api/labels", { name: `${run}-DUP`, tags: ["b"] });
+  assert.equal(same.status, 409);
+  assert.deepEqual(same.json, CONFLICT);
+
+  const home = await mine.c.post("/api/labels", { name: `${run}-Home2`, tags: ["c"] });
+  assert.equal(home.status, 200);
+  const clash = await mine.c.put(`/api/labels/${home.json.id}`, { name: `${run}-dup`, tags: ["c"] });
+  assert.equal(clash.status, 409);
+  assert.deepEqual(clash.json, CONFLICT);
+  // renaming a label to its own name (any case) is not a clash
+  assert.equal((await mine.c.put(`/api/labels/${home.json.id}`, { name: `${run}-HOME2`, tags: ["d"] })).status, 200);
+
+  assert.equal((await other.c.post("/api/labels", { name: `${run}-Dup`, tags: ["a"] })).status, 200);
+  assert.equal((await mine.c.get("/api/labels")).json.length, 2);
+});
+
 test("label routes do not print the account id or the labels", async () => {
   const { c, accountId } = await twoConnections();
   await makeLabel(accountId, `${run}-l7`);

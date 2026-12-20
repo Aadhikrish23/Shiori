@@ -24,3 +24,7 @@ export const sendMail: MailTransport = async (to, subject, text) => {
   // SMTP_HOST is set but no transport is implemented yet: fail loudly rather than drop mail silently.
   throw new Error("SMTP transport is not implemented yet");
 };
+
+// False when `sendMail` could only throw: outside development there is no SMTP transport (not
+// implemented), and the console fallback is development only.
+export const canSendMail = () => !!override || (!config.smtpHost && process.env.NODE_ENV !== "production");

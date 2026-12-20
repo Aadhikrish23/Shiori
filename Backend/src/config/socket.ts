@@ -3,6 +3,7 @@ import type { RequestHandler } from "express";
 import { Server } from "socket.io";
 import { config } from "./index";
 import { isUuid } from "../types/ids";
+import { isAllowedOrigin } from "../middlewares/originCheck";
 
 let io: Server;
 
@@ -14,6 +15,8 @@ export const accountRoom = (accountId: string) => `acct:${accountId}`;
 // and never from anything the client sends.
 export const initSocket = (server: HttpServer, sessionMiddleware: RequestHandler) => {
   io = new Server(server, {
+    // A browser always sends Origin; one from another site is refused before any session is read.
+    allowRequest: (req, callback) => callback(null, isAllowedOrigin(req.headers.origin)),
     cors: {
       origin: config.frontendUrl,
       credentials: true,

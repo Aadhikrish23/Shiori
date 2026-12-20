@@ -4,7 +4,7 @@ import * as accountRepo from "../repositories/accountRepo";
 import * as identityRepo from "../repositories/identityRepo";
 import type { Account } from "../repositories/accountRepo";
 import { hashPassword, verifyPassword } from "./passwordService";
-import { sendMail } from "./mailer";
+import { canSendMail, sendMail } from "./mailer";
 
 export type AuthErrorCode =
   | "invalid" //            wrong email or password (same for both)
@@ -52,6 +52,14 @@ const getDummyHash = () => {
 // caller whether the address already existed; failures are logged without the link.
 const sendVerification = async (identityId: string, email: string, pendingHash: string) => {
   const token = await identityRepo.createVerificationToken(identityId, pendingHash);
+  if (!canSendMail()) {
+    // SMTP is not implemented, so outside development nothing can be sent. The caller still gets the
+    // same 201; the operator gets this one line (no address, no link).
+    console.error(
+      "Password sign-up cannot send its verification mail: SMTP is not implemented, so outside development only Google sign-in works (see Backend/README.md).",
+    );
+    return;
+  }
   const link = `${config.backendUrl}/api/auth/verify?token=${token}`;
   sendMail(
     email,

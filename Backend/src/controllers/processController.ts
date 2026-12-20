@@ -28,7 +28,7 @@ const resolveTargets = async (req: AuthRequest): Promise<Target> => {
     if (requested.length > MAX_CONNECTION_IDS) {
       return { status: 400, body: { message: `At most ${MAX_CONNECTION_IDS} connections at a time` } };
     }
-    const unique = [...new Set<string>(requested)];
+    const unique = [...new Set<string>(requested.map((id: string) => id.toLowerCase()))];
     const owned = await Promise.all(unique.map((id) => connectionRepo.findOwned(accountId, id)));
     if (owned.some((c) => !c)) return { status: 404, body: NOT_FOUND_BODY };
     chosen = owned as Connection[];
