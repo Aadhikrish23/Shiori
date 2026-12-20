@@ -1,51 +1,53 @@
-import { JobsOptions, Queue } from "bullmq";
-import { getRedisConnection } from "./connection";
 import { log } from "../module/runtime";
 import { errorFields } from "../utils/logFields";
 
-export const EMAIL_QUEUE_NAME = "email-processing";
-
-// The slice of a BullMQ job the app touches; tests hand in plain objects of this shape.
+// The slice of a queued job the app touches; tests hand in plain objects of this shape.
 export interface QueueJob {
   id?: string;
   data: any;
   progress?: unknown;
+  // Where the run has got to (set by the database-backed queue; absent from a BullMQ job). Fields are present only when known.
+  detail?: { stage?: string; fetched?: number; processed?: number };
   getState(): Promise<string>;
   remove(): Promise<unknown>;
 }
 
-// The slice of the BullMQ queue the app touches. Controllers and the scheduler depend on this,
-// so a fake can replace the real queue in tests.
+// The options the app passes when it adds a job: its own id and a priority (lower runs first). Other queue-specific options
+// (retries, backoff) are decided by whoever builds the queue.
+export interface QueueAddOptions {
+  jobId?: string;
+  priority?: number;
+  [option: string]: unknown;
+}
+
+// The slice of the queue the app touches. Controllers and the scheduler depend on this, so a fake (or the database-backed
+// queue inside Hina, or BullMQ in standalone) can stand behind it.
 export interface EmailQueue {
-  add(name: string, data: any, opts?: JobsOptions): Promise<{ id?: string }>;
+  add(name: string, data: any, opts?: QueueAddOptions): Promise<{ id?: string }>;
   getJobs(types: string[]): Promise<QueueJob[]>;
   getJob(id: string): Promise<QueueJob | undefined | null>;
 }
 
+export const EMAIL_QUEUE_NAME = "email-processing";
+
+// Nothing builds a queue by itself: the host (or standalone's startup) installs one with setEmailQueue.
+export class QueueNotBound extends Error {
+  constructor() {
+    super("Shiori job queue is not bound: call setEmailQueue() first");
+    this.name = "QueueNotBound";
+  }
+}
+
 let queue: EmailQueue | undefined;
 
-// Built on first use (not at import), so importing this module never touches Redis.
 export const getEmailQueue = (): EmailQueue => {
-  if (!queue) {
-    queue = new Queue(EMAIL_QUEUE_NAME, {
-      connection: getRedisConnection(),
-      defaultJobOptions: {
-        attempts: 3, // retry failed jobs
-        backoff: {
-          type: "exponential",
-          delay: 5000, // 5 sec → 10 sec → 20 sec
-        },
-        removeOnComplete: 50,
-        removeOnFail: false,
-      },
-    }) as unknown as EmailQueue;
-  }
+  if (!queue) throw new QueueNotBound();
   return queue;
 };
 
-// Test seam: inject a fake queue, or pass null to go back to the real one.
-export const setEmailQueue = (fake: EmailQueue | null) => {
-  queue = fake ?? undefined;
+// Installs the queue (or a fake in tests); null unbinds it.
+export const setEmailQueue = (q: EmailQueue | null) => {
+  queue = q ?? undefined;
 };
 
 // Jobs that have not started. (A job with a priority sits in "prioritized", not "waiting".)

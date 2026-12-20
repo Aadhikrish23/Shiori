@@ -7,7 +7,7 @@ import { connectRedis, subClient } from "./config/redis";
 import { initSocket, accountRoom } from "./config/socket";
 import { startScheduler } from "./cron/scheduler";
 import { removeQueuedJobsFor } from "./queue/emailQueue";
-import { startWorker } from "./queue/worker";
+import { startWorker } from "./standalone/bullQueue";
 import { setOnConnectionRemoved } from "./services/connectionService";
 import { bindStandaloneDb } from "./standalone/bindStandaloneDb";
 

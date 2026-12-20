@@ -57,6 +57,15 @@ enum ConnectionStatus {
   needs_reconnect
 }
 
+// The state of one run of the mail job. Mirrors the BullMQ states the UI knows (a run with a priority reads as
+// "prioritized" while it waits).
+enum RunState {
+  waiting
+  active
+  completed
+  failed
+}
+
 // The person. `workspaceId` is generated per account (the future Hina workspace); every user table below copies it.
 model Account {
   id          String   @id @default(uuid()) @db.Uuid
@@ -144,6 +153,7 @@ model Connection {
   messages    ProcessedMessage[]
   labels      LabelConnection[]
   replyDrafts ReplyDraft[]
+  runJobs     RunJob[]
 
   // Unique per workspace; the standalone cross-account rule is enforced by `createGmail`'s lookup, which sees every row
   // when row-level security is off.
@@ -201,6 +211,33 @@ model ReplyDraft {
   @@unique([connectionId, externalId])
   @@index([workspaceId, connectionId])
   @@map("reply_drafts")
+}
+
+// One run of the mail job for a connection: the status the UI polls (stage, fetched, processed) lives here in both modes,
+// because inside Hina there is no Redis; the host's job runner only triggers execution. The payload holds ids only,
+// never mail text, tokens or addresses.
+model RunJob {
+  id           String     @id @default(uuid()) @db.Uuid
+  workspaceId  String     @map("workspace_id") @db.Uuid
+  connectionId String     @map("connection_id") @db.Uuid
+  connection   Connection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  jobKey       String     @map("job_key")
+  kind         String
+  state        RunState   @default(waiting)
+  priority     Int?
+  attempts     Int        @default(0)
+  payload      Json
+  stage        String?
+  fetched      Int        @default(0)
+  processed    Int        @default(0)
+  errorCode    String?    @map("error_code")
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+  startedAt    DateTime?  @map("started_at")
+
+  @@unique([workspaceId, jobKey])
+  @@index([workspaceId, connectionId, state])
+  @@map("run_jobs")
 }
 
 // Label definitions belong to the account and are shared by its connections.

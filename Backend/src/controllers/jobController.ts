@@ -20,6 +20,7 @@ export const getJobStatus = async (req: AuthRequest, res: Response, next: NextFu
             connectionId: c.id,
             status: await job.getState(),
             progress: job.progress ?? 0, // 🔥 IMPORTANT
+            ...(job.detail ?? {}), // stage / fetched / processed, only from a queue that keeps them
           };
         }),
     );
