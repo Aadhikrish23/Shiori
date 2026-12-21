@@ -15,7 +15,10 @@ import type { ComponentType } from "react";
  * ../Backend/web/dist, the way the shell does; default: the plugin's source, whose stores a spec can reach as window.__shiori), `theme`
  * (a theme prop passed to the screens), `attr` (a data-theme attribute on the host's <html>), `fixed` (a pixel height: the host's
  * content area then has that height and scrolls itself; without it the page is as tall as its content and the window scrolls, as in the real shell),
- * `strict=1` (React.StrictMode around the host, as the real shell has: every effect runs twice on mount).
+ * `strict=1` (React.StrictMode around the host, as the real shell has: every effect runs twice on mount), `base` (the baseUrl the shell gives
+ * the module's api client, default /m/shiori; pluginShell.spec.ts uses another to prove nothing is hard-coded), `reject=1` (a fetcher that
+ * rejects, as a shell with no network does, until a spec sets window.__hostOffline = false), `home=1` (start on the shell's home page, with no module mounted). A spec can change who the shell signs in as by setting window.__hostAuth (the
+ * Authorization header value its fetcher adds, default "Bearer host-test-token") and can leave the page with window.__hostGo(path).
  * The plugin's stylesheet is always the built one (plugin.css). The specs serve /m/shiori/_web/* from that folder.
  */
 interface Api {
@@ -37,11 +40,18 @@ declare global {
     __hinaPlugins?: Record<string, Plugin>;
     /** Keys the host's own document listener saw (the page's keys: a hosted app must not swallow them). */
     __host: { keys: string[]; hashes: string[] };
+    /** The Authorization header value the host's fetcher adds. A spec sets it to switch the signed-in person. */
+    __hostAuth?: string;
+    /** While true the host's fetcher rejects (a shell with no network). Starts true with `reject=1`. */
+    __hostOffline?: boolean;
+    /** Moves the host to another route without a page load (as the shell's own links do): the module unmounts or mounts. */
+    __hostGo: (path: string) => void;
   }
 }
 
 const params = new URLSearchParams(window.location.search);
 window.__host = { keys: [], hashes: [] };
+window.__hostOffline = params.get("reject") === "1";
 document.addEventListener("keydown", (event) => window.__host.keys.push(event.key));
 window.addEventListener("hashchange", () => window.__host.hashes.push(window.location.hash));
 const attr = params.get("attr");
@@ -83,10 +93,12 @@ if (params.get("bundle") === "1") {
 
 // The shell's fetcher: it builds its own `headers` (adding the bearer token) for whatever init it is given.
 const fetcher: Api["fetch"] = (path, init = {}) =>
-  fetch(path, { ...init, headers: { ...((init.headers as Record<string, string> | undefined) ?? {}), authorization: "Bearer host-test-token" } });
+  window.__hostOffline
+    ? Promise.reject(new TypeError("Failed to fetch"))
+    : fetch(path, { ...init, headers: { ...((init.headers as Record<string, string> | undefined) ?? {}), authorization: window.__hostAuth ?? "Bearer host-test-token" } });
 
 const Module = () => {
-  const api = useMemo(() => plugin.createApiClient("/m/shiori", fetcher), []);
+  const api = useMemo(() => plugin.createApiClient(params.get("base") ?? "/m/shiori", fetcher), []);
   const theme = params.get("theme") ?? undefined;
   return (
     <Routes>
@@ -97,7 +109,12 @@ const Module = () => {
   );
 };
 
-window.history.replaceState(null, "", `/app/shiori${params.get("at") ?? "/dashboard"}`);
+// `home=1`: start on the shell's home page (no module mounted), so a spec can look at the page before Shiori ever mounts.
+window.history.replaceState(null, "", params.get("home") === "1" ? "/" : `/app/shiori${params.get("at") ?? "/dashboard"}`);
+window.__hostGo = (path) => {
+  window.history.pushState(null, "", path);
+  window.dispatchEvent(new PopStateEvent("popstate")); // what the router listens to (BrowserRouter)
+};
 
 // `fixed=<px>`: a host whose content area has a height of its own and scrolls itself (the shell's is as tall as its content,
 // so the window scrolls; both kinds of host must work).

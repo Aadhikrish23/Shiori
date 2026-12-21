@@ -78,6 +78,10 @@ export default defineConfig({
     rollupOptions: {
       external: ["react", "react-dom", "react/jsx-runtime", "react-router-dom"],
       output: {
+        // A page without the shell's shared libraries (a host that forgot to set window.HinaShared, or a test page) must not get an uncaught
+        // ReferenceError out of this script: the module just does not register, and the console says why. The whole bundle sits in the else branch.
+        banner: 'if(!window.HinaShared){console.error("Shiori plugin: window.HinaShared is missing (the shell sets it before it loads plugin.js), so the module was not registered.")}else{',
+        footer: "}",
         globals: {
           react: "HinaShared.React",
           "react-dom": "HinaShared.ReactDOM",
