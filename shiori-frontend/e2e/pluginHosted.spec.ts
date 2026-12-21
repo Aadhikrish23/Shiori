@@ -210,7 +210,13 @@ test.describe("hosted: the host's stylesheet does not restyle Shiori's elements"
 
   test("the shell fixture is still a verbatim copy of the real shell stylesheet", async () => {
     const real = process.env.HINA_SHELL_CSS ?? resolve(FRONTEND, "..", "..", "Hina", "apps", "shell", "src", "styles.css");
-    test.skip(!existsSync(real), "the Hina repository is not next to this one");
+    if (!existsSync(real)) {
+      // A skip is easy to miss: say it in the log and put it in the report's annotations too.
+      const reason = `the real shell stylesheet was not found at ${real}: shell.css is NOT checked against it (set HINA_SHELL_CSS or put the Hina repository next to this one)`;
+      console.warn(`[pluginHosted] ${reason}`);
+      test.info().annotations.push({ type: "skip-reason", description: reason });
+      test.skip(true, reason);
+    }
     const body = (text: string) => text.replace(/\r\n/g, "\n").replace(/^\/\*[\s\S]*?\*\/\n/, "");
     const fixture = readFileSync(join(FRONTEND, "e2e", "harness", "shell.css"), "utf8");
     expect(body(fixture).trim(), "copy E:\\Hina\\apps\\shell\\src\\styles.css over e2e/harness/shell.css (below its header comment)").toBe(readFileSync(real, "utf8").replace(/\r\n/g, "\n").trim());
@@ -456,18 +462,31 @@ test.describe("hosted: a dialog in a host whose page scrolls (touch)", () => {
         }
         await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
       };
+      // A fast swipe leaves fling inertia that keeps the page moving after the finger is up (how long depends on the machine), and a
+      // scrollTo does not always cancel it. So nothing is read or reset until the page has stood still for a while.
+      const settled = async () => {
+        let last = -1;
+        let stable = 0;
+        while (stable < 6) {
+          const now = await scrollY(page);
+          stable = now === last ? stable + 1 : 0;
+          last = now;
+          await page.waitForTimeout(50);
+        }
+        return last;
+      };
       await swipe(200, 500);
-      await expect.poll(() => scrollY(page)).toBeGreaterThan(100); // control: a swipe scrolls the page
+      expect(await settled(), "control: with no dialog open a swipe scrolls the page").toBeGreaterThan(100);
 
-      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+      expect(await settled(), "back at the top before the dialog opens").toBe(0);
       await root(page).getByRole("button", { name: "Open navigation" }).click();
       const drawer = dialog(page);
       await expect(drawer).toBeVisible();
       const box = (await drawer.boundingBox())!;
       await swipe(Math.min(380, box.x + box.width + 40), 500); // on the scrim, right of the drawer
       await swipe(box.x + box.width / 2, 600); // on the drawer, which does not scroll
-      await page.waitForTimeout(300);
-      expect(await scrollY(page)).toBe(0);
+      expect(await settled(), "the swipes on the scrim and the drawer did not move the page").toBe(0);
     });
 });
 

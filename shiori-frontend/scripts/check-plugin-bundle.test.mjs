@@ -63,6 +63,11 @@ test("planted bad CSS is rejected: at-rules that are not on the allow-list", () 
     "starting-style": "@starting-style{#shiori-root{opacity:0}}",
   };
   for (const [name, css] of Object.entries(bad)) reports(checkCss(css), new RegExp(`has an @${name} rule`), `@${name}`);
+  // Vendor forms of @keyframes are allowed only under the same name rule; any other vendor at-rule is not.
+  assert.deepEqual(checkCss("@-webkit-keyframes shiori-rise{from{opacity:0}}@-moz-keyframes spin{to{opacity:1}}"), []);
+  reports(checkCss("@-webkit-keyframes fade{from{opacity:0}}"), /@-webkit-keyframes fade: keyframe names are global/, "@-webkit-keyframes fade");
+  reports(checkCss("@-moz-keyframes slide{from{opacity:0}}"), /@-moz-keyframes slide: keyframe names are global/, "@-moz-keyframes slide");
+  reports(checkCss("@-webkit-viewport{width:1px}"), /has an @-webkit-viewport rule/, "@-webkit-viewport");
   // The allowed ones, also nested.
   assert.deepEqual(checkCss("@media (min-width:1px){@supports (display:grid){#shiori-root{display:grid}}}"), []);
 });

@@ -71,7 +71,7 @@ export function cssInventory(css) {
   const properties = new Set();
   postcss.parse(css).walkAtRules((atRule) => {
     atRules[atRule.name] = (atRules[atRule.name] ?? 0) + 1;
-    if (atRule.name === "keyframes") keyframes.add(atRule.params.trim());
+    if (stripKeyframesPrefix(atRule.name) === "keyframes") keyframes.add(atRule.params.trim());
     if (atRule.name === "property") properties.add(atRule.params.trim());
   });
   return { atRules, keyframes: [...keyframes], properties: [...properties] };
@@ -89,10 +89,10 @@ export function checkCss(css) {
   root.walkAtRules((atRule) => {
     if (atRule.name === "layer") problems.push("plugin.css has an @layer: a layered rule always loses to the host's own (unlayered) rules");
     else if (atRule.name === "import") problems.push(`plugin.css has an @import (${atRule.params}): everything must be in the one file`);
-    else if (!ALLOWED_AT_RULES.has(atRule.name)) {
+    else if (!ALLOWED_AT_RULES.has(stripKeyframesPrefix(atRule.name)) || (atRule.name.startsWith("-") && stripKeyframesPrefix(atRule.name) !== "keyframes")) {
       problems.push(`plugin.css has an @${atRule.name} rule, which may reach the host page (allowed at-rules: ${[...ALLOWED_AT_RULES].map((n) => `@${n}`).join(", ")})`);
-    } else if (atRule.name === "keyframes" && !keyframesNameOk(atRule.params.trim())) {
-      problems.push(`plugin.css has @keyframes ${atRule.params.trim()}: keyframe names are global, so they must start with shiori- (or be one of Tailwind's: ${[...ALLOWED_KEYFRAMES].join(", ")})`);
+    } else if (stripKeyframesPrefix(atRule.name) === "keyframes" && !keyframesNameOk(atRule.params.trim())) {
+      problems.push(`plugin.css has @${atRule.name} ${atRule.params.trim()}: keyframe names are global, so they must start with shiori- (or be one of Tailwind's: ${[...ALLOWED_KEYFRAMES].join(", ")})`);
     } else if (atRule.name === "property" && !propertyNameOk(atRule.params.trim())) {
       problems.push(`plugin.css has @property ${atRule.params.trim()}: registered properties are global, so they must start with --tw- or --shiori-`);
     }

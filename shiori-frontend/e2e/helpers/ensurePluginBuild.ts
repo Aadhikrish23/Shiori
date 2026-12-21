@@ -1,6 +1,6 @@
 import { execSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, openSync, readdirSync, rmSync, statSync, writeSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,7 +33,19 @@ const upToDate = () => {
 
 const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-/** Takes the lock, waiting while another run holds it. A lock older than STALE_MS belongs to a run that died. */
+/** Whether the process that wrote the lock is gone (its pid no longer exists). An unreadable lock is not judged here (the age rule decides). */
+const holderIsDead = (): boolean => {
+  try {
+    const pid = Number.parseInt(readFileSync(lockFile, "utf8"), 10);
+    if (!Number.isInteger(pid) || pid <= 0) return false;
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
+  }
+};
+
+/** Takes the lock, waiting while another run holds it. A lock whose holder is gone, or that is older than STALE_MS, belongs to a run that died. */
 const acquire = () => {
   for (;;) {
     try {
@@ -44,7 +56,7 @@ const acquire = () => {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       try {
-        if (Date.now() - statSync(lockFile).mtimeMs > STALE_MS) rmSync(lockFile, { force: true });
+        if (holderIsDead() || Date.now() - statSync(lockFile).mtimeMs > STALE_MS) rmSync(lockFile, { force: true });
       } catch {
         // the other run just released it
       }
