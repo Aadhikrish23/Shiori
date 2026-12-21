@@ -37,7 +37,7 @@ const screen = (Page: ComponentType) =>
     );
   };
 
-/** The module's own address (/app/shiori) leads to the dashboard, as the standalone app's root does. */
+/** The module's own address (/app/shiori), and any path it has no screen for, lead to the dashboard, as the standalone app does. */
 const ToDashboard = ({ basePath }: ScreenProps) => <Navigate to={`${basePath.replace(/\/+$/, "")}/dashboard`} replace />;
 
 export const routes: { path: string; Component: ComponentType<ScreenProps> }[] = [
@@ -49,6 +49,9 @@ export const routes: { path: string; Component: ComponentType<ScreenProps> }[] =
   // Where Google sends the person back after they connect a mailbox: the shell page <Hina>/app/shiori/connect/google. It has
   // no nav entry (the shell mounts every route it is given, whether or not it is in `nav`).
   { path: "/connect/google", Component: screen(ConnectGoogleCallback) },
+  // The shell has no catch-all of its own under /app/shiori: an unknown path would render nothing. As in the standalone app,
+  // it leads to the dashboard. (The shell turns "/*" into the router pattern "*", which ranks below every named route.)
+  { path: "/*", Component: ToDashboard },
 ];
 
 export function createApiClient(baseUrl: string, fetcher: ApiClient["fetch"]): ApiClient {

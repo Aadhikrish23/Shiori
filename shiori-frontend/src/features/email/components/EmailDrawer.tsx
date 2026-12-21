@@ -17,6 +17,7 @@ import { buildSrcDoc, hasRemoteImages, looksLikeHtml } from "../lib/messageHtml"
 import ActionNotice from "./ActionNotice";
 import ReplySuggestion from "./ReplySuggestion";
 import { useAppPath } from "../../../plugin/useAppPath";
+import { useHostedRoot } from "../../../plugin/useHostedRoot";
 
 const ACTION_LABEL: Record<EmailAction, string> = {
   needs_action: "Needs action",
@@ -55,6 +56,9 @@ const Body = ({ email }: { email: EmailListItem }) => {
   const appPath = useAppPath();
   const detail = useEmailDetail(email.connectionId, email.externalId);
   const [showImages, setShowImages] = useState(false);
+  // Inside Hina the page's security policy only allows a few fixed image hosts, and mail pictures come from any host: the
+  // frame would block them whatever the button did. So hosted, there is no button, only a plain note.
+  const hosted = useHostedRoot() !== undefined;
 
   if (detail.isPending) {
     return (
@@ -119,7 +123,12 @@ const Body = ({ email }: { email: EmailListItem }) => {
 
   return (
     <div className="flex flex-col gap-3">
-      {hasRemoteImages(body) && !showImages && (
+      {hasRemoteImages(body) && hosted && (
+        <Notice tone="info" title="Pictures from other sites are not loaded">
+          Images are not loaded in Hina.
+        </Notice>
+      )}
+      {hasRemoteImages(body) && !hosted && !showImages && (
         <Notice
           tone="info"
           title="Pictures from other sites are not loaded"

@@ -145,7 +145,7 @@ test.describe("shell: the built plugin registers itself", () => {
       { label: "Labels", path: "/labels" },
       { label: "Settings", path: "/settings" },
     ]);
-    expect([...shape.routes].sort()).toEqual(["/", "/connect/google", "/dashboard", "/emails", "/labels", "/settings"]);
+    expect([...shape.routes].sort()).toEqual(["/", "/*", "/connect/google", "/dashboard", "/emails", "/labels", "/settings"]);
     expect(shape.components.every((c) => c === "function")).toBe(true);
     // Every nav entry is a route; /connect/google is a route with no nav entry.
     for (const item of shape.nav) expect(shape.routes).toContain(item.path);
@@ -175,7 +175,7 @@ test.describe("shell: the built plugin registers itself", () => {
     );
     // The entry is replaced (not duplicated or merged), and the registry still holds only this module.
     expect(loaded.modules).toEqual(["shiori"]);
-    expect(loaded).toMatchObject({ nav: 4, routes: 6 });
+    expect(loaded).toMatchObject({ nav: 4, routes: 7 });
     const report = await leakReport(page);
     expect(report.errors).toEqual([]);
     // The second evaluation adds only its own copy of axios's inert message listener (see AXIOS_SHIM): no other listener, observer or timer.

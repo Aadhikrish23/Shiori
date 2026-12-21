@@ -1,6 +1,11 @@
 # Shiori as a Hina module: conformance report
 
-Written 2026-12-21 for the Hina maintainer and the owner. This is the report the Hina module guide asks for (its part A7 and the checklist in part B). Every statement was checked against the code, the test logs or the task reports of the build. Where something could not be checked it is in section 6, not here.
+Written 2026-12-21 for the Hina maintainer and the owner. This is the report the Hina module guide asks for (its part A7 and the checklist in part B).
+
+What was checked, and how:
+- **Statements about Shiori** were checked against Shiori's code, test runs and the build's task reports. Test counts say whether they were run for this document or come from a dated report.
+- **Statements about the Hina shell and host** come from **reading their source** in the Hina repo at commit `274338d` (2026-12-21, clean tree). Nothing of Hina was run against Shiori except the conformance kit (section 1). The list is in section 2, "Verified from the shell and host source".
+- **Never run:** the real shell in a browser, real Gmail, real Google OAuth, a real AI model, a real Redis. They are in section 6.
 
 ## Summary (guide A7)
 
@@ -9,8 +14,8 @@ Written 2026-12-21 for the Hina maintainer and the owner. This is the report the
 | Branch and last commit | Stage A (schema) and Stage B (module, jobs, tools, manifest) are merged to `main` (merge commit `9365f26`, CI green). Stage C (frontend plugin) is on `feat/hina-c-frontend`, not pushed; its last code commit is `0f5efe3`. This report is committed on top of it. |
 | Not committed | `Backend/src/db/prisma.ts` has a local, uncommitted change (a UTC session pin) that is not part of this work and is never staged. |
 | Kit result | 21 passed, 0 failed, 11 skipped (section 1). |
-| Mounted? | Not yet. The kit has 0 failures, but the manual items need a person, and the real Hina shell, real Gmail and real Google OAuth have not been tried (section 6). |
-| Questions for Hina | Section 8. |
+| Mounted? | Not yet. The kit has 0 failures, but the manual items need a person, and the real Hina shell has been read, not run; real Gmail and real Google OAuth have not been tried (section 6). |
+| Questions for Hina | Section 8 (only what the source does not answer). |
 
 ### Part B checklist, one answer per item
 
@@ -37,7 +42,7 @@ Run from the Hina repo, with the scratch Postgres on port 55432 already started 
 corepack pnpm --filter @hina/conformance check <path to the Shiori repo>\Backend
 ```
 
-The kit was re-run on 2026-12-21 against the current branch (`hina.module.json` with its `web` block, six tools). Exit code 0. The output is pasted as printed; only the two machine paths in the first two lines are replaced by placeholders.
+The kit was re-run twice on 2026-12-21 (the second time after the final-review fixes, with an identical result) against the current branch (`hina.module.json` with its `web` block, six tools). Exit code 0. The output is pasted as printed; only the two machine paths in the first two lines are replaced by placeholders.
 
 ```
 > @hina/conformance@0.0.1 check <Hina repo>\packages\conformance
@@ -95,7 +100,7 @@ The kit is run locally only. It is not a CI job, because Shiori's CI cannot read
 
 | Command (from) | Result | Where the number comes from |
 |---|---|---|
-| `npm test` (`Backend`), with `SHIORI_RLS_ADMIN_URL` pointing at a Postgres superuser URL | 671 tests, 671 passed, 0 failed, 0 skipped (the row-level-security suites ran) | run 2026-12-21 on the current branch against the Hina scratch Postgres and the development database. It was 669 at the Stage B merge; Stage C added 2 manifest tests |
+| `npm test` (`Backend`), with `SHIORI_RLS_ADMIN_URL` pointing at a Postgres superuser URL | 675 tests, 675 passed, 0 failed, 0 skipped (the row-level-security suites ran) | run 2026-12-21 on the current branch against the Hina scratch Postgres and the development database. It was 669 at the Stage B merge; Stage C added 2 manifest tests and the final-review fixes 4 (`labelsAiOff.test.ts`) |
 | `npm run typecheck` (`Backend`) | clean | run 2026-12-21 |
 | `npm run check:module` (`Backend`) | passed, 72 files reachable from `src/hina.ts` | run 2026-12-21 |
 | `npm run lint` (`shiori-frontend`) | clean | run 2026-12-21 |
@@ -103,12 +108,11 @@ The kit is run locally only. It is not a CI job, because Shiori's CI cannot read
 | `npm run build:plugin` (`shiori-frontend`) | builds `Backend/web/dist/plugin.js`, `plugin.css` and `fonts/` | task C4 report, 2026-12-21 |
 | `npm run check:plugin` (`shiori-frontend`) | passes: `plugin.js` 202.2 kB (gzip 62.0 kB), `plugin.css` 48.9 kB, fonts 241.0 kB in 10 files | run 2026-12-21 |
 | `node scripts/check-plugin-bundle.test.mjs` (`shiori-frontend`) | 9 of 9 | task C4 report, 2026-12-21 |
-| `npx playwright test` (`shiori-frontend`) | 1073 passed, 18 skipped, 1 failed | task C4 report, 2026-12-21; not re-run for this document |
+| `npx playwright test --workers=4` (`shiori-frontend`) | 1089 passed, 18 skipped, 1 failed (`labels.spec.ts:345`, below) | run 2026-12-21 after the final-review fixes (1073 in the C4 report, plus 16 new specs) |
 | `node scripts/check-conformance-doc.mjs` (repo root) | ok | run when this file was written |
 
 Notes on the numbers:
-- The Playwright failure is `e2e/labels.spec.ts:345`, "a focused field has one ring". It reads a border colour while it is still transitioning. It is an existing standalone spec that Stage C did not touch; run alone three times it failed once. The 18 skips are the screenshot specs (`@shots`), skipped as before.
-- Playwright was not run for this document. The numbers are from the task reports, dated above.
+- The Playwright failure is `e2e/labels.spec.ts:345`, "a focused field has one ring". It reads a border colour while it is still transitioning. It is an existing standalone spec that Stage C did not touch. It is intermittent: it also fails on the tree before the final-review fixes (2 of 4 runs alone), and passes on other runs. The 18 skips are the screenshot specs (`@shots`), skipped as before.
 - With `SHIORI_RLS_ADMIN_URL` unset, the row-level-security suites are skipped with a printed reason and the counts are lower. In CI that variable is set and the suites must run.
 - CI on `main` after the Stage B merge: green (2026-12-20). The Stage C commits are not pushed, so CI has not run on them.
 
@@ -117,17 +121,38 @@ Notes on the numbers:
 ## 2. Manual items
 
 - **C9, no middleware, no own pool.** The router built by `createShioriRouter` (`src/module/router.ts`) installs no helmet, CORS, body parser, 404 or error handler. A test walks the router's layers and every route's handler stack and fails on any of those (`moduleRouter.test.ts`). The only database pool comes from `ctx.db.createPool(pg.Pool)` in `createModule.ts`; the graph check refuses `db/prisma.ts`, which is the standalone client. **One departure:** the two reply routes carry a per-user limit of their own (section 3).
-- **C22, untrusted text.** `shiori.search_messages` returns `messages[].subject`, `messages[].from` and `messages[].snippet` in `untrusted`; `shiori.suggest_reply` returns `suggestion.subject` and `suggestion.body`; `shiori.list_inbox_summary` returns an empty list (mailbox addresses and label names are the person's own). The manifest schema has no field for these paths, so the tool descriptions say "untrusted" and the paths are returned from `run` as the contract's `ReadTool` allows. Assumed path format: `messages[].subject` (question 7).
+- **C22, untrusted text.** `shiori.search_messages` returns `messages[].subject`, `messages[].from` and `messages[].snippet` in `untrusted`; `shiori.suggest_reply` returns `suggestion.subject` and `suggestion.body`; `shiori.list_inbox_summary` returns an empty list (mailbox addresses and label names are the person's own). The manifest schema has no field for these paths, so the tool descriptions say "untrusted" and the paths are returned from `run` as the contract's `ReadTool` allows. Format used: `messages[].subject`; the host passes the strings through unparsed (section 2, question 10).
 - **C23, risk tiers.** The three writes (`shiori.create_draft`, `shiori.apply_label`, `shiori.archive_message`) are `confirm` and undoable. No write is `auto`. No `secure` tool exists because Shiori has no delete and no send (the build has no code that calls a send method of a mailbox; `gmailNoSend.test.ts` records every attempt).
-- **C31, frontend shape.** The plugin entry (`shiori-frontend/src/plugin/index.tsx`, built to `plugin.js`) exports `nav` (Dashboard, Emails, Labels, Settings), `routes` (those four, plus `/connect/google` with no nav entry, plus a redirect from `/`) and `createApiClient(baseUrl, fetcher)`. Every link comes from `basePath` and every request from `api.baseUrl` and `api.fetch`; the built `plugin.js` contains no build-time address. All CSS is scoped under `#shiori-root` (a build step prefixes every selector and `check:plugin` fails on any selector outside it, on `@layer` and on `@import`). React, ReactDOM, the JSX runtime and React Router come from `window.HinaShared`; none is bundled. Tested against a **stand-in** for the shell (verbatim shell stylesheet, shell grid, `HinaShared` built from this repo's own React, a fetcher that adds a bearer): a non-default base path, 390 to 1440 px with no horizontal overflow, the shell's own styles unchanged before and after the plugin's CSS loads. **The real shell has not loaded it** (section 6).
+- **C31, frontend shape.** The plugin entry (`shiori-frontend/src/plugin/index.tsx`, built to `plugin.js`) exports `nav` (Dashboard, Emails, Labels, Settings), `routes` (those four, plus `/connect/google` with no nav entry, plus a redirect from `/`) and `createApiClient(baseUrl, fetcher)`. Every link comes from `basePath` and every request from `api.baseUrl` and `api.fetch`; the built `plugin.js` contains no build-time address. All CSS is scoped under `#shiori-root` (a build step prefixes every selector and `check:plugin` fails on any selector outside it, on `@layer` and on `@import`). React, ReactDOM, the JSX runtime and React Router come from `window.HinaShared`; none is bundled. Tested against a **stand-in** for the shell (verbatim shell stylesheet, shell grid, `HinaShared` built from this repo's own React, a fetcher that adds a bearer): a non-default base path, 390 to 1440 px with no horizontal overflow, the shell's own styles unchanged before and after the plugin's CSS loads. The shell's source was read (below) and the stand-in copies its stylesheet and its route handling; the plugin has not been loaded by the real shell in a browser (section 6).
 - **C32, lazy load and unmount.** Tested in the same stand-in with a probe that records every listener, timer and observer the plugin adds. After three mount and unmount cycles the listener set is the same as the baseline; no poll timer, toast timer, debounce, interval or observer survives; a message drawer left open unmounts cleanly; nothing in `<html>`, `<body>` or the host's root changes. Two things remain and are asserted exactly: one inert `message` listener on `window` that the bundled axios adds once per load (a second after a hot reload), and react-query's 5-minute cache timers, one per cached query. A host without `window.HinaShared` gets one `console.error` and no uncaught error.
+
+### Verified from the shell and host source
+
+Read in the Hina repo at commit `274338d` (2026-12-21): `apps/shell/src` (`main.tsx`, `App.tsx`, `ModuleHost.tsx`, `modules.ts`, `Shell.tsx`, `session.tsx`, `styles.css`) and `apps/host/src` (`host.ts`, `auth.ts`, `jobs.ts`, `db.ts`, `problem.ts`, `tools.ts`, `mcp.ts`), plus helmet 8.3.1's defaults. **Read, not run.**
+
+| Topic | What the source says | What Shiori does about it |
+|---|---|---|
+| `window.HinaShared` | `{ React, ReactDOM, ReactJSXRuntime, ReactRouterDOM }`, set in `main.tsx`. | The plugin bundles none of them and takes exactly these four. |
+| Route props | `ModuleHost` renders one router `<Route>` per plugin route (the route path without its leading slash; `/` is the index route) with `<Component api basePath />`. `basePath` is `/app/<id>`; `api` is `createApiClient('/m/<id>', fetcher)`. Nothing else is passed: no theme, no user. | Every link and request is built from those two. The theme is taken from the page's `data-theme` or the system setting. |
+| Route patterns | The path goes to React Router as a pattern, so `*` works. The shell has no catch-all under `/app/<id>`: a path the plugin has no route for **renders nothing**. | Shiori registers `/*`, which redirects to the dashboard (as the standalone app does). `/connect/google` has no nav entry and is routable. |
+| Deep link and sign-in | One `BrowserRouter`. Signed out, `App` renders the login page **at the same URL**, with no redirect, so `?code` and `?state` are still there after the sign-in. The host serves `index.html` for any other GET that accepts HTML (not `/hina`, not `/m`) when it serves the shell. | `/app/shiori/connect/google` works as the Google return address (section 5). |
+| Fetcher and auth | The shell's fetcher adds `authorization: Bearer ...` and retries once after a refresh on 401. The host's auth provider reads only the `Authorization` header. The refresh cookie is `HttpOnly`, `SameSite=Strict`, path `/hina/auth`, so it is never sent to `/m/...`. | **CSRF on the module's routes does not apply** (a cross-site page cannot add the bearer). The connect `state` is still signed and bound to the user and workspace. |
+| Module 4xx and 5xx | A route that writes its own response (`res.status(409).json({ message, code })`) is not touched: the body reaches the browser as written. Only an error a route **throws** goes to the host's handler: one flagged `hinaProblem` with a 4xx status becomes `application/problem+json` (detail cut at 500 characters); anything else becomes a generic 500 "Something went wrong." | Shiori's own `{ message, code }` 4xx pass through untouched. Its thrown `ProblemError`s (identity 401 and 403) become problem+json. A thrown 503 or 502 (the tool answers) becomes a generic 500. |
+| Sign-out, user change, theme | The shell gives plugins no sign-out or user-change signal. On sign-out the login page replaces the module, so the plugin unmounts. | `PluginAuth` asks `/me` at every screen mount and clears cached data when the user differs. |
+| Page security policy | Helmet's defaults (8.3.1): `default-src 'self'`, `script-src 'self'`, `style-src 'self' https: 'unsafe-inline'`, `font-src 'self' https: data:`, `img-src 'self' data:` plus four fixed hosts (`images.igdb.com`, `shared.akamai.steamstatic.com`, `s4.anilist.co`, `cdn.myanimelist.net`). A `srcdoc` frame inherits it. | Scripts, styles and fonts come from the module's own folder, so they load. Shiori's mail pictures come from any host and cannot be listed, so **hosted Shiori blocks remote images and says so** ("Images are not loaded in Hina."); there is no "Show images" button there. Standalone is unchanged. |
+| Static files | The folder holding `web.entry` is served at `/m/<id>/_web/`, without sign-in. The shell loads `plugin.js` as a classic script and `plugin.css` as a `<link>` while the module is open, and removes the link on leaving. | `plugin.js`, `plugin.css` and `fonts/` sit together in `Backend/web/dist`; the font addresses are relative to `plugin.css`. Nothing builds that folder (question 1). |
+| Layout | A module with layout `full` gets `.content.full { max-width: none; padding: 0 }`; the default area has padding and a 56 rem limit. | Shiori uses `full`. The stand-in copies the shell stylesheet verbatim. |
+| Rate limit and body size | One limit for every route: 600 requests a minute per IP. JSON bodies up to 1 MB. | Shiori limits its two AI reply routes itself (section 3). |
+| Jobs | The runner is in-process, no Redis: a failed job is retried up to 3 times at once, with no attempt number given to the handler; jobs are lost if the process stops mid-run. `enqueue` starts the handler in the caller's async context (the workspace is not passed explicitly). Schedules run with no workspace. `forEachWorkspace` visits **every** workspace in creation order and **logs and swallows** an error from the callback. Missed schedules run once on wake (`catchUp`). | Shiori keeps `run_jobs` (with its own attempts, heartbeat and reaper), puts `workspaceId` in the payload, and captures and re-throws errors itself (`src/jobs/registerJobs.ts`). |
+| Migrations | The lister takes `.sql` files and folders that hold `migration.sql`, in name order. Anything else, such as `migration_lock.toml`, is ignored. | Prisma's folder layout works as is. |
+| `untrusted` | The host passes the strings through unchanged into the MCP result (`_meta.hina.untrusted`). It does not parse them. | Paths such as `messages[].subject` are plain labels for the caller. |
 
 ---
 
 ## 3. Departures from the guide
 
 **Tools.** Six exist: `shiori.list_inbox_summary`, `shiori.search_messages`, `shiori.suggest_reply` (reads, `auto`) and `shiori.create_draft`, `shiori.apply_label`, `shiori.archive_message` (writes, `confirm`, undoable). The guide's part B names seven including **`shiori.delete_message`, which is not built**: Shiori has no delete feature (no route, no UI, no Gmail call). There is no send tool. Each tool has three examples, a closed input schema, and the manifest and the implementation match (C17, C18).
-- Tool errors are `ProblemError` 4xx where the person can act (400 bad input, 404 not found, 409 needs reconnect, 422 mailbox cannot save drafts or message has no reply address, 429 over the budget). `suggest_reply` answers **503 `ai_unavailable`** when the AI service is off or slow and **502 `ai_bad_answer`** when it answers nothing usable. The contract says only 4xx are honoured, so the host may turn these two into a generic 500 (question 13).
+- Tool errors are `ProblemError` 4xx where the person can act (400 bad input, 404 not found, 409 needs reconnect, 422 mailbox cannot save drafts or message has no reply address, 429 over the budget). `suggest_reply` answers **503 `ai_unavailable`** when the AI service is off or slow and **502 `ai_bad_answer`** when it answers nothing usable. The host's error handler honours only 4xx, so **these two reach the caller as a generic 500** (read in the source, section 2; question 3).
 - `suggest_reply` has its own budget: 20 calls per 10 minutes per user inside a workspace (`src/module/budget.ts`), over which it answers 429 `rate_limited`.
 - `apply_label` and `archive_message` need a message Shiori has already processed in the caller's mailbox. `create_draft` and `suggest_reply` work on any message the mailbox has. `create_draft` undo deletes the draft that step created; if the step only updated an existing draft, undo does nothing, because that draft belonged to the person before.
 - `isArchived: false` and `isImportant: false` in `search_messages` mean "no filter".
@@ -135,15 +160,15 @@ Notes on the numbers:
 **AI service by config URL, not `ctx.ai`.** The module reaches the Python service through `AI_SERVICE_URL`. The AI service has no authentication, so that address must stay on localhost. When `AI_SERVICE_URL` is not set, or the service is down:
 - Classification runs fail: the job throws `AiUnavailable`, is retried, and after three attempts the run ends `failed` with code `job_failed` (job-status carries no error code). The mailbox is not marked as needing a reconnect.
 - Reply suggestions answer 503 `ai_unavailable` (route and tool). Saving a reply draft does not need the AI and still works.
-- **Creating or editing a label calls the AI to write the label description.** Reading the code, the error is not mapped, so these requests answer the generic 500 `{ "message": "Something went wrong" }`, not a 503. No test covers this path. Recorded as a defect to fix, not changed here.
+- **Creating or editing a label calls the AI to write the label description.** With no `AI_SERVICE_URL`, or with the service refusing connections, timing out or answering 5xx (or 408 or 429), these two requests answer **503** `{ "message": "The label assistant is not available right now.", "code": "ai_unavailable" }` and write nothing. The label screen then says "The AI is not available right now, so labels cannot be saved yet." (Before the final-review fix wave they answered a generic 500; tests in `labelsAiOff.test.ts` and `e2e/finalReview.spec.ts` now pin the 503.)
 - Everything else works: listing and searching messages, archive, labels (list, delete, opt-out), connections, saved drafts, the schedule, the tags.
 - The module's `health()` reports `ai: not_configured` when the URL is missing.
 
 **No raw-body routes.** Every route reads JSON only. The largest body is a reply draft, 10000 characters.
 
-**Errors.** The module's own 4xx answer `{ "message", "code"? }` JSON, the shape the existing screens read, not `application/problem+json`. Only unexpected errors (and the module's `ProblemError` for identity: 401 `unauthenticated`, 403 `workspace_mismatch`) reach the host's handler. The kit's C26 passes (its 404 is problem+json, its unauthenticated call is 401). Question 10 asks whether the host passes the legacy shape through.
+**Errors.** The module's own 4xx answer `{ "message", "code"? }` JSON, the shape the existing screens read, not `application/problem+json`. Its routes write those responses themselves, and the host does not touch a response a route has already written (section 2, read in the source). Only errors a route throws reach the host's handler: the module's `ProblemError` for identity (401 `unauthenticated`, 403 `workspace_mismatch`) becomes problem+json, and anything unexpected becomes a generic 500. The kit's C26 passes (its 404 is problem+json, its unauthenticated call is 401).
 
-**Own rate limits.** The guide says no rate limiter inside the router. Two routes call a paid AI service, and the host's only limit is 600 requests per minute per IP, so the router carries a sliding-window limit on `POST /api/email/:connectionId/:id/suggest-reply` (20 per 10 minutes) and `POST .../reply-draft` (60 per 10 minutes), counted per `workspaceId/userId`, in memory, per process, on the module's clock. Over the limit: 429 `{ message, code: "rate_limited" }` with `RateLimit`, `RateLimit-Policy` and `Retry-After` headers. The tool budget above is separate. With several instances each would count for itself.
+**Own rate limits.** The guide says no rate limiter inside the router. Two routes call a paid AI service, and the host's only limit is 600 requests per minute per IP (read in the source), so the router carries a sliding-window limit on `POST /api/email/:connectionId/:id/suggest-reply` (20 per 10 minutes) and `POST .../reply-draft` (60 per 10 minutes), counted per `workspaceId/userId`, in memory, per process, on the module's clock. Over the limit: 429 `{ message, code: "rate_limited" }` with `RateLimit`, `RateLimit-Policy` and `Retry-After` headers. The tool budget above is separate. With several instances each would count for itself.
 
 **Standalone and Hina differ here, by design (no `if` on the mode anywhere: grep finds none, and the graph check forbids standalone code in the module):**
 - Job events: standalone pushes progress over sockets (Redis pub/sub and socket.io); in Hina the screen polls `job-status` every 5 seconds while a run is live (backing off to 30 seconds on errors).
@@ -199,11 +224,11 @@ Notes on the numbers:
 | `CONFORMANCE_PROBE` | no | no | Test only. Never set it in a real install: it seeds a fake mailbox for every account. |
 
 **Steps for the owner and for the Hina host:**
-1. **Google redirect address.** Register `<Hina origin>/app/shiori/connect/google` in the Google console, on the OAuth client Shiori uses, and set `GOOGLE_CONNECT_REDIRECT_URI` to the same value. The address is the shell page that finishes the connect; it needs the shell to keep the query string (`code`, `state`) when it serves that deep link (question 5). The standalone address (`/api/connections/google/callback`) stays registered if standalone is still used.
+1. **Google redirect address.** Register `<Hina origin>/app/shiori/connect/google` in the Google console, on the OAuth client Shiori uses, and set `GOOGLE_CONNECT_REDIRECT_URI` to the same value. The address is the shell page that finishes the connect. By the shell's source the query string survives, also across a sign-in (section 2), but this has not been tried in a browser. The standalone address (`/api/connections/google/callback`) stays registered if standalone is still used.
 2. **AI service.** Start it separately and set `AI_SERVICE_URL`, for example a localhost address. It has no authentication: never expose its port. Without it the AI features answer "not available" (section 3). The model key in the AI service's own configuration has not been shown to work (section 6).
 3. **A new `CRYPTO_SECRET` for the Hina install** (exactly 32 bytes). Gmail tokens already stored by standalone Shiori are encrypted with the old key and cannot be read with a new one: the person reconnects, or the import (section 7) re-encrypts them.
 4. **Generate the Prisma client before mounting.** `Backend/src/generated/` is git-ignored: run `npx prisma generate` in `Backend`.
-5. **Build the plugin before mounting.** `npm run build:plugin` in `shiori-frontend` writes `Backend/web/dist/` (git-ignored). Nothing builds it for a deployed host (question 17).
+5. **Build the plugin before mounting.** `npm run build:plugin` in `shiori-frontend` writes `Backend/web/dist/` (git-ignored). Nothing builds it for a deployed host: the host only serves the folder that holds `web.entry` (question 1).
 6. **Never set `CONFORMANCE_PROBE` in a real install.** It is only for the kit's fixture.
 7. **Old queue entries.** BullMQ jobs that are still in Redis from before this upgrade have no `jobKey`; they are dropped as malformed payloads. Runs that were queued at upgrade time are lost; the person can start them again.
 
@@ -213,15 +238,15 @@ Notes on the numbers:
 
 ## 6. Not verified
 
-Nothing below was run; each is a risk until someone does.
+Nothing below was run; each is a risk until someone does. The Hina shell and host were **read, not run** (section 2, "Verified from the shell and host source").
 
 **Real systems**
-- **The real Hina shell.** The plugin was tested against a stand-in only. Open: whether the shell's content-security policy lets the message viewer show images (the viewer uses a sandboxed frame whose images are `data:` only until the person presses "Show images", then any `https` image); whether the deep link `/app/shiori/connect/google` keeps `?code` and `?state` across a sign-in (a cold return with an expired Hina session); what `window.HinaShared` really contains (the plugin needs React, ReactDOM, the JSX runtime and React Router); how route components receive their props; whether the rail and the top bar stay in place inside the real layout.
+- **The real Hina shell in a browser.** The plugin was tested against a stand-in that copies the shell's stylesheet, grid, route handling and `HinaShared`. Not run: the plugin loaded by the real shell; the deep link across a real sign-in with an expired session; the rail and top bar staying in place in the real layout; the page-security policy applied to the message frame in a real browser.
 - **Real Gmail:** connecting, processing, labels written, the draft appearing in Gmail, a real revoked grant. Everything here ran against fakes and stubs.
 - **Real Google OAuth in Hina mode** (the link and complete flow, the consent screen and the return).
 - **Real BullMQ and Redis** for standalone: covered only with fakes. No real `npm run dev` boot was done with the owner's environment, because the owner's `.env` still has the old names.
 - **A real AI model.** The key in the AI service's configuration got `model_not_found` for `gpt-5-nano` and `gpt-5-mini`. The AI service and the backend tests use fakes.
-- **The host's job behaviour** beyond what the kit shows: retries of a throwing handler, `enqueue` inside `forEachWorkspace`, missed jobs after sleep.
+- **The host's job runner running Shiori's jobs:** the source was read (section 2); retries of a throwing handler, `enqueue` inside `forEachWorkspace` and catch-up after sleep were not run with Shiori.
 - **The one-time import** (not built, section 7).
 - **Migrations on the owner's real data** (section 4).
 
@@ -233,6 +258,8 @@ Nothing below was run; each is a risk until someone does.
 - `@keyframes spin` (and the `@property --tw-*` rules) are global names in the document.
 - `GET /api/me` returns `email: null` for a Hina user, and the display name is empty too (nothing in the host's identity supplies one), so the user chip in the top bar is not shown.
 - The plugin calls `/me` once per screen mount, because the shell gives no sign-out or user-change signal; each screen shows a short loading state first.
+- Hosted Shiori shows no remote pictures in a message (the page's security policy cannot be told about every sender's host); it says so in the message.
+- A stale in-flight `job-status` poll that lands after a socket `job-complete` can restart the progress bar from the server's counts for one tick in standalone. Cosmetic: the next poll fixes it.
 - Daily schedules are read on a fixed IST clock (`shouldRun`; existing behaviour) and `dailyInterval` is ignored.
 - Gmail quotas are per Google project, not per workspace.
 - Reply limits and the tool budget are per process and in memory.
@@ -248,31 +275,24 @@ By the guide's own wording these are for later. Also not built:
 - **Launcher integration** (`packages/local-launch`): Shiori has no code for it. Module code never asks whether it runs inside Hina.
 - **The `.hinapkg` package.** Notes for later: `googleapis` is large; `bullmq`, `socket.io`, `node-cron` and `ioredis` must stay out of the package's production dependencies, except `bullmq` for `UnrecoverableError`, or that one error becomes a local class.
 - **The import engine.** Design only: one transaction; a dry run; the source is read-only; it refuses a second run and a non-empty target; it maps rows to the `userId` and `workspaceId` Hina passes. (The module already refuses an account row whose workspace differs from the host's, with 403 `workspace_mismatch`, so the import must set the host's workspace.) **Recommendation: re-encrypt the Gmail tokens with the new key during the import.** That needs the old `CRYPTO_SECRET`, supplied by the person at import time; otherwise the person reconnects every mailbox.
-- **Screens' remote hosts.** Shiori's own assets (fonts, scripts, styles) are all served from the module's own folder; no remote host. The one exception is the message viewer's sandboxed frame, which loads any `https` image, and only after the person presses "Show images". The OFL licence texts of the two bundled fonts are not copied into `web/dist` (question 17).
+- **Screens' remote hosts.** Shiori's own assets (fonts, scripts, styles) are all served from the module's own folder; no remote host. The one exception is the message viewer's sandboxed frame in **standalone**, which loads any `https` image, and only after the person presses "Show images". Hosted, no remote image is loaded (the host's page policy allows four fixed hosts only). The OFL licence texts of the two bundled fonts are not copied into `web/dist` (question 1).
 - **Delete.** There is no `shiori.delete_message` (section 3).
 
 ---
 
 ## 8. Questions for Hina
 
-Each question names the Shiori file it affects.
+Only what the source does not answer. What the source did answer is in section 2, "Verified from the shell and host source". Each question names the Shiori file it affects.
 
-1. `forEachWorkspace` logs and swallows an error thrown by its callback, so a job cannot signal failure. Shiori captures the error and throws it again after the loop. (`src/jobs/registerJobs.ts`, `runProcessJob`)
-2. Which workspace does `ctx.jobs.enqueue` carry when it is called inside a `forEachWorkspace` callback? Shiori puts `workspaceId` in the payload and re-scopes the handler itself. (`src/queue/runJobsQueue.ts`, `src/jobs/registerJobs.ts`)
-3. Which workspaces does `forEachWorkspace` visit: all of them, or only those that have rows? A run whose workspace is not visited waits. (`src/jobs/registerJobs.ts`, the tick and the reaper)
-4. `ctx.jobs` has no priority, dedupe key, cancel or status. Shiori keeps its own `run_jobs` table for that. (`src/repositories/runJobRepo.ts`, `src/queue/runJobsQueue.ts`)
-5. Does the shell serve the deep link `/app/shiori/connect/google` and keep the query string for plugin routes, including across a sign-in? (`src/services/connectLink.ts`, `GOOGLE_CONNECT_REDIRECT_URI`, `shiori-frontend/src/plugin/index.tsx`)
-6. Does the shell's content-security policy allow remote images inside `srcdoc` iframes? (`shiori-frontend/src/features/email/lib/messageHtml.ts`)
-7. The format of an `untrusted` field path is assumed to be `messages[].subject`. Is it? (`src/module/tools/inbox.ts`, `src/module/tools/reply.ts`)
-8. `@hina/contract` is not published, so `src/module/contract.ts` is a copy (dated 2026-12-20). Where should the types come from?
-9. Retries: how does a handler learn its attempt number? Shiori counts attempts in `run_jobs`. (`src/jobs/registerJobs.ts`) Could `ctx.jobs` give the handler the attempt number?
-10. How does the host treat a 4xx whose body is the legacy `{ message, code? }` and not a `ProblemError`? (`src/middlewares/errorHandler.ts`)
-11. Where does a display name (and an email) for the signed-in person come from? `getAuth` gives only `userId`, `workspaceId` and `roles`, so `Account.displayName` stays empty and `GET /api/me` returns neither. (`src/module/auth.ts`)
-12. Does the host's migration lister ignore a `migration_lock.toml` next to the migration folders? The kit's C11 passed with the file present. (`prisma/migrations/migration_lock.toml`)
-13. **503 and 502 from tools.** `shiori.suggest_reply` answers 503 `ai_unavailable` and 502 `ai_bad_answer`. The contract honours only 4xx, so the host may make them a generic 500. Should an unavailable dependency be a 4xx, or can the host pass these through? (`src/module/tools/common.ts`)
-14. **Reply rate limiting.** The host's only limit is 600 requests per minute per IP. Shiori limits the two AI reply routes itself (section 3). Will the host offer a per-user or per-route limit so the module does not need its own? (`src/module/replyLimits.ts`, `src/module/budget.ts`)
-15. **CSRF.** POSTs to `/m/shiori` use a bearer from the shell, not a cookie, so there is no cross-site form risk if that holds; the connect `state` is bound to the user and workspace, not to the browser. Please confirm the host never accepts a cookie for these routes. (`src/module/router.ts`, `src/services/connectLink.ts`)
-16. **Rate limits on `POST /api/connections/google/link` and `/complete`.** The module has none; only the host's 600 per minute per IP applies. A valid `state` can be replayed within its 10 minutes (it is a stateless signed value; the Google code is single-use, so a replay ends in `google_failed`). Accepted; is it acceptable to you? (`src/controllers/connectLinkController.ts`, `src/services/connectLink.ts`)
-17. **Who builds `web/dist`** for a deployed host, and where should the OFL font licence texts live? Today nothing builds it and the texts are not shipped. (`shiori-frontend/vite.plugin.config.ts`)
-18. Can the shell tell plugins about a sign-out or a change of user? Today the plugin asks `/me` at every screen mount and clears its cached data when the user differs. (`shiori-frontend/src/plugin/PluginAuth.tsx`)
-19. The bundled axios adds one inert `message` listener to `window` when the plugin loads, and a second after a hot reload. It reacts only to its own random value. Is that acceptable for C32? (`shiori-frontend/src/plugin/plugin-entry.ts`)
+1. **Who builds `web/dist`** for a deployed host? The host only serves the folder that holds `web.entry`; nothing builds it. Where should the OFL licence texts of the bundled fonts live? (`shiori-frontend/vite.plugin.config.ts`)
+2. **Per-module image policy.** The page policy allows `img-src` for four fixed hosts, so hosted Shiori cannot show pictures in email (they come from any host). Could the host let a module declare an image policy in its manifest (for example `https:` images inside a sandboxed frame), or is the answer "no remote images in Hina"? (`shiori-frontend/src/features/email/components/EmailDrawer.tsx`)
+3. **503 and 502 from tools.** `shiori.suggest_reply` answers 503 `ai_unavailable` and 502 `ai_bad_answer`; the host turns them into a generic 500. Is there a convention for "temporarily unavailable" that reaches the caller, or should the module use a 4xx? (`src/module/tools/common.ts`)
+4. **Rate limiting.** The host's only limit is 600 requests a minute per IP. Will it offer a per-user or per-route limit, so the module does not need its own for the two AI reply routes? (`src/module/replyLimits.ts`, `src/module/budget.ts`)
+5. **A name and an email for the person.** `getAuth` gives only `userId`, `workspaceId` and `roles`, so `Account.displayName` stays empty and `GET /api/me` returns neither; the top-bar chip is hidden. Can the host give modules a display name? (`src/module/auth.ts`)
+6. **Shell signals.** Could the shell tell plugins about a sign-out or a change of user, and pass a theme prop? Today the plugin asks `/me` at every screen mount and reads the theme from the page. (`shiori-frontend/src/plugin/PluginAuth.tsx`, `ShioriPlugin.tsx`)
+7. **`ctx.jobs` gaps.** A handler gets no attempt number, and there is no priority, dedupe key, cancel or status. Are any planned? Shiori counts attempts and keeps state in `run_jobs`. (`src/jobs/registerJobs.ts`, `src/repositories/runJobRepo.ts`, `src/queue/runJobsQueue.ts`)
+8. **`forEachWorkspace` swallows callback errors.** Is that intended, or will there be a way to learn that a workspace failed? Shiori captures and re-throws itself. (`src/jobs/registerJobs.ts`, `runProcessJob`)
+9. **`@hina/contract` is not published**, so `src/module/contract.ts` is a copy (dated 2026-12-20). Where should the types come from?
+10. **`untrusted` paths.** The host passes the strings through unparsed. Does the brain expect a particular path format? Shiori uses `messages[].subject`. (`src/module/tools/inbox.ts`, `src/module/tools/reply.ts`)
+11. **Rate limits on `POST /api/connections/google/link` and `/complete`.** The module has none; only the host's 600 a minute per IP applies. A valid `state` can be replayed within its 10 minutes (it is a stateless signed value bound to the user and workspace; the Google code is single-use, so a replay ends in `google_failed`). Is that acceptable? (`src/controllers/connectLinkController.ts`, `src/services/connectLink.ts`)
+12. **One inert listener.** The bundled axios adds one `message` listener to `window` when the plugin loads, and a second after a hot reload. It reacts only to its own random value. Is that acceptable for C32? (`shiori-frontend/src/plugin/plugin-entry.ts`)

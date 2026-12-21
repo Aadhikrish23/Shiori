@@ -2,7 +2,8 @@ import { threeMailboxes } from "./helpers/inboxData";
 import { CONN_A, mockApi, test, expect } from "./helpers/mockApi";
 
 // The standalone page (session mode, socket events) keeps what the socket told it when a late job-status answer describes a
-// run that already finished: the answer has no `stage` (only the hosted queue sends it), so it must not wipe the counts.
+// run that already finished: the answer has no `stage`, so it must not wipe the counts. (The backend now sends stage, fetched
+// and processed for active runs in both modes, since standalone runs RunJobsQueue too; this spec pins the stage-less answer.)
 
 test("standalone: a late job-status answer about a finished run does not pull its bar back to zero", async ({ page }) => {
   const state = threeMailboxes();
