@@ -8,20 +8,21 @@ import { PluginContext, type PluginEnv } from "../../src/plugin/PluginContext";
 
 /** Tells the test where the router is (a MemoryRouter has no address bar to read). */
 const LocationProbe = () => {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   useEffect(() => {
     window.__seam.path = pathname;
-  }, [pathname]);
+    window.__seam.search = search;
+  }, [pathname, search]);
   return null;
 };
 
 /**
  * The app the way a host mounts it: inside a router the host owns, under `base`, with the theme class on a wrapper
- * element (`useTarget`) instead of <html>.
+ * element (`useTarget`) instead of <html>. `slash` gives the context a base path with a trailing slash ("/" when there is none).
  */
-export const Harness = ({ base, at, useTarget }: { base: string; at: string; useTarget: boolean }) => {
+export const Harness = ({ base, at, useTarget, slash }: { base: string; at: string; useTarget: boolean; slash: boolean }) => {
   const [target, setTarget] = useState<HTMLElement | null>(null);
-  const env: PluginEnv = { basePath: base, mode: "session", connect: "redirect" };
+  const env: PluginEnv = { basePath: slash ? `${base}/` : base, mode: "session", connect: "redirect" };
   const app = (
     <Routes>
       <Route path={`${base}/*`} element={<AppRouter />} />

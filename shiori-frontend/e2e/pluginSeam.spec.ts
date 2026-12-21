@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { CONN_B, mockApi, test, expect, seededState, type MockState } from "./helpers/mockApi";
+import { threeMailboxes } from "./helpers/inboxData";
+import { CONN_A, CONN_B, mockApi, test, expect, seededState, type MockState } from "./helpers/mockApi";
 
 // Task C1: the seams that let the Hina shell host this app. Paths come from a PluginContext (basePath), the API from
 // configureApi, the theme class from a target element. With the default context nothing changes. The page under test is
@@ -22,6 +23,7 @@ interface Seam {
   configureApi: (env: { basePath: string; mode: "session" | "token"; connect: "redirect" | "link"; apiBaseUrl?: string; fetcher?: typeof fetch }) => void;
   resetApi: () => void;
   path: string;
+  search: string;
 }
 declare global {
   interface Window {
@@ -31,11 +33,12 @@ declare global {
 
 const DESKTOP = { width: 1440, height: 900 };
 
-const openHarness = async (page: Page, state: MockState, opts: { base?: string; at?: string; target?: boolean; size?: { width: number; height: number } } = {}) => {
+const openHarness = async (page: Page, state: MockState, opts: { base?: string; at?: string; target?: boolean; slash?: boolean; size?: { width: number; height: number } } = {}) => {
   await page.setViewportSize(opts.size ?? DESKTOP);
   const api = await mockApi(page, state);
   const query = new URLSearchParams({ base: opts.base ?? "", at: opts.at ?? "/dashboard" });
   if (opts.target) query.set("target", "1");
+  if (opts.slash) query.set("slash", "1");
   await page.goto(`/e2e/harness/plugin.html?${query.toString()}`);
   return api;
 };
@@ -118,6 +121,67 @@ for (const [label, base] of [
       for (const [name, path] of [["Dashboard", "/dashboard"], ["Emails", "/emails"], ["Labels", "/labels"], ["Settings", "/settings"]] as const) {
         await expect(nav.getByRole("link", { name })).toHaveAttribute("href", at(path));
       }
+    });
+
+    test("the Process dialog: the four Settings links", async ({ page, expectResponse }) => {
+      expectResponse("POST /email/process-user 400");
+      const dialog = page.getByRole("dialog");
+      const openModal = async () => {
+        await page.getByRole("button", { name: "Process mailboxes" }).click();
+        await expect(dialog).toBeVisible();
+      };
+
+      // A mailbox that needs a reconnect is listed with its own link; "all" starts the run and names the skipped one.
+      await openHarness(page, seededState(), { base, at: "/emails" });
+      await expect(h1(page, "Emails")).toBeVisible();
+      await openModal();
+      await expect(dialog.getByRole("listitem").filter({ hasText: B_ADDRESS }).getByRole("link", { name: "Reconnect in Settings" })).toHaveAttribute("href", at("/settings"));
+      await dialog.getByRole("button", { name: "Process all mailboxes" }).click();
+      const skipped = dialog.getByRole("status").filter({ hasText: "1 mailbox skipped: needs reconnect" });
+      await expect(skipped.getByRole("link", { name: "Reconnect in Settings" })).toHaveAttribute("href", at("/settings"));
+
+      // The backend refuses because nothing could be processed.
+      const refused = await openHarness(page, seededState(), { base, at: "/emails" });
+      await expect(h1(page, "Emails")).toBeVisible();
+      refused.state.forced["POST /email/process-user"] = { status: 400, body: { message: "No connected mailbox", skipped: [CONN_A] } };
+      await openModal();
+      await dialog.getByRole("button", { name: "Process all mailboxes" }).click();
+      await expect(dialog.getByRole("alert").getByRole("link", { name: "Reconnect in Settings" })).toHaveAttribute("href", at("/settings"));
+
+      // Every mailbox needs a reconnect: the dialog offers Settings instead of a form.
+      const none = seededState();
+      none.connections[0].status = "needs_reconnect";
+      await openHarness(page, none, { base, at: "/emails" });
+      await expect(h1(page, "Emails")).toBeVisible();
+      await openModal();
+      await expect(dialog.getByRole("link", { name: "Open Settings" })).toHaveAttribute("href", at("/settings"));
+    });
+
+    test("the reply assistant's reconnect notice links to Settings", async ({ page, expectResponse }) => {
+      expectResponse(`POST /email/${CONN_A}/ext1/suggest-reply 409`);
+      const { state } = await openHarness(page, threeMailboxes(), { base, at: "/emails" });
+      state.forced[`POST /email/${CONN_A}/ext1/suggest-reply`] = { status: 409, body: { message: "x", code: "needs_reconnect" } };
+      await page.getByRole("button", { name: "Invoice 2214 is due Friday", exact: true }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Suggest reply" }).click();
+      const alert = page.getByRole("dialog").getByRole("alert").filter({ hasText: "needs to be reconnected" });
+      await expect(alert.getByRole("link", { name: "Reconnect in Settings" })).toHaveAttribute("href", at("/settings"));
+    });
+
+    test("the sign in and sign up pages link to each other under the base path", async ({ page }) => {
+      const signedOut = () => {
+        const state = seededState();
+        state.sessionAccountId = null;
+        return state;
+      };
+      await openHarness(page, signedOut(), { base, at: "/auth/register" });
+      await expect(page.getByRole("heading", { level: 1, name: "Create your account" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", at("/auth/login"));
+
+      // The sign in page, and the notice for an expired confirmation link (a second link to sign up).
+      await openHarness(page, signedOut(), { base, at: "/auth/login?verified=0" });
+      await expect(page.getByRole("heading", { level: 1, name: "Sign in to Shiori" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Create an account" })).toHaveAttribute("href", at("/auth/register"));
+      await expect(page.getByRole("link", { name: "Create your account again to get a new link." })).toHaveAttribute("href", at("/auth/register"));
     });
 
     test("redirects stay under the base path: root, unknown path, signed out, sign out", async ({ page }) => {
@@ -219,6 +283,39 @@ test.describe("plugin seam: configureApi", () => {
     expect(requests[1].hina).toBeUndefined();
   });
 
+  test("token mode and a fetcher without an apiBaseUrl: no cookie, the host's fetch, the build-time URL; the default environment restores it all", async ({ page }) => {
+    await openHarness(page, seededState());
+    await expect(h1(page, "Dashboard")).toBeVisible();
+    const before = await snapshot(page);
+    const requests: Array<{ url: string; hina: string | undefined }> = [];
+    page.on("request", (req) => {
+      if (req.url().includes("/connections")) requests.push({ url: req.url(), hina: req.headers()["x-hina-test"] });
+    });
+
+    const token = await page.evaluate(async () => {
+      const fetcher: typeof fetch = (input, init) => {
+        const request = new Request(input, init);
+        const headers = new Headers(request.headers);
+        headers.set("x-hina-test", "yes");
+        return fetch(new Request(request, { headers }));
+      };
+      window.__seam.configureApi({ basePath: "/shiori", mode: "token", connect: "link", fetcher });
+      const d = window.__seam.API.defaults;
+      const seen = { baseURL: d.baseURL, withCredentials: d.withCredentials, adapter: d.adapter };
+      const res = await window.__seam.API.get("/connections");
+      return { ...seen, status: res.status };
+    });
+    expect(token).toEqual({ baseURL: "http://localhost:3000/api", withCredentials: false, adapter: "fetch", status: 200 });
+    expect(requests).toEqual([{ url: "http://localhost:3000/api/connections", hina: "yes" }]);
+
+    await page.evaluate(() => window.__seam.configureApi({ basePath: "", mode: "session", connect: "redirect" }));
+    expect(await snapshot(page)).toEqual(before);
+    await page.evaluate(async () => {
+      await window.__seam.API.get("/connections");
+    });
+    expect(requests[1]).toEqual({ url: "http://localhost:3000/api/connections", hina: undefined });
+  });
+
   test("resetApi restores the standalone instance, and configuring twice is the same as once", async ({ page }) => {
     await openHarness(page, seededState());
     await expect(h1(page, "Dashboard")).toBeVisible();
@@ -235,6 +332,37 @@ test.describe("plugin seam: configureApi", () => {
     expect(after.baseURL).toBe("http://hina.test/m/shiori/api");
     expect(after.adapter).toBe("fetch");
     expect(await snapshot(page)).toEqual(before);
+  });
+});
+
+test.describe("plugin seam: base path with a trailing slash", () => {
+  for (const [label, base, expected] of [
+    ['"/shiori/"', "/shiori", "/shiori"],
+    ['"/" (no prefix)', "", ""],
+  ] as const) {
+    test(`${label} never makes a double slash`, async ({ page }) => {
+      await openHarness(page, seededState(), { base, slash: true });
+      const nav = page.getByRole("navigation", { name: "Main" });
+      await expect(nav.getByRole("link", { name: "Settings" })).toHaveAttribute("href", `${expected}/settings`);
+      await expect(nav.getByRole("link", { name: "Emails" })).toHaveAttribute("href", `${expected}/emails`);
+      await nav.getByRole("link", { name: "Emails" }).click();
+      await expect(h1(page, "Emails")).toBeVisible();
+      expect(await here(page)).toBe(`${expected}/emails`);
+    });
+  }
+});
+
+test.describe("plugin seam: the URL query comes from the router", () => {
+  test("a filter change keeps the router's own query and never reads window.location", async ({ page }) => {
+    // The harness page's own address is /e2e/harness/plugin.html?base=...&at=...: none of that may leak into the app's query.
+    await openHarness(page, threeMailboxes(), { base: "/shiori", at: `/emails?connectionIds=${CONN_A}&keep=1` });
+    await expect(h1(page, "Emails")).toBeVisible();
+    await page.getByRole("group", { name: "Show messages from" }).getByRole("checkbox", { name: /studio@example\.com/ }).click();
+    await expect.poll(() => page.evaluate(() => window.__seam.search)).toContain(CONN_B);
+    const params = new URLSearchParams(await page.evaluate(() => window.__seam.search));
+    expect([...params.keys()].sort()).toEqual(["connectionIds", "keep"]);
+    expect(params.get("keep")).toBe("1");
+    expect(params.get("connectionIds")?.split(",").sort()).toEqual([CONN_A, CONN_B].sort());
   });
 });
 

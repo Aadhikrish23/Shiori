@@ -25,15 +25,15 @@ export function resetApi(): void {
 }
 
 /**
- * Points the app's API calls at where its host serves them. Without an `apiBaseUrl` (the standalone default) the
- * instance is left as it was built, so calling this with the default environment is the same as never calling it, and
- * it also undoes an earlier plugin configuration. With one, calls go to `${apiBaseUrl}/api`; a `fetcher` (the host's
- * fetch, which adds its auth header) replaces the browser's transport, and in token mode no cookie is sent.
+ * Points the app's API calls at where its host serves them. Starts from the standalone instance every time, so
+ * calling this with the default environment (session mode, no `apiBaseUrl`, no `fetcher`) is the same as never calling
+ * it, and it also undoes an earlier plugin configuration. Each setting applies on its own: an `apiBaseUrl` sends calls
+ * to `${apiBaseUrl}/api` (unset: the build-time URL stays); token mode sends no cookie; a `fetcher` (the host's fetch,
+ * which adds its auth header) replaces the browser's transport.
  */
 export function configureApi(env: PluginEnv): void {
   resetApi();
-  if (env.apiBaseUrl === undefined) return;
-  API.defaults.baseURL = `${env.apiBaseUrl}/api`;
+  if (env.apiBaseUrl !== undefined) API.defaults.baseURL = `${env.apiBaseUrl}/api`;
   if (env.mode === "token") API.defaults.withCredentials = false;
   if (env.fetcher) {
     API.defaults.adapter = "fetch";

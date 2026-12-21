@@ -5,7 +5,10 @@ import { createContext } from "react";
  * The default value is the standalone app: every path, API call and theme target stays exactly as it was.
  */
 export interface PluginEnv {
-  /** Where the app is mounted: "" when standalone, e.g. "/shiori" inside Hina. Prefixed to every in-app path. */
+  /**
+   * Where the app is mounted: "" when standalone, e.g. "/shiori" inside Hina. Prefixed to every in-app path by
+   * useAppPath, so the host's router must NOT also use it as a basename.
+   */
   basePath: string;
   /** "session": the browser carries a session cookie (standalone). "token": the host's `fetcher` adds the credentials. */
   mode: "session" | "token";
