@@ -1,4 +1,4 @@
-// Copy of the parts of @hina/contract (not published) that Shiori uses, taken 2026-12-20. Keep names and shapes identical to the original.
+// Copy of the parts of @hina/contract (not published) that Shiori uses, taken 2026-12-21. Keep names and shapes identical to the original.
 
 /**
  * Throw this (or any object with `hinaProblem: true`, a 4xx `status` and a `code`) from a route or tool to answer with a
@@ -24,6 +24,8 @@ export interface AuthInfo {
   readonly userId: string;
   readonly workspaceId: string;
   readonly roles: readonly string[];
+  /** What the person called themselves, for greetings. Absent in development and test identities: never identify anyone by it. */
+  readonly displayName?: string;
 }
 
 export interface Logger {

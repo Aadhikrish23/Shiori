@@ -208,6 +208,27 @@ test("GET /api/me returns { user: { id, workspaceId, email: null, displayName, p
   });
 });
 
+test("GET /api/me uses the name Hina sends, without storing it", async () => {
+  const auth: AuthInfo = { ...fresh(), displayName: "Asha" };
+  const { req } = await run(createAuthenticated(() => auth), {});
+  const { res, out } = respond();
+  await meHandler(req as never, res as never, ((e?: unknown) => assert.fail(String(e))) as never);
+  assert.deepEqual(out.body, {
+    user: { id: auth.userId, workspaceId: auth.workspaceId, email: null, displayName: "Asha", plan: "free" },
+  });
+  assert.equal((await prisma.account.findUnique({ where: { id: auth.userId } }))?.displayName, null);
+});
+
+test("auth: Hina's name wins over the account row's; without one the row's name is used", async () => {
+  const auth = fresh();
+  await ensureAccount(auth);
+  await prisma.account.update({ where: { id: auth.userId }, data: { displayName: "Old" } });
+  const named = await run(createAuthenticated(() => ({ ...auth, displayName: "New" })), {});
+  assert.equal(named.req.user?.displayName, "New");
+  const unnamed = await run(createAuthenticated(() => auth), {});
+  assert.equal(unnamed.req.user?.displayName, "Old");
+});
+
 test("GET /api/me without a signed-in caller reaches next(err) as a 401 problem", async () => {
   const { res, out } = respond();
   let got: unknown;
