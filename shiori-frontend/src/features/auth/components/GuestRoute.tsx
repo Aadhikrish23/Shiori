@@ -1,6 +1,7 @@
 import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
 import { returnTarget } from "../authRedirect";
+import { useAppPath } from "../../../plugin/useAppPath";
 
 /**
  * Sign in and sign up pages. Someone who is already signed in leaves them: to the page a protected route sent them
@@ -11,7 +12,8 @@ import { returnTarget } from "../authRedirect";
 const GuestRoute = ({ children }: { children: React.ReactNode }) => {
   const { user } = useAuth();
   const location = useLocation();
-  if (user) return <Navigate to={returnTarget(location.state)} replace />;
+  const appPath = useAppPath();
+  if (user) return <Navigate to={returnTarget(location.state, appPath("/dashboard"))} replace />;
   return children;
 };
 

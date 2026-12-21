@@ -1,11 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
 import {
   listConnections,
   reconnectConnection,
   removeConnection,
+  startConnect,
 } from "../../../services/connectionService";
 import type { Connection } from "../../../services/connectionService";
+import { messageKeys } from "../../email/queryKeys";
+import { PluginContext } from "../../../plugin/PluginContext";
 import { useAuthStore } from "../../../store/authStore";
 import { connectionColorIndexes } from "../../../shared/ui/connectionPalette";
 
@@ -17,12 +20,32 @@ export const connectionKeys = {
 
 const useAccountId = () => useAuthStore((s) => s.user?.id);
 
+/** How often a hosted page re-reads the list while a mailbox says it is running (see useConnections). */
+export const RUNNING_REFRESH_MS = 5000;
+
 export const useConnections = () => {
   const accountId = useAccountId();
+  // Inside Hina there is no socket to say a run ended, and a scheduled (cron) run never appears in job-status. So while the list
+  // itself says a mailbox is running, it is read again every few seconds, and the reads stop by themselves once nothing runs.
+  // Standalone (session mode) keeps no interval: the socket's job-complete refreshes it.
+  const hostedWithoutSocket = useContext(PluginContext).mode === "token";
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: connectionKeys.list(accountId),
-    queryFn: listConnections,
+    queryFn: async () => {
+      const next = await listConnections();
+      // A mailbox that was running and no longer is: a run ended (a scheduled one shows nowhere else), so what it processed
+      // is new. Done here, where every page that reads the list passes, not in one page's hook.
+      if (hostedWithoutSocket) {
+        const before = queryClient.getQueryData<Connection[]>(connectionKeys.list(accountId));
+        if (before?.some((c) => c.isRunning && !next.some((n) => n.id === c.id && n.isRunning))) {
+          void queryClient.invalidateQueries({ queryKey: messageKeys.all(accountId) });
+        }
+      }
+      return next;
+    },
     enabled: !!accountId,
+    refetchInterval: hostedWithoutSocket ? (query) => (query.state.data?.some((c) => c.isRunning) ? RUNNING_REFRESH_MS : false) : false,
   });
 };
 
@@ -35,7 +58,11 @@ export const useConnectionColors = (): Record<string, number> => {
   return useMemo(() => connectionColorIndexes((data ?? []).map((c) => c.id)), [data]);
 };
 
-export const useReconnect = () => useMutation({ mutationFn: (id: string) => reconnectConnection(id) });
+/** Asks for the Google consent URL of a mailbox: the backend's own route standalone, the session-less link route inside Hina. */
+export const useReconnect = () => {
+  const link = useContext(PluginContext).connect === "link";
+  return useMutation({ mutationFn: (id: string) => (link ? startConnect(id) : reconnectConnection(id)) });
+};
 
 export const useRemoveConnection = () => {
   const queryClient = useQueryClient();

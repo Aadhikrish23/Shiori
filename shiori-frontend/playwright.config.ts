@@ -4,6 +4,8 @@ import { defineConfig } from "@playwright/test";
 // in the installed Google Chrome (no browser download).
 export default defineConfig({
   testDir: "./e2e",
+  // Builds the Hina plugin when it is missing or stale: the hosted-plugin specs load its stylesheet (and, for one spec, its script).
+  globalSetup: "./e2e/helpers/ensurePluginBuild.ts",
   outputDir: "./test-results",
   fullyParallel: true,
   // Eight real Chromes plus the dev server saturate a CPU: a page that takes 2 s alone takes 6 s then, and the 5 s default

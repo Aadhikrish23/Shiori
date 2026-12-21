@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import type { FormEvent } from "react";
+import axios from "axios";
 import { apiMessage, apiStatus } from "../../connections/apiError";
 import Button from "../../../shared/ui/components/Button";
 import Dialog from "../../../shared/ui/components/Dialog";
@@ -9,6 +10,9 @@ import type { Label } from "../../../services/labelService";
 import { nameProblem } from "../labelValidation";
 import { useSaveLabel } from "../hooks/useLabels";
 import TagInput from "./TagInput";
+
+const isAiUnavailable = (err: unknown) =>
+  axios.isAxiosError(err) && (err.response?.data as { code?: unknown } | undefined)?.code === "ai_unavailable";
 
 interface Props {
   open: boolean;
@@ -52,6 +56,8 @@ const FormBody = ({ label, otherNames, onClose, formId, onBusy }: BodyProps) => 
           if (status === 400) return setFailure(apiMessage(err) ?? "Shiori did not accept this label.");
           if (status === 404) return setFailure("This label no longer exists. Close this window and reload the page.");
           if (status === 0) return setFailure("Could not reach Shiori. Check your connection and save again.");
+          // The AI writes each label's description, so with it off nothing can be saved (the backend answers 503 ai_unavailable).
+          if (status === 503 && isAiUnavailable(err)) return setFailure("The AI is not available right now, so labels cannot be saved yet.");
           setFailure("Could not save the label. Try again in a moment.");
         },
       },

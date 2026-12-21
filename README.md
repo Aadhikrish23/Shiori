@@ -22,5 +22,4 @@ Needs Redis and Postgres running locally. The database moved from MongoDB to Pos
 
 ## Hina
 
-Shiori also runs as a Hina module, see `Docs/hina-conformance.md`.
-The file arrives with the module work; until then this is a pointer only.
+Shiori also runs as a Hina module. What was built, the conformance kit output, what is not verified and the questions for Hina are in [Docs/hina-conformance.md](Docs/hina-conformance.md). How the module is laid out and run is in [Backend/README.md](Backend/README.md#hina-module).

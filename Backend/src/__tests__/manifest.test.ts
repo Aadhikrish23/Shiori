@@ -29,6 +29,7 @@ interface Manifest {
   config: { key: string; required: boolean; secret?: boolean; description?: string }[];
   tools: Tool[];
   server: { entry: string };
+  web?: { entry: string; layout?: string; basePath: string; nav: { label: string; path: string; icon?: string }[] };
   [key: string]: unknown;
 }
 
@@ -135,4 +136,38 @@ test("manifest: untrusted output is described in the tool text, and the files th
   assert.equal(fixture.config.CONFORMANCE_PROBE, "true");
   assert.ok(fs.existsSync(path.join(backend, manifest.database.migrations)));
   assert.ok(fs.existsSync(path.join(backend, manifest.server.entry)));
+});
+
+test("manifest: the web block points at the built plugin, full layout, mounted at /shiori with the four screens", () => {
+  assert.deepEqual(manifest.web, {
+    entry: "web/dist/plugin.js",
+    layout: "full",
+    basePath: "/shiori",
+    nav: [
+      { label: "Dashboard", path: "/dashboard" },
+      { label: "Emails", path: "/emails" },
+      { label: "Labels", path: "/labels" },
+      { label: "Settings", path: "/settings" },
+    ],
+  });
+});
+
+test("manifest: the web block agrees with the frontend that builds it (when the frontend is checked out next to the Backend)", (t) => {
+  const frontend = path.join(backend, "..", "shiori-frontend");
+  const entrySource = path.join(frontend, "src", "plugin", "index.tsx");
+  const buildConfig = path.join(frontend, "vite.plugin.config.ts");
+  if (!fs.existsSync(entrySource) || !fs.existsSync(buildConfig)) {
+    t.skip("the frontend is not next to the Backend");
+    return;
+  }
+  // The build writes into the folder the manifest names: Backend/web/dist, and plugin.js is the file inside it.
+  const config = fs.readFileSync(buildConfig, "utf8");
+  const outDir = /outDir:\s*"([^"]+)"/.exec(config)?.[1];
+  assert.equal(path.resolve(frontend, outDir ?? ""), path.resolve(backend, path.dirname(manifest.web!.entry)));
+  assert.match(config, /fileName:\s*\(\)\s*=>\s*"plugin\.js"/);
+  assert.equal(path.basename(manifest.web!.entry), "plugin.js");
+  // The screens the plugin registers are the ones the manifest lists in its nav (the nav in index.tsx is the shell's source of truth).
+  const navBlock = /export const nav = \[([\s\S]*?)\];/.exec(fs.readFileSync(entrySource, "utf8"))?.[1] ?? "";
+  const navItems = [...navBlock.matchAll(/label: "([^"]+)", path: "([^"]+)"/g)].map((m) => ({ label: m[1], path: m[2] }));
+  assert.deepEqual(navItems, manifest.web!.nav);
 });

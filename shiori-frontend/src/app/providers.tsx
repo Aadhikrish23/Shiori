@@ -1,12 +1,21 @@
 import { useEffect } from "react";
 import { useAuth } from "../features/auth/hooks/useAuth";
 import { useSessionWatch } from "../features/auth/hooks/useSessionWatch";
-import { useThemeStore } from "../store/themeStore";
+import { applyTheme, useThemeStore } from "../store/themeStore";
 import { socket, initSocketListeners } from "../services/socket";
 import Spinner from "../shared/ui/components/Spinner";
 import { ToastProvider } from "../shared/ui/components/Toast";
 
-const Providers = ({ children }: { children: React.ReactNode }) => {
+interface Props {
+  children: React.ReactNode;
+  /**
+   * Where the theme class goes. Left out (standalone): the page's <html>. A host passes its wrapper element, or null
+   * while that element does not exist yet (nothing is styled until it does).
+   */
+  themeTarget?: HTMLElement | null;
+}
+
+const Providers = ({ children, themeTarget }: Props) => {
   const { fetchUser, loading, user } = useAuth();
   const { theme } = useThemeStore();
 
@@ -33,9 +42,9 @@ const Providers = ({ children }: { children: React.ReactNode }) => {
   }, [signedIn]);
 
   useEffect(() => {
-    document.documentElement.classList.remove("light", "dark");
-    document.documentElement.classList.add(theme);
-  }, [theme]);
+    if (themeTarget === null) return;
+    applyTheme(theme, themeTarget);
+  }, [theme, themeTarget]);
 
   if (loading) {
     return (

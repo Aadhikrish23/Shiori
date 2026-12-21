@@ -5,6 +5,7 @@ import ConnectionChip from "../../../shared/ui/components/ConnectionChip";
 import LinkButton from "../../../shared/ui/components/LinkButton";
 import type { Connection } from "../../../services/connectionService";
 import { nextRun } from "../lib/nextRun";
+import { useAppPath } from "../../../plugin/useAppPath";
 
 const RunBadge = ({ connection }: { connection: Connection }) => {
   if (connection.isRunning || connection.schedule.isRunning) return <Badge tone="accent">Running</Badge>;
@@ -35,6 +36,7 @@ const NextRunText = ({ connection }: { connection: Connection }) => {
  * last did. It only reports; the schedule is edited in Settings.
  */
 const MailboxStatus = () => {
+  const appPath = useAppPath();
   const { data: connections } = useConnections();
   const colors = useConnectionColors();
   if (!connections || connections.length === 0) return null;
@@ -48,7 +50,7 @@ const MailboxStatus = () => {
           </h2>
           <p className="text-sm text-muted">Next runs are approximate.</p>
         </div>
-        <LinkButton to="/settings" variant="ghost" size="sm" className="-ml-3 text-accent sm:ml-0 sm:-mr-3">
+        <LinkButton to={appPath("/settings")} variant="ghost" size="sm" className="-ml-3 text-accent sm:ml-0 sm:-mr-3">
           Manage in Settings
         </LinkButton>
       </header>
@@ -64,7 +66,7 @@ const MailboxStatus = () => {
             {c.status === "needs_reconnect" ? (
               <>
                 <span className="text-muted">Not processed until it is reconnected.</span>
-                <LinkButton to="/settings" size="sm" variant="secondary" aria-label={`Reconnect ${c.address}`} className="sm:ml-auto">
+                <LinkButton to={appPath("/settings")} size="sm" variant="secondary" aria-label={`Reconnect ${c.address}`} className="sm:ml-auto">
                   Reconnect
                 </LinkButton>
               </>

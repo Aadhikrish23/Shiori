@@ -10,11 +10,13 @@ import Settings from "../features/settings/pages/Settings";
 
 import ProtectedRoute from "../features/auth/components/ProtectedRoute";
 import GuestRoute from "../features/auth/components/GuestRoute";
+import { useAppPath } from "../plugin/useAppPath";
 
 // Component gallery for development only; the constant folds to null in production builds.
 const UiGallery = import.meta.env.DEV ? lazy(() => import("../features/dev/UiGallery")) : null;
 
 const AppRouter = () => {
+  const appPath = useAppPath();
   return (
     <Routes>
         <Route
@@ -33,7 +35,7 @@ const AppRouter = () => {
             </GuestRoute>
           }
         />
-        <Route path="/" element={<Navigate to="/dashboard" replace />} />
+        <Route path="/" element={<Navigate to={appPath("/dashboard")} replace />} />
         {UiGallery && (
           <Route
             path="/dev/ui"
@@ -84,7 +86,7 @@ const AppRouter = () => {
         />
 
         {/* An unknown path leads to the dashboard; signed out, the guard sends it on to sign in. */}
-        <Route path="*" element={<Navigate to="/dashboard" replace />} />
+        <Route path="*" element={<Navigate to={appPath("/dashboard")} replace />} />
     </Routes>
   );
 };

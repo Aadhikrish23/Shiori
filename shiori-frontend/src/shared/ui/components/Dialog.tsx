@@ -1,8 +1,9 @@
 import { X } from "lucide-react";
-import { useEffect, useId, useRef } from "react";
+import { useContext, useEffect, useId, useRef } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "../cn";
+import { PluginContext } from "../../../plugin/PluginContext";
 
 interface Props {
   open: boolean;
@@ -20,15 +21,36 @@ interface Props {
   hideTitle?: boolean;
 }
 
+/**
+ * What an open dialog freezes. Standalone: the page (<body> stops scrolling, #root is inert). Hosted: only the app's own
+ * part of the host's page, because <body> and #root belong to the host: the app's wrapper is inert (the dialog itself sits
+ * beside that wrapper, inside the app's root element). The host's page keeps its scroll container (it may be the window,
+ * as in the Hina shell) and the app must not touch it, so there is nothing to freeze with overflow: a hosted dialog stops
+ * the wheel and touch gestures that would scroll the page behind it instead (see keepPageStill). Keyboard scrolling behind
+ * a hosted dialog (Space, Page Down, arrow keys with focus on the panel itself) is not prevented: a known limitation.
+ */
+interface Scope {
+  scroller: HTMLElement | null;
+  inert: HTMLElement | null;
+}
+
+const scopeOf = (root: HTMLElement | null | undefined): Scope =>
+  root === undefined
+    ? { scroller: document.body, inert: document.getElementById("root") }
+    : {
+        scroller: null,
+        inert: root?.querySelector<HTMLElement>(":scope > [data-shiori-app]") ?? null,
+      };
+
 // Open dialogs, bottom to top. Only the top one reacts to keys; the ones below it and the app root are inert.
 const stack: HTMLElement[] = [];
-let savedOverflow = "";
+let locked: (Scope & { savedOverflow: string }) | null = null;
 
-const pushDialog = (el: HTMLElement) => {
+const pushDialog = (el: HTMLElement, scope: Scope) => {
   if (stack.length === 0) {
-    savedOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    document.getElementById("root")?.setAttribute("inert", "");
+    locked = { ...scope, savedOverflow: scope.scroller?.style.overflow ?? "" };
+    if (scope.scroller) scope.scroller.style.overflow = "hidden";
+    scope.inert?.setAttribute("inert", "");
   } else {
     stack[stack.length - 1].inert = true;
   }
@@ -40,11 +62,62 @@ const popDialog = (el: HTMLElement) => {
   if (i === -1) return;
   stack.splice(i, 1);
   if (stack.length === 0) {
-    document.body.style.overflow = savedOverflow;
-    document.getElementById("root")?.removeAttribute("inert");
+    if (locked?.scroller) locked.scroller.style.overflow = locked.savedOverflow;
+    locked?.inert?.removeAttribute("inert");
+    locked = null;
   } else if (i === stack.length) {
     stack[stack.length - 1].inert = false;
   }
+};
+
+/** Whether `target`, or an ancestor of it up to and including `limit`, is a scroll container that can still move in the direction of the gesture. */
+const canScroll = (target: EventTarget | null, limit: HTMLElement, dy: number, dx: number): boolean => {
+  for (let el = target instanceof Element ? target : null; el; el = el.parentElement) {
+    if (el instanceof HTMLElement) {
+      const style = getComputedStyle(el);
+      if (dy !== 0 && /auto|scroll/.test(style.overflowY) && el.scrollHeight > el.clientHeight) {
+        if (dy < 0 ? el.scrollTop > 0 : Math.ceil(el.scrollTop + el.clientHeight) < el.scrollHeight) return true;
+      }
+      if (dx !== 0 && /auto|scroll/.test(style.overflowX) && el.scrollWidth > el.clientWidth) {
+        if (dx < 0 ? el.scrollLeft > 0 : Math.ceil(el.scrollLeft + el.clientWidth) < el.scrollWidth) return true;
+      }
+    }
+    if (el === limit) break;
+  }
+  return false;
+};
+
+/**
+ * Hosted only: wheel and touch gestures on the dialog's layer never scroll the host's page behind it. A gesture is let
+ * through only when something inside the dialog (its body, a list in it) can scroll that way; the scrim and the parts of
+ * the panel that cannot scroll swallow it. Returns the cleanup.
+ */
+const keepPageStill = (layer: HTMLElement): (() => void) => {
+  const onWheel = (e: WheelEvent) => {
+    if (e.ctrlKey) return; // pinch zoom and browser zoom are the person's, not scrolling
+    if (!canScroll(e.target, layer, e.deltaY, e.deltaX)) e.preventDefault();
+  };
+  let last = { x: 0, y: 0 };
+  const onTouchStart = (e: TouchEvent) => {
+    if (e.touches.length === 1) last = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  };
+  const onTouchMove = (e: TouchEvent) => {
+    if (e.touches.length !== 1) return; // a pinch
+    const { clientX: x, clientY: y } = e.touches[0];
+    const dx = last.x - x;
+    const dy = last.y - y;
+    last = { x, y };
+    if (!canScroll(e.target, layer, dy, dx) && e.cancelable) e.preventDefault();
+  };
+  const opts: AddEventListenerOptions = { passive: false };
+  layer.addEventListener("wheel", onWheel, opts);
+  layer.addEventListener("touchstart", onTouchStart, { passive: true });
+  layer.addEventListener("touchmove", onTouchMove, opts);
+  return () => {
+    layer.removeEventListener("wheel", onWheel, opts);
+    layer.removeEventListener("touchstart", onTouchStart);
+    layer.removeEventListener("touchmove", onTouchMove, opts);
+  };
 };
 
 const FOCUSABLE =
@@ -60,6 +133,8 @@ const Dialog = ({ open, onClose, title, description, children, footer, variant =
   const onCloseRef = useRef(onClose);
   const titleId = useId();
   const descId = useId();
+  // undefined: the standalone app, which owns the page. Otherwise the element the hosted app lives in (see PluginEnv.root).
+  const root = useContext(PluginContext).root;
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -72,7 +147,7 @@ const Dialog = ({ open, onClose, title, description, children, footer, variant =
     const panel = panelRef.current!;
     const items = () => Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE));
 
-    pushDialog(layer);
+    pushDialog(layer, scopeOf(root));
     (items().find((el) => el.dataset.autofocus !== undefined) ?? items()[0] ?? panel).focus();
 
     const onKey = (e: KeyboardEvent) => {
@@ -101,13 +176,24 @@ const Dialog = ({ open, onClose, title, description, children, footer, variant =
       }
     };
 
-    document.addEventListener("keydown", onKey, true);
+    // Standalone: any key on the page. Hosted: only keys that happen inside the app, so the host's own keys are never swallowed.
+    const keyScope: EventTarget = root ?? document;
+    keyScope.addEventListener("keydown", onKey as EventListener, true);
+    // Hosted: with focus on <body> (the person clicked the host's empty space), Escape still closes the top dialog.
+    // The root's listener never sees that key, because <body> is outside the root. The host's own keys are not touched.
+    const onBodyKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && e.target === document.body && stack[stack.length - 1] === layer) onCloseRef.current();
+    };
+    if (root !== undefined) document.addEventListener("keydown", onBodyKey);
+    const stopPageScroll = root !== undefined ? keepPageStill(layer) : undefined;
     return () => {
-      document.removeEventListener("keydown", onKey, true);
+      keyScope.removeEventListener("keydown", onKey as EventListener, true);
+      document.removeEventListener("keydown", onBodyKey);
+      stopPageScroll?.();
       popDialog(layer);
       previous?.focus?.();
     };
-  }, [open]);
+  }, [open, root]);
 
   if (!open) return null;
 
@@ -116,7 +202,7 @@ const Dialog = ({ open, onClose, title, description, children, footer, variant =
 
   return createPortal(
     <div ref={layerRef} className="fixed inset-0 z-50">
-      <div className="motion-fade absolute inset-0 bg-[var(--scrim)]" onClick={onClose} aria-hidden="true" />
+      <div className={cn("motion-fade absolute inset-0 bg-[var(--scrim)]", root !== undefined && "touch-none overscroll-contain")} onClick={onClose} aria-hidden="true" />
       <div
         ref={panelRef}
         role="dialog"
@@ -126,6 +212,7 @@ const Dialog = ({ open, onClose, title, description, children, footer, variant =
         tabIndex={-1}
         className={cn(
           "absolute flex flex-col border border-line bg-surface shadow-[var(--shadow-float)]",
+          root !== undefined && "overscroll-contain",
           drawer
             ? "motion-slide-in inset-y-0 left-0 w-72 max-w-[85vw] rounded-r-panel border-l-0"
             : side
@@ -154,11 +241,11 @@ const Dialog = ({ open, onClose, title, description, children, footer, variant =
             {description}
           </p>
         )}
-        <div className={cn("min-h-0 flex-1 overflow-y-auto", variant === "center" && "px-5 py-4")}>{children}</div>
+        <div className={cn("min-h-0 flex-1 overflow-y-auto", root !== undefined && "overscroll-contain", variant === "center" && "px-5 py-4")}>{children}</div>
         {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3">{footer}</div>}
       </div>
     </div>,
-    document.body,
+    root ?? document.body,
   );
 };
 

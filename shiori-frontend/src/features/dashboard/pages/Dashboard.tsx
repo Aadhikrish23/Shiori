@@ -14,6 +14,7 @@ import { useConnectionColors, useConnections } from "../../connections/hooks/use
 import ConnectionFilter from "../../email/components/ConnectionFilter";
 import { useConnectionSelection } from "../../email/hooks/useConnectionSelection";
 import { useDashboard, useMailboxCounts, useOverview } from "../hooks/useDashboard";
+import { useAppPath } from "../../../plugin/useAppPath";
 
 const Figure = ({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) => (
   <div className={cn("flex flex-col gap-1 bg-surface px-4 py-3 sm:px-5 sm:py-4", className)}>
@@ -23,6 +24,7 @@ const Figure = ({ label, children, className }: { label: string; children: React
 );
 
 const Dashboard = () => {
+  const appPath = useAppPath();
   const connections = useConnections();
   const colors = useConnectionColors();
   const selection = useConnectionSelection();
@@ -70,7 +72,7 @@ const Dashboard = () => {
       )}
 
       {connections.data && list.length === 0 && (
-        <EmptyState icon={Mail} title="Connect your first mailbox" action={<LinkButton to="/settings">Open Settings</LinkButton>}>
+        <EmptyState icon={Mail} title="Connect your first mailbox" action={<LinkButton to={appPath("/settings")}>Open Settings</LinkButton>}>
           Shiori reads and sorts the mail of a Gmail mailbox once you connect it. This page then shows what it did.
         </EmptyState>
       )}
@@ -107,7 +109,7 @@ const Dashboard = () => {
               tone="warn"
               title="Some mailboxes could not be counted"
               action={
-                <LinkButton to="/settings" size="sm" variant="secondary">
+                <LinkButton to={appPath("/settings")} size="sm" variant="secondary">
                   Reconnect in Settings
                 </LinkButton>
               }
@@ -124,7 +126,7 @@ const Dashboard = () => {
           )}
 
           {data && total === 0 ? (
-            <EmptyState icon={Mail} title="No messages processed yet" action={<LinkButton to="/emails">Go to Emails</LinkButton>}>
+            <EmptyState icon={Mail} title="No messages processed yet" action={<LinkButton to={appPath("/emails")}>Go to Emails</LinkButton>}>
               Run processing from Emails and Shiori sorts the mail of {selection.ids ? "these mailboxes" : "your mailboxes"} into your labels. The counts show up here.
             </EmptyState>
           ) : (

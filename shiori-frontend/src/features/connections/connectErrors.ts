@@ -49,3 +49,12 @@ const fallback: ConnectMessage = {
 };
 
 export const connectMessage = (code: string): ConnectMessage => messages.get(code) ?? fallback;
+
+/** Whether `code` is one of the codes above (the backend's ConnectError values and `google_failed`). */
+export const isConnectCode = (code: unknown): code is string => typeof code === "string" && messages.has(code);
+
+/**
+ * What Google's own `error` parameter on the way back means in the codes above. Declining on its consent screen
+ * (`access_denied`) is "mail access was not granted"; anything else Google reports is a failed attempt.
+ */
+export const googleErrorCode = (error: string): string => (error === "access_denied" ? "missing_scope" : "google_failed");

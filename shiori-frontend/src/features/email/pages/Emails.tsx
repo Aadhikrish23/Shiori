@@ -31,6 +31,7 @@ import { useEmailList, useEmailStats } from "../hooks/useEmailList";
 import { useJobStatusSync } from "../hooks/useJobs";
 import { messageKey, useMessageActions } from "../hooks/useMessageActions";
 import type { ActionFailure, MessageAction } from "../hooks/useMessageActions";
+import { useAppPath } from "../../../plugin/useAppPath";
 
 const SkeletonList = () => (
   <div role="status" className="divide-y divide-line">
@@ -46,6 +47,7 @@ const SkeletonList = () => (
 );
 
 const Emails = () => {
+  const appPath = useAppPath();
   const connections = useConnections();
   const colors = useConnectionColors();
   const selection = useConnectionSelection();
@@ -178,7 +180,7 @@ const Emails = () => {
           icon={Mail}
           title="Connect your first mailbox"
           action={
-            <LinkButton to="/settings">Open Settings</LinkButton>
+            <LinkButton to={appPath("/settings")}>Open Settings</LinkButton>
           }
         >
           Shiori reads and sorts the mail of a Gmail mailbox once you connect it. Every message will say which mailbox it came from.

@@ -30,8 +30,19 @@ export async function generateLabelDescription(data: {
   name: string;
   tags: string[];
 }): Promise<string> {
-  const res = await (await aiClient()).post("/ai/label/describe", data);
-  return res.data.description;
+  const client = await aiClient();
+  try {
+    const res = await client.post("/ai/label/describe", data);
+    return res.data.description;
+  } catch (err) {
+    // No answer, a timeout or a 5xx (and 408/429, a service that is slow or busy): not available right now. Nothing of the
+    // upstream error travels on. Any other failure keeps its own path.
+    if (axios.isAxiosError(err)) {
+      const status = err.response?.status;
+      if (status === undefined || status >= 500 || status === 408 || status === 429) throw new AiUnavailable();
+    }
+    throw err;
+  }
 }
 
 export type ReplyAiInput = {

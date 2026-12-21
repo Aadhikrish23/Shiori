@@ -1,0 +1,125 @@
+/*
+  Shiori design tokens. The rules behind these values (contrast ratios, motion, voice) are in DESIGN.md.
+  Light is :root, dark is .dark on <html>. Tailwind 4 reads its theme from here, not from tailwind.config.ts.
+  One file for both builds: index.css (the standalone app) and plugin/plugin.css (the Hina plugin, where the build maps
+  :root to #shiori-root and .dark to #shiori-root.dark, so nothing here reaches the host page).
+*/
+
+:root {
+  color-scheme: light;
+
+  --bg: #f3f4f7;
+  --card: #ffffff;
+  --rail: #e8eaef;
+  --text: #14171c;
+  --muted: #4a5260;
+  --faint: #5f6775;
+  --border: #d5d9e0;
+  --border-strong: #7c8492;
+
+  --accent: #0b6b62;
+  --accent-ink: #ffffff;
+  --accent-soft: #ddefec;
+
+  --danger: #b42318;
+  --danger-ink: #ffffff;
+  --danger-soft: #fbe4e1;
+  --warn: #8a5200;
+  --warn-soft: #f9ead2;
+  --ok: #17703d;
+  --ok-soft: #dcf0e4;
+
+  --shadow-float: 0 8px 24px rgb(20 23 28 / 0.14);
+  --scrim: rgb(20 23 28 / 0.45);
+
+  /* connection chips: ink / tint pairs, chosen by a stable hash of the connection id */
+  --conn-0-ink: #0b6b62; --conn-0-tint: #ddefec;
+  --conn-1-ink: #1d4f91; --conn-1-tint: #dee9f8;
+  --conn-2-ink: #8a4b00; --conn-2-tint: #f8e8d2;
+  --conn-3-ink: #8b2f6b; --conn-3-tint: #f6e0ee;
+  --conn-4-ink: #4a5d12; --conn-4-tint: #e8efd3;
+  --conn-5-ink: #9a2a2a; --conn-5-tint: #f8dede;
+  --conn-6-ink: #3a5a78; --conn-6-tint: #e1ebf3;
+  --conn-7-ink: #2f6b3a; --conn-7-tint: #dff0e2;
+}
+
+.dark {
+  color-scheme: dark;
+
+  --bg: #0f1216;
+  --card: #171b21;
+  --rail: #0b0d10;
+  --text: #e8ebef;
+  --muted: #a3abb8;
+  --faint: #8a93a1;
+  --border: #2b323c;
+  --border-strong: #6b7584;
+
+  --accent: #4cc2ae;
+  --accent-ink: #06201c;
+  --accent-soft: #14312d;
+
+  --danger: #f97066;
+  --danger-ink: #2b0b08;
+  --danger-soft: #3a1714;
+  --warn: #f2b34b;
+  --warn-soft: #3a2a12;
+  --ok: #5cc98a;
+  --ok-soft: #123222;
+
+  --shadow-float: 0 8px 24px rgb(0 0 0 / 0.5);
+  --scrim: rgb(0 0 0 / 0.6);
+
+  --conn-0-ink: #6ed6c3; --conn-0-tint: #14312d;
+  --conn-1-ink: #8db8f0; --conn-1-tint: #16283f;
+  --conn-2-ink: #f0b26a; --conn-2-tint: #3a2a12;
+  --conn-3-ink: #efa0d2; --conn-3-tint: #3d1d32;
+  --conn-4-ink: #b9d56b; --conn-4-tint: #2b3411;
+  --conn-5-ink: #f29b9b; --conn-5-tint: #3d1a1a;
+  --conn-6-ink: #9cc0dd; --conn-6-tint: #1a2c3a;
+  --conn-7-ink: #8fd39b; --conn-7-tint: #16301b;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--card);
+  --color-rail: var(--rail);
+  --color-ink: var(--text);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-danger: var(--danger);
+  --color-danger-ink: var(--danger-ink);
+  --color-danger-soft: var(--danger-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+
+  --font-sans: "Hanken Grotesk Variable", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --font-serif: "Source Serif 4 Variable", ui-serif, Georgia, serif;
+
+  --radius-control: 6px;
+  --radius-panel: 10px;
+
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 0.875rem;
+  --text-base--line-height: 1.375rem;
+  --text-md: 1rem;
+  --text-md--line-height: 1.5rem;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.625rem;
+  --text-xl: 1.375rem;
+  --text-xl--line-height: 1.875rem;
+  --text-2xl: 1.75rem;
+  --text-2xl--line-height: 2.25rem;
+
+  --ease-out-soft: cubic-bezier(0.2, 0.8, 0.2, 1);
+}

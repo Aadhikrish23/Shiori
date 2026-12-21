@@ -16,6 +16,8 @@ import type { ActionFailure, MessageAction } from "../hooks/useMessageActions";
 import { buildSrcDoc, hasRemoteImages, looksLikeHtml } from "../lib/messageHtml";
 import ActionNotice from "./ActionNotice";
 import ReplySuggestion from "./ReplySuggestion";
+import { useAppPath } from "../../../plugin/useAppPath";
+import { useHostedRoot } from "../../../plugin/useHostedRoot";
 
 const ACTION_LABEL: Record<EmailAction, string> = {
   needs_action: "Needs action",
@@ -51,8 +53,13 @@ const frameHeight = (html: string) => {
 };
 
 const Body = ({ email }: { email: EmailListItem }) => {
+  const appPath = useAppPath();
   const detail = useEmailDetail(email.connectionId, email.externalId);
   const [showImages, setShowImages] = useState(false);
+  // Inside Hina the page's security policy only allows a few fixed image hosts, and mail pictures come from any host: the
+  // frame is expected to block them whatever the button did (a srcdoc frame inherits the page policy, per the CSP
+  // specification; not run in a browser). So hosted, there is no button, only a plain note.
+  const hosted = useHostedRoot() !== undefined;
 
   if (detail.isPending) {
     return (
@@ -84,7 +91,7 @@ const Body = ({ email }: { email: EmailListItem }) => {
             urgent
             title={`${email.connection.address} needs to be reconnected`}
             action={
-              <LinkButton to="/settings" size="sm" variant="secondary">
+              <LinkButton to={appPath("/settings")} size="sm" variant="secondary">
                 Reconnect in Settings
               </LinkButton>
             }
@@ -117,7 +124,12 @@ const Body = ({ email }: { email: EmailListItem }) => {
 
   return (
     <div className="flex flex-col gap-3">
-      {hasRemoteImages(body) && !showImages && (
+      {hasRemoteImages(body) && hosted && (
+        <Notice tone="info" title="Pictures from other sites are not loaded">
+          Images are not loaded in Hina.
+        </Notice>
+      )}
+      {hasRemoteImages(body) && !hosted && !showImages && (
         <Notice
           tone="info"
           title="Pictures from other sites are not loaded"

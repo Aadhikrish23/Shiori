@@ -14,12 +14,14 @@ import PasswordInput from "../components/PasswordInput";
 import { toAuthFailure } from "../authErrors";
 import { returnTarget } from "../authRedirect";
 import { useAuth } from "../hooks/useAuth";
+import { useAppPath } from "../../../plugin/useAppPath";
 
 type Field = "email" | "password";
 
 const Login = () => {
   const { login } = useAuth();
   const navigate = useNavigate();
+  const appPath = useAppPath();
   const location = useLocation();
   const [params] = useSearchParams();
   const ids = useId();
@@ -58,7 +60,7 @@ const Login = () => {
     try {
       await login(address, password);
       setPassword("");
-      navigate(returnTarget(location.state), { replace: true });
+      navigate(returnTarget(location.state, appPath("/dashboard")), { replace: true });
     } catch (err) {
       const failure = toAuthFailure(err);
       if (failure.kind === "unverified") {
@@ -100,7 +102,7 @@ const Login = () => {
       footer={
         <>
           New to Shiori?{" "}
-          <Link to="/auth/register" className="font-medium text-accent underline underline-offset-4">
+          <Link to={appPath("/auth/register")} className="font-medium text-accent underline underline-offset-4">
             Create an account
           </Link>
         </>
@@ -114,7 +116,7 @@ const Login = () => {
       {verified === "0" && (
         <Notice tone="warn" className="mb-5">
           That confirmation link is invalid or has expired.{" "}
-          <Link to="/auth/register" className="font-medium text-accent underline underline-offset-4">
+          <Link to={appPath("/auth/register")} className="font-medium text-accent underline underline-offset-4">
             Create your account again to get a new link.
           </Link>
         </Notice>

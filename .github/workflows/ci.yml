@@ -71,6 +71,9 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
+      # The Hina plugin: build it into Backend/web/dist, then check the result (no socket, no React root, nothing styled outside #shiori-root).
+      - run: npm run build:plugin && npm run check:plugin
+      - run: node scripts/check-plugin-bundle.test.mjs
 
   ai-service:
     runs-on: ubuntu-latest

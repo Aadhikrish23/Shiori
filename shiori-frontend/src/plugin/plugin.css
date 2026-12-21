@@ -1,0 +1,103 @@
+/*
+  The Hina plugin's stylesheet (built by vite.plugin.config.ts). The host page owns <html>, <body> and every element
+  outside #shiori-root, so nothing here may reach them:
+  - Tailwind's preflight (its reset) is included, but the build puts "#shiori-root" in front of every selector and turns
+    :root, html and body into #shiori-root itself. The host's own element rules (its h1, p, label, input, button) would
+    otherwise restyle Shiori's markup, and Shiori's reset would restyle the host's.
+  - The cascade layers are unwrapped by the build: a rule inside a layer always loses to an unlayered host rule,
+    whatever its specificity, and the prefix is what keeps these rules ahead of the host's.
+  - The design tokens are the same file the standalone app uses; :root becomes #shiori-root and .dark becomes
+    #shiori-root.dark.
+  - Fonts are emitted next to this file and referenced by relative URLs, so they load from wherever the host serves it.
+*/
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "@fontsource-variable/hanken-grotesk";
+@import "@fontsource-variable/source-serif-4";
+@import "../styles/tokens.css";
+@import "../styles/base.css";
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@import "../styles/motion.css";
+
+/* Class names are read from the app's own sources only (not the e2e folder, not the development gallery). */
+@source "../";
+@source not "../features/dev";
+
+/* The dark theme is the .dark class on #shiori-root, never on the host's <html>. */
+@custom-variant dark (&:where(#shiori-root.dark, #shiori-root.dark *));
+
+/*
+  The host's own element rules must not restyle Shiori's markup either. The prefix (#shiori-root) already puts every rule
+  above a host rule on any element, and Tailwind's reset zeroes margin, padding and border and inherits font and colour
+  for all of them. What the reset leaves alone, a host's bare-element rules can still set: the Hina shell has
+  p { max-width: 60ch }, label { display: block; font-weight: 500 }, input { display: block; width: 100% },
+  h1 { letter-spacing; line-height }, and a host may have more. These put the rest back to the browser's defaults.
+  Each selector is wrapped in :where(), so a rule here is worth only the prefix (an id) and every Tailwind utility
+  (an id and a class) still wins over it. e2e/pluginHosted.spec.ts compares computed styles in a page with the shell's
+  real stylesheet against a page with none.
+*/
+:where(h1, h2, h3, h4, h5, h6) {
+  line-height: inherit;
+  letter-spacing: inherit;
+  max-width: none;
+}
+:where(p, blockquote, figure, pre, dl, dd, ul, ol, li, table, td, th, div, section, article, aside, nav, header, footer, main, span, summary, details, fieldset, form) {
+  max-width: none;
+}
+:where(label, legend) {
+  display: revert;
+  font: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  max-width: none;
+}
+:where(input, select, textarea, button) {
+  display: revert;
+  width: revert;
+  max-width: none;
+  line-height: inherit;
+  letter-spacing: inherit;
+  text-transform: none;
+}
+:where(button:disabled, input:disabled, select:disabled, textarea:disabled) {
+  opacity: 1;
+}
+:where(a, code, kbd, samp, small, strong, em, b, i, u, mark, abbr, cite, sup, sub, time) {
+  letter-spacing: inherit;
+  line-height: inherit;
+}
+
+/*
+  The root states the inherited properties itself, so what the host's <main>, its <body> and its :root set (the shell sets
+  font-family, font-size, line-height, colour and background on :root) cannot come through.
+*/
+#shiori-root {
+  font-style: normal;
+  font-weight: 400;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-align: start;
+  text-indent: 0;
+  text-transform: none;
+  white-space: normal;
+  cursor: auto;
+  visibility: visible;
+}
+
+/*
+  The root fills the host's content area and grows with the app: its minimum height is the host's, never the window's,
+  and its width is the host's too. `contain: inline-size` is the second half: a host that puts the app in a grid cell
+  (the shell does) would otherwise let the cell grow to the app's widest unbreakable content (a grid item's minimum
+  width is its content's), and the whole host page would scroll sideways on a phone.
+  There is deliberately no `isolation` and no z-index here: the root is not a stacking context, so the app's dialogs
+  (z-50, position: fixed) compete with the host's elements directly and cover everything of the host's below z-50,
+  including a host element with a small positive z-index, which a modal has to cover.
+*/
+#shiori-root {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  contain: inline-size;
+}

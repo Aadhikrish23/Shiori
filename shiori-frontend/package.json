@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:plugin": "vite build --config vite.plugin.config.ts",
+    "check:plugin": "node scripts/check-plugin-bundle.mjs",
     "lint": "eslint .",
     "preview": "vite preview",
     "e2e": "playwright test",
@@ -37,6 +39,7 @@
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.5.2",
     "globals": "^17.4.0",
+    "postcss-prefix-selector": "^2.3.0",
     "typescript": "~6.0.2",
     "typescript-eslint": "^8.58.0",
     "vite": "^8.0.4"
