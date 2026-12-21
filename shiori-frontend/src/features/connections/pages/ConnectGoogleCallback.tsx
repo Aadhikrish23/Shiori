@@ -5,6 +5,7 @@ import { useAppPath } from "../../../plugin/useAppPath";
 import { completeConnect, ConnectError } from "../../../services/connectionService";
 import { useAuthStore } from "../../../store/authStore";
 import Layout from "../../../shared/ui/layout/Layout";
+import SectionHeader from "../../../shared/ui/components/SectionHeader";
 import Spinner from "../../../shared/ui/components/Spinner";
 import { googleErrorCode, isConnectCode } from "../connectErrors";
 import { connectionKeys } from "../hooks/useConnections";
@@ -63,9 +64,8 @@ const ConnectGoogleCallback = () => {
 
   return (
     <Layout>
-      <div className="p-2">
-        <Spinner className="text-muted" label="Connecting your mailbox" />
-      </div>
+      <SectionHeader as="h1" title="Connecting your mailbox" subtitle="Finishing the connection with Google. This takes a moment." />
+      <Spinner className="text-muted" label="Connecting" />
     </Layout>
   );
 };

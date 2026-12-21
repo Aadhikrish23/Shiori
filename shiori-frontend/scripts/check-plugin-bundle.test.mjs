@@ -92,7 +92,12 @@ test("planted bad JS is rejected, and the problem names the fault", () => {
   reports(checkJs(`${goodJs}createRoot(el)`), /contains createRoot\(/, "createRoot(");
   reports(checkJs(`${goodJs}"socket.io-client"`), /contains socket\.io/, "socket.io");
   reports(checkJs(`${goodJs}"react.production.js"`), /contains react\.production/, "react.production");
-  reports(checkJs(`${goodJs}baseURL:"http://localhost:3000/api"`), /contains localhost:3000/, "build-time backend address");
+  reports(checkJs(`${goodJs}baseURL:"http://localhost:3000/api"`), /localhost:<port> address \(such as localhost:3000\)/, "build-time backend address");
+  const leaked = (js) => checkJs(`${goodJs}${js}`);
+  assert.ok(leaked('x="http://localhost:5173/api"').some((p) => /localhost:<port>/.test(p)), "localhost:5173");
+  assert.ok(leaked('x="http://127.0.0.1:3000"').some((p) => /127\.0\.0\.1/.test(p)), "127.0.0.1");
+  assert.ok(leaked('x="http://127.0.0.1"').some((p) => /127\.0\.0\.1/.test(p)), "127.0.0.1 without a port");
+  assert.deepEqual(leaked('x="http://localhost"'), [], "a plain localhost (axios's URL base) is allowed");
   reports(checkJs(`${goodJs}unstable_scheduleCallback`), /scheduler package/, "scheduler");
   reports(checkJs(`${goodJs}localStorage.getItem("theme")`), /reads localStorage\.getItem\("theme"\)/, "theme key (double quotes)");
   reports(checkJs(`${goodJs}localStorage.getItem('theme')`), /reads localStorage\.getItem\("theme"\)/, "theme key (single quotes)");

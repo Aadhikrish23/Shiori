@@ -19,12 +19,20 @@ export const connectionKeys = {
 
 const useAccountId = () => useAuthStore((s) => s.user?.id);
 
+/** How often a hosted page re-reads the list while a mailbox says it is running (see useConnections). */
+export const RUNNING_REFRESH_MS = 5000;
+
 export const useConnections = () => {
   const accountId = useAccountId();
+  // Inside Hina there is no socket to say a run ended, and a scheduled (cron) run never appears in job-status. So while the list
+  // itself says a mailbox is running, it is read again every few seconds, and the reads stop by themselves once nothing runs.
+  // Standalone (session mode) keeps no interval: the socket's job-complete refreshes it.
+  const hostedWithoutSocket = useContext(PluginContext).mode === "token";
   return useQuery({
     queryKey: connectionKeys.list(accountId),
     queryFn: listConnections,
     enabled: !!accountId,
+    refetchInterval: hostedWithoutSocket ? (query) => (query.state.data?.some((c) => c.isRunning) ? RUNNING_REFRESH_MS : false) : false,
   });
 };
 

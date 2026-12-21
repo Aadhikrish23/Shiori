@@ -8,6 +8,9 @@ import Notice from "../shared/ui/components/Notice";
 import Spinner from "../shared/ui/components/Spinner";
 import { useAuthStore } from "../store/authStore";
 
+const FORGET_LIMIT = 3;
+const FORGET_WINDOW_MS = 60_000;
+
 type Result = { attempt: number; kind: "ready" } | { attempt: number; kind: "failed"; ended: boolean };
 
 interface MeUser {
@@ -31,6 +34,10 @@ const PluginAuth = ({ children }: { children: ReactNode }) => {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<Result | null>(null);
   const ready = useRef(false);
+  // When /me keeps succeeding but data routes keep answering 401, asking again would loop forever: after FORGET_LIMIT re-asks
+  // inside FORGET_WINDOW_MS the page stops and says so (with Try again).
+  const [stuck, setStuck] = useState(false);
+  const forgets = useRef<number[]>([]);
 
   useEffect(() => {
     let current = true;
@@ -78,27 +85,42 @@ const PluginAuth = ({ children }: { children: ReactNode }) => {
   useEffect(
     () =>
       useAuthStore.subscribe((now, before) => {
-        if (ready.current && before.user && !now.user) setAttempt((n) => n + 1);
+        if (!(ready.current && before.user && !now.user)) return;
+        const at = Date.now();
+        forgets.current = [...forgets.current.filter((t) => at - t < FORGET_WINDOW_MS), at];
+        if (forgets.current.length > FORGET_LIMIT) {
+          ready.current = false;
+          setStuck(true);
+        } else setAttempt((n) => n + 1);
       }),
     [],
   );
 
-  const state = result?.attempt === attempt ? result : null;
+  const state: Result | { kind: "stuck" } | null = stuck ? { kind: "stuck" } : result?.attempt === attempt ? result : null;
   if (state?.kind === "ready") return <>{children}</>;
 
-  if (state?.kind === "failed") {
+  if (state?.kind === "failed" || state?.kind === "stuck") {
+    const ended = state.kind === "stuck" || state.ended;
     return (
       <div className="p-6">
         <Notice
           tone="danger"
           title="Could not load Shiori"
           action={
-            <Button size="sm" variant="secondary" onClick={() => setAttempt((n) => n + 1)}>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                forgets.current = [];
+                setStuck(false);
+                setAttempt((n) => n + 1);
+              }}
+            >
               Try again
             </Button>
           }
         >
-          {state.ended ? "Your Hina session has ended, or this account has no access here. Sign in to Hina again, then try again." : "Check your connection and try again."}
+          {ended ? "Your Hina session has ended, or this account has no access here. Sign in to Hina again, then try again." : "Check your connection and try again."}
         </Notice>
       </div>
     );

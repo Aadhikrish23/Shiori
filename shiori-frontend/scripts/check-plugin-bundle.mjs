@@ -18,10 +18,12 @@ export function checkJs(js) {
     ["react.production", "plugin.js contains react.production: React is bundled instead of using HinaShared.React"],
     ["react-dom.production", "plugin.js contains react-dom.production: ReactDOM is bundled instead of using HinaShared.ReactDOM"],
     ["react.transitional.element", "plugin.js contains React's element symbol: a copy of React is bundled"],
-    ["localhost:3000", "plugin.js contains localhost:3000: the standalone app's build-time backend address leaked in (the hosted app gets its API from the shell)"],
     ["unstable_scheduleCallback", "plugin.js contains the scheduler package: a copy of React is bundled"],
   ];
   for (const [needle, message] of mustNotContain) if (js.includes(needle)) problems.push(message);
+  // Any other local address (a port, or 127.0.0.1) is a dev backend baked in too. A plain "localhost" stays allowed: axios keeps one as the base for parsing URLs.
+  if (/localhost:\d+/.test(js)) problems.push("plugin.js contains a localhost:<port> address (such as localhost:3000): a dev server address leaked in (the hosted app gets its API from the shell)");
+  if (/127\.0\.0\.1/.test(js)) problems.push("plugin.js contains 127.0.0.1: a dev server address leaked in (the hosted app gets its API from the shell)");
   // The host's own storage key: the plugin keeps its theme under its own name (store/themeStorage.ts, plugin/hostedSetup.ts).
   if (/localStorage\s*\.\s*getItem\(\s*["'`]theme["'`]\s*\)/.test(js)) problems.push('plugin.js reads localStorage.getItem("theme"): that is the host\'s key, not Shiori\'s');
   if (!js.includes("__hinaPlugins")) problems.push("plugin.js never mentions __hinaPlugins: it does not register itself with the shell");

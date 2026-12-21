@@ -48,16 +48,20 @@ const STAGE_ORDER = { fetching: 0, processing: 1 } as const;
 
 /**
  * The counts job-status carries when the backend's queue keeps them (Hina has no socket, so this is how a hosted page learns
- * them). Nothing in the answer: nothing changes (the standalone page keeps what the socket told it). An answer computed a
- * moment before a socket event never moves a run backwards: the later stage and the larger counts win.
+ * them). Nothing in the answer: nothing changes (the standalone page keeps what the socket told it). While the run is one this
+ * store already follows, an answer computed a moment before a socket event never moves it backwards: the later stage and the
+ * larger counts win. A run the store does not follow (nothing known, or the last one finished: this one started elsewhere)
+ * takes the server's numbers as they are, so an earlier run's 50 of 50 never shows on a new run.
  */
 const serverCounts = (item: JobStatus, known: JobState | undefined): Partial<JobState> => {
   const stage = item.stage === "fetching" || item.stage === "processing" ? item.stage : undefined;
   if (!stage) return {};
+  const number = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? n : undefined);
+  if (!isLive(known)) return { stage, fetched: number(item.fetched), processed: number(item.processed) };
   const behind = known?.stage !== undefined && STAGE_ORDER[known.stage] > STAGE_ORDER[stage];
   if (behind) return {};
-  const count = (n: unknown, before: number | undefined) => (typeof n === "number" && Number.isFinite(n) ? Math.max(n, before ?? 0) : before);
-  return { stage, fetched: count(item.fetched, known?.fetched), processed: count(item.processed, known?.processed) };
+  const max = (n: unknown, before: number | undefined) => (number(n) !== undefined ? Math.max(number(n)!, before ?? 0) : before);
+  return { stage, fetched: max(item.fetched, known?.fetched), processed: max(item.processed, known?.processed) };
 };
 
 export const useEmailStore = create<Store>((set) => ({
@@ -101,12 +105,14 @@ export const useEmailStore = create<Store>((set) => ({
         const known = jobs[item.connectionId];
         if (LIVE_STATES.includes(item.status)) {
           const active = item.status === "active";
+          // A run that is new to this store (the last one here is finished) must not inherit that run's counts.
+          const base = isLive(known) ? known : { reported: undefined };
           jobs[item.connectionId] = {
-            ...known,
+            ...base,
             // Counts from the socket stay. A job the socket already showed running is not moved back to queued by a
             // job-status answer that was computed a moment earlier.
             phase: active || known?.phase === "active" ? "active" : "waiting",
-            reported: item.progress > 0 ? item.progress : known?.reported,
+            reported: item.progress > 0 ? item.progress : base?.reported,
             ...serverCounts(item, known),
           };
         } else if (isLive(known)) {

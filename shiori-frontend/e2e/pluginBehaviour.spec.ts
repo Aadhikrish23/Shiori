@@ -259,6 +259,26 @@ test.describe("hosted: who the person is (PluginAuth)", () => {
     expect(await page.evaluate((id) => window.__shiori.queryClient.getQueryData(["kept", id]), ACCOUNT_ID)).toEqual({ n: 1 });
   });
 
+  test("data routes that keep answering 401 stop the re-asking after a few rounds and show the error state with Retry", async ({ page }) => {
+    const state = seededState();
+    await openHost(page, state, { at: "/dashboard" });
+    await expect(h1(page, "Dashboard")).toBeVisible();
+    const me = () => state.calls.filter((c) => c === "GET /me").length;
+    const forget = () => page.evaluate(() => window.__shiori.useAuthStore.setState({ user: null }));
+    const signedIn = () => page.evaluate(() => window.__shiori.useAuthStore.getState().user !== null);
+    for (let round = 1; round <= 3; round++) {
+      await forget();
+      await expect.poll(me).toBe(1 + round); // asked again, and the person is back
+      await expect.poll(signedIn).toBe(true);
+    }
+    await forget(); // the fourth time within a minute
+    await expect(root(page).getByRole("alert")).toContainText("Could not load Shiori");
+    expect(me()).toBe(4);
+    await root(page).getByRole("button", { name: "Try again" }).click();
+    await expect(h1(page, "Dashboard")).toBeVisible();
+    expect(me()).toBe(5);
+  });
+
   test("a 401 from /me shows an error state with Retry, clears what was known and renders no data", async ({ page, expectResponse }) => {
     expectResponse("GET /me 401");
     const state = seededState();
@@ -328,6 +348,111 @@ test.describe("hosted: following a run by polling job-status", () => {
     const settled = polls();
     await page.clock.runFor(30_000);
     expect(polls()).toBe(settled);
+  });
+
+  test("a scheduled run (never in job-status): the list is re-read while it runs, and polling stops by itself once it ended", async ({ page }) => {
+    const state = threeMailboxes();
+    state.connections[0].isRunning = true;
+    state.jobs = []; // a cron run is not in job-status
+    await page.clock.install();
+    await openHost(page, state, { at: "/emails" });
+    const count = (call: string) => state.calls.filter((c) => c === call).length;
+    const lists = () => state.calls.filter((c) => c.startsWith("GET /email/list")).length;
+    await expect.poll(() => count("GET /email/job-status")).toBeGreaterThan(0);
+    // Still running: both are asked again on every tick.
+    let statusBefore = count("GET /email/job-status");
+    let connectionsBefore = count("GET /connections");
+    await page.clock.runFor(5100);
+    await expect.poll(() => count("GET /email/job-status")).toBeGreaterThan(statusBefore);
+    await expect.poll(() => count("GET /connections")).toBeGreaterThan(connectionsBefore);
+    // The run ends on the server. The next tick's list says so: the messages are asked for again and the polling stops.
+    state.connections[0].isRunning = false;
+    const listsBefore = lists();
+    await page.clock.runFor(5100);
+    await expect.poll(lists).toBeGreaterThan(listsBefore);
+    await page.clock.runFor(1000);
+    statusBefore = count("GET /email/job-status");
+    connectionsBefore = count("GET /connections");
+    await page.clock.runFor(30_000);
+    expect(count("GET /email/job-status")).toBe(statusBefore);
+    expect(count("GET /connections")).toBe(connectionsBefore);
+    await expect(root(page).getByRole("region", { name: "Processing" })).toHaveCount(0);
+  });
+
+  test("the mailbox list can arrive after the first job-status answer: the run's end is still noticed and polling still stops", async ({ page }) => {
+    const state = threeMailboxes();
+    state.connections[0].isRunning = true;
+    state.jobs = [];
+    await page.clock.install();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    const held = () =>
+      page.route(/\/m\/shiori\/api\/connections$/, async (route) => {
+        await gate;
+        await route.fallback();
+      });
+    await openHost(page, state, { at: "/emails", routes: held });
+    const count = (call: string) => state.calls.filter((c) => c === call).length;
+    await expect.poll(() => count("GET /email/job-status")).toBe(1); // answered while the list is still out
+    release();
+    await expect(h1(page, "Emails")).toBeVisible();
+    await page.clock.runFor(5100);
+    await expect.poll(() => count("GET /email/job-status")).toBeGreaterThan(1);
+    state.connections[0].isRunning = false;
+    await page.clock.runFor(5100);
+    await page.clock.runFor(1000);
+    const settled = count("GET /email/job-status");
+    const connectionsSettled = count("GET /connections");
+    await page.clock.runFor(30_000);
+    expect(count("GET /email/job-status")).toBe(settled);
+    expect(count("GET /connections")).toBe(connectionsSettled);
+  });
+
+  test("a run that started elsewhere shows its own numbers, not the 50 of 50 of the run this tab finished earlier", async ({ page }) => {
+    const state = threeMailboxes();
+    state.connections[0].isRunning = true;
+    await page.clock.install();
+    await openHost(page, state, { at: "/emails" });
+    await expect(h1(page, "Emails")).toBeVisible();
+    await page.evaluate((id) => window.__shiori.useEmailStore.setState({ jobs: { [id]: { phase: "completed", stage: "processing", fetched: 50, processed: 50 } } }), CONN_A);
+    const bar = root(page).getByRole("region", { name: "Processing" }).getByRole("progressbar", { name: /Progress for asha@example\.com/ });
+    await expect(bar).toHaveAttribute("aria-valuenow", "100");
+    state.jobs = [{ connectionId: CONN_A, status: "active", progress: 0, stage: "fetching", fetched: 5 }];
+    await page.clock.runFor(5100);
+    await expect(bar).toHaveAttribute("aria-valuenow", "1"); // fetching 5: one tick per message
+    state.jobs = [{ connectionId: CONN_A, status: "active", progress: 0, stage: "processing", fetched: 5, processed: 2 }];
+    await page.clock.runFor(5100);
+    await expect(bar).toHaveAttribute("aria-valuenow", String(20 + (2 / 5) * 80)); // 52
+  });
+
+  test("a failing job-status is asked for less and less often (5, 10, 20, 30 s) and goes back to 5 s once it answers", async ({ page, expectResponse }) => {
+    expectResponse("GET /email/job-status 500");
+    const state = threeMailboxes();
+    state.connections[0].isRunning = true;
+    state.forced["GET /email/job-status"] = { status: 500, body: { message: "boom" } };
+    await page.clock.install();
+    await openHost(page, state, { at: "/emails" });
+    const polls = () => state.calls.filter((c) => c === "GET /email/job-status").length;
+    await expect.poll(polls).toBe(1);
+    await page.clock.runFor(4000); // a 5 s wait would not be over yet, and the first failure already made it 10 s
+    await page.clock.runFor(5000);
+    expect(polls()).toBe(1);
+    await page.clock.runFor(1500);
+    await expect.poll(polls).toBe(2); // about 10 s after the first
+    await page.clock.runFor(15_000);
+    expect(polls()).toBe(2);
+    await page.clock.runFor(6000);
+    await expect.poll(polls).toBe(3); // about 20 s after the second
+    await page.clock.runFor(25_000);
+    expect(polls()).toBe(3);
+    await page.clock.runFor(6000);
+    await expect.poll(polls).toBe(4); // capped at 30 s
+    // It answers again: back to every 5 s.
+    delete state.forced["GET /email/job-status"];
+    await page.clock.runFor(31_000);
+    await expect.poll(polls).toBe(5);
+    await page.clock.runFor(5100);
+    await expect.poll(polls).toBe(6);
   });
 
   test("the hosted app never opens a WebSocket, source or built plugin", async ({ page }) => {
