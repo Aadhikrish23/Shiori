@@ -35,7 +35,7 @@ Defined in `prisma/schema.prisma`, all ids are UUIDs. Every user-owned table car
 
 ## Layout
 `src/routes` -> `controllers` -> `services` -> `repositories` (all Prisma calls) -> `src/db/prisma.ts`.
-`src/queue`, `src/jobs` and `src/cron` hold the email processing, the BullMQ worker and the scheduler.
+`src/queue`, `src/jobs` and `src/cron` hold the email processing and the scheduler tick; BullMQ, node-cron and the sockets live in `src/standalone/` (see Hina module below).
 
 ## Notes
 - The scheduler uses an atomic `updateMany` on `isRunning` as its run lock; keep that pattern if you change it.
@@ -87,6 +87,18 @@ Two steps, two routes (both under `/api/email/:connectionId/:id/`, both need a s
 - SMTP is not implemented (see above): no confirmation email can be sent outside development.
 - The daily schedule is read on a UTC+05:30 clock (IST), and `dailyInterval` is ignored: a daily run happens every day.
 - There is no down-migration. To roll back, take a `pg_dump` before deploying and restore it.
-- The Redis host and port (`127.0.0.1:6379`) are hard-coded.
+- Redis defaults to `redis://127.0.0.1:6379`; set `REDIS_URL` to change it.
 - The reply-draft save queue and the rate limiters live in the memory of one process; a second instance does not share them (see Reply suggestions).
 - The AI service has no authentication and must stay on localhost.
+
+## Hina module
+Shiori mounts into Hina as a module and still runs on its own from the same code. The full report (kit output, departures, schema changes, what is not verified, questions for Hina) is [../Docs/hina-conformance.md](../Docs/hina-conformance.md).
+- `hina.module.json`: the manifest (id `shiori`, schema `shiori`, six tools, seven config keys, the `web` plugin). `hina.conformance.json`: the fixture the kit uses.
+- `src/hina.ts`: the entry the host loads; it re-exports `createModule` from `src/module/createModule.ts`. Everything it reaches gets its settings, logger, clock, database, auth and jobs from the `ctx` it is given.
+- `src/module/*`: the module itself: `settings.ts` (config keys), `auth.ts` (identity from `ctx.auth.getAuth`), `router.ts` (the routes, no middleware of its own), `tools/` (the six tools), `budget.ts` and `replyLimits.ts` (AI reply limits), `db.ts` and `noBatching.ts` (Prisma on the host's pool), `contract.ts` (a copy of the Hina types), `probe.ts` (test-only fake mailbox, switched on by `CONFORMANCE_PROBE`, never in a real run).
+- `src/standalone.ts` and `src/standalone/*`: the standalone shell. `startStandalone()` reads the environment, builds a `ctx` (own pool, BullMQ and node-cron behind `ctx.jobs`, sockets), calls the same `createModule` and mounts its router behind the session login. `src/server.ts` only calls it. The old `src/db/prisma.ts` client is no longer used by the running server.
+- `npm run check:module`: fails if anything reachable from `src/hina.ts` reads `process.env`, uses `console`, or imports sessions, sockets, Redis, cron, dotenv or standalone code (`bullmq` only for `UnrecoverableError`). CI runs it.
+- Run the conformance kit (needs the Hina repo and its scratch Postgres on port 55432, started with `dev-db.ps1 start` there): from the Hina repo, `corepack pnpm --filter @hina/conformance check <path to this repo>\Backend`. It is not a CI job.
+- Tests: `npm test`. Set `SHIORI_RLS_ADMIN_URL` (a Postgres superuser URL, for example the Hina scratch database) so the row-level-security suites run; without it they are skipped with a printed reason.
+- Build the plugin screens (the host serves `Backend/web/dist`, which is git-ignored): in `shiori-frontend`, `npm run build:plugin`, then `npm run check:plugin`. Before mounting also run `npx prisma generate` here (`src/generated/` is not committed).
+- Inside Hina the settings are `CRYPTO_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CONNECT_REDIRECT_URI` (`<Hina origin>/app/shiori/connect/google`), and optionally `AI_SERVICE_URL` and `AI_REPLY_TIMEOUT_MS`.
