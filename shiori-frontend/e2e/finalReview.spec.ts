@@ -47,7 +47,8 @@ for (const bundle of [false, true]) {
       expect(srcdoc).toContain("img-src data:;");
       expect(srcdoc).not.toContain("https:;");
       // Nothing can bring it back: the note stays and no request reaches the sender's host.
-      await page.waitForTimeout(500);
+      const handle = await frame.elementHandle();
+      await (await handle!.contentFrame())!.waitForLoadState("load");
       expect(requests).toEqual([]);
       await expect(dialog(page).getByText("Images are not loaded in Hina.")).toBeVisible();
     });

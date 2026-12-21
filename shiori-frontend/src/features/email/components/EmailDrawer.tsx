@@ -57,7 +57,8 @@ const Body = ({ email }: { email: EmailListItem }) => {
   const detail = useEmailDetail(email.connectionId, email.externalId);
   const [showImages, setShowImages] = useState(false);
   // Inside Hina the page's security policy only allows a few fixed image hosts, and mail pictures come from any host: the
-  // frame would block them whatever the button did. So hosted, there is no button, only a plain note.
+  // frame is expected to block them whatever the button did (a srcdoc frame inherits the page policy, per the CSP
+  // specification; not run in a browser). So hosted, there is no button, only a plain note.
   const hosted = useHostedRoot() !== undefined;
 
   if (detail.isPending) {
