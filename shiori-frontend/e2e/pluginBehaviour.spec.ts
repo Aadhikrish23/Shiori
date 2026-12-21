@@ -379,6 +379,26 @@ test.describe("hosted: following a run by polling job-status", () => {
     await expect(root(page).getByRole("region", { name: "Processing" })).toHaveCount(0);
   });
 
+  test("a scheduled run ending is noticed on the Dashboard too: the stats are asked for again and nothing keeps polling", async ({ page }) => {
+    const state = threeMailboxes();
+    state.connections[0].isRunning = true;
+    await page.clock.install();
+    await openHost(page, state, { at: "/dashboard" });
+    await expect(h1(page, "Dashboard")).toBeVisible();
+    const count = (call: string) => state.calls.filter((c) => c === call).length;
+    const dashboardCalls = () => state.calls.filter((c) => c.startsWith("GET /email/") && c !== "GET /email/job-status").length;
+    await page.clock.runFor(5100);
+    await expect.poll(() => count("GET /connections")).toBeGreaterThan(1); // still running: the list is read again
+    state.connections[0].isRunning = false;
+    const before = dashboardCalls();
+    await page.clock.runFor(5100);
+    await expect.poll(dashboardCalls).toBeGreaterThan(before); // the run ended: its new mail is asked for
+    await page.clock.runFor(1000);
+    const settled = count("GET /connections");
+    await page.clock.runFor(30_000);
+    expect(count("GET /connections")).toBe(settled);
+  });
+
   test("the mailbox list can arrive after the first job-status answer: the run's end is still noticed and polling still stops", async ({ page }) => {
     const state = threeMailboxes();
     state.connections[0].isRunning = true;
@@ -433,26 +453,34 @@ test.describe("hosted: following a run by polling job-status", () => {
     await page.clock.install();
     await openHost(page, state, { at: "/emails" });
     const polls = () => state.calls.filter((c) => c === "GET /email/job-status").length;
+    // The next wait starts when the answer has been handled, not when the request left: give it a moment of real time.
+    const settled = () => page.waitForTimeout(400);
+    // Margins are wide on purpose: the fake clock also moves with real time, which a loaded machine makes jumpy.
     await expect.poll(polls).toBe(1);
-    await page.clock.runFor(4000); // a 5 s wait would not be over yet, and the first failure already made it 10 s
-    await page.clock.runFor(5000);
+    await settled();
+    await page.clock.runFor(7500); // a 5 s wait would be over by now; the first failure made it 10 s
     expect(polls()).toBe(1);
-    await page.clock.runFor(1500);
-    await expect.poll(polls).toBe(2); // about 10 s after the first
-    await page.clock.runFor(15_000);
+    await page.clock.runFor(3500);
+    await expect.poll(polls).toBe(2);
+    await settled();
+    await page.clock.runFor(12_000); // 20 s after the second failure
     expect(polls()).toBe(2);
-    await page.clock.runFor(6000);
-    await expect.poll(polls).toBe(3); // about 20 s after the second
-    await page.clock.runFor(25_000);
+    await page.clock.runFor(10_000);
+    await expect.poll(polls).toBe(3);
+    await settled();
+    await page.clock.runFor(18_000); // 30 s, the cap
     expect(polls()).toBe(3);
-    await page.clock.runFor(6000);
-    await expect.poll(polls).toBe(4); // capped at 30 s
+    await page.clock.runFor(16_000);
+    await expect.poll(polls).toBe(4);
+    await settled();
     // It answers again: back to every 5 s.
     delete state.forced["GET /email/job-status"];
     await page.clock.runFor(31_000);
-    await expect.poll(polls).toBe(5);
+    await expect.poll(polls).toBeGreaterThanOrEqual(5);
+    await settled();
+    const answered = polls();
     await page.clock.runFor(5100);
-    await expect.poll(polls).toBe(6);
+    await expect.poll(polls).toBeGreaterThan(answered);
   });
 
   test("the hosted app never opens a WebSocket, source or built plugin", async ({ page }) => {

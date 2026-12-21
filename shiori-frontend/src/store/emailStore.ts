@@ -105,8 +105,11 @@ export const useEmailStore = create<Store>((set) => ({
         const known = jobs[item.connectionId];
         if (LIVE_STATES.includes(item.status)) {
           const active = item.status === "active";
-          // A run that is new to this store (the last one here is finished) must not inherit that run's counts.
-          const base = isLive(known) ? known : { reported: undefined };
+          // An answer that carries the worker's stage (the hosted shape) can describe a run that is new to this store (the last one
+          // here is finished): it must not inherit that run's counts. One without a stage (standalone: the socket brings the counts)
+          // keeps what the store has, as it always did, so a late answer about an old run cannot pull a finished bar back.
+          const hostedRun = item.stage === "fetching" || item.stage === "processing";
+          const base = isLive(known) || !hostedRun ? known : { reported: undefined };
           jobs[item.connectionId] = {
             ...base,
             // Counts from the socket stay. A job the socket already showed running is not moved back to queued by a

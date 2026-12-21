@@ -7,6 +7,7 @@ import {
   startConnect,
 } from "../../../services/connectionService";
 import type { Connection } from "../../../services/connectionService";
+import { messageKeys } from "../../email/queryKeys";
 import { PluginContext } from "../../../plugin/PluginContext";
 import { useAuthStore } from "../../../store/authStore";
 import { connectionColorIndexes } from "../../../shared/ui/connectionPalette";
@@ -28,9 +29,21 @@ export const useConnections = () => {
   // itself says a mailbox is running, it is read again every few seconds, and the reads stop by themselves once nothing runs.
   // Standalone (session mode) keeps no interval: the socket's job-complete refreshes it.
   const hostedWithoutSocket = useContext(PluginContext).mode === "token";
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: connectionKeys.list(accountId),
-    queryFn: listConnections,
+    queryFn: async () => {
+      const next = await listConnections();
+      // A mailbox that was running and no longer is: a run ended (a scheduled one shows nowhere else), so what it processed
+      // is new. Done here, where every page that reads the list passes, not in one page's hook.
+      if (hostedWithoutSocket) {
+        const before = queryClient.getQueryData<Connection[]>(connectionKeys.list(accountId));
+        if (before?.some((c) => c.isRunning && !next.some((n) => n.id === c.id && n.isRunning))) {
+          void queryClient.invalidateQueries({ queryKey: messageKeys.all(accountId) });
+        }
+      }
+      return next;
+    },
     enabled: !!accountId,
     refetchInterval: hostedWithoutSocket ? (query) => (query.state.data?.some((c) => c.isRunning) ? RUNNING_REFRESH_MS : false) : false,
   });

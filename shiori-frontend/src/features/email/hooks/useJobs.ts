@@ -21,7 +21,7 @@ const BACKOFF_MS = [LIVE_POLL_MS, 10_000, 20_000, 30_000];
  * or any mailbox says it is running (a scheduled run this page never saw start), takes the stage and counts from the answer,
  * and, when a run it was following has ended, asks once for the mailboxes and the messages again (what job-complete does
  * standalone). The mailbox list refreshes itself while any mailbox is running (useConnections), so a scheduled run's end shows
- * there (and the messages are asked for again then), and polling stops once nothing is running. Nothing is asked when nothing
+ * there (useConnections then asks for the messages again), and polling stops once nothing is running. Nothing is asked when nothing
  * is running. A failing job-status backs off instead of hammering the server.
  */
 export const useJobStatusSync = () => {
@@ -65,16 +65,6 @@ export const useJobStatusSync = () => {
     void queryClient.invalidateQueries({ queryKey: messageKeys.all(accountId) });
     void queryClient.invalidateQueries({ queryKey: connectionKeys.list(accountId) });
   }, [query.data, syncJobs, hostedWithoutSocket, queryClient, accountId]);
-
-  // A scheduled run ends without job-status ever showing it: the refreshed mailbox list is where it shows, and new messages came with it.
-  const running = useRef<Set<string> | null>(null);
-  useEffect(() => {
-    if (!hostedWithoutSocket || !connections.data) return;
-    const now = new Set(connections.data.filter((c) => c.isRunning).map((c) => c.id));
-    const ended = running.current !== null && [...running.current].some((id) => !now.has(id));
-    running.current = now;
-    if (ended) void queryClient.invalidateQueries({ queryKey: messageKeys.all(accountId) });
-  }, [connections.data, hostedWithoutSocket, queryClient, accountId]);
 
   return query;
 };
