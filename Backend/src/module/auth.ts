@@ -37,7 +37,8 @@ export function createAuthenticated(getAuth: GetAuth): RequestHandler {
         id: account.id,
         workspaceId: account.workspaceId,
         email: null,
-        displayName: account.displayName,
+        // The host's name is for greetings only, so it is not copied to the row (which keeps migrated accounts' names).
+        displayName: auth.displayName ?? account.displayName,
         plan: account.plan,
       };
       next();
