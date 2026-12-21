@@ -3,10 +3,13 @@ import * as labelService from "../services/labelService";
 import { NOT_FOUND_BODY } from "../middlewares/ownedConnection";
 import { AuthRequest } from "../types/express";
 import { isUniqueViolation } from "../repositories/identityRepo";
+import { AiUnavailable } from "../services/aiErrors";
 
 // Labels belong to the account; req.user.id is the accountId (set by requireAuth).
 
 const DUPLICATE_BODY = { message: "A label with that name already exists" } as const;
+// Creating or editing a label asks the AI service to write its description. With the service off or slow, nothing is saved.
+const AI_UNAVAILABLE_BODY = { message: "The label assistant is not available right now.", code: "ai_unavailable" } as const;
 
 const MAX_NAME = 60;
 const MAX_TAGS = 30;
@@ -48,6 +51,7 @@ export const createLabelController = async (req: AuthRequest, res: Response, nex
     res.json(await labelService.createLabel(req.user!.id, name, tags, description));
   } catch (err) {
     // Names are stored lowercase and unique per account, so "Work" and "work" collide.
+    if (err instanceof AiUnavailable) return res.status(503).json(AI_UNAVAILABLE_BODY);
     if (isUniqueViolation(err)) return res.status(409).json(DUPLICATE_BODY);
     next(err);
   }
@@ -71,6 +75,7 @@ export const updateLabelController = async (req: AuthRequest, res: Response, nex
     if (!updated) return res.status(404).json(NOT_FOUND_BODY);
     res.json(updated);
   } catch (err) {
+    if (err instanceof AiUnavailable) return res.status(503).json(AI_UNAVAILABLE_BODY);
     if (isUniqueViolation(err)) return res.status(409).json(DUPLICATE_BODY);
     next(err);
   }
