@@ -1,3 +1,4 @@
+import axios from "axios";
 import API from "./api";
 
 /** What GET /connections returns for one mailbox (Backend connectionService.toConnectionView). No tokens. */
@@ -41,4 +42,35 @@ export const reconnectConnection = async (id: string): Promise<string> => {
 /** Revokes access at Google and deletes the mailbox and its data (204). */
 export const removeConnection = async (id: string): Promise<void> => {
   await API.delete(`/connections/${encodeURIComponent(id)}`);
+};
+
+/**
+ * Asks the backend for the Google consent URL without a session (Hina): POST /connections/google/link, with the mailbox to
+ * reconnect when there is one. The page then navigates to the URL. The body is always an object (never empty), so the
+ * request carries its JSON content type through the host's fetcher.
+ */
+export const startConnect = async (reconnectId?: string): Promise<string> => {
+  const res = await API.post<{ url: string }>("/connections/google/link", reconnectId === undefined ? {} : { reconnectId });
+  return res.data.url;
+};
+
+/** Why finishing a connect failed: one of the backend's ConnectError codes (see features/connections/connectErrors.ts), `google_failed` when there is no answer. */
+export class ConnectError extends Error {
+  readonly code: string;
+  constructor(code: string) {
+    super(`The mailbox could not be connected (${code})`);
+    this.name = "ConnectError";
+    this.code = code;
+  }
+}
+
+/** Posts what Google sent back (POST /connections/google/complete). Rejects with a ConnectError carrying the backend's `code`. */
+export const completeConnect = async (code: string, state: string): Promise<{ connectionId: string }> => {
+  try {
+    const res = await API.post<{ connectionId: string }>("/connections/google/complete", { code, state });
+    return res.data;
+  } catch (err) {
+    const body = axios.isAxiosError(err) ? (err.response?.data as { code?: unknown } | undefined) : undefined;
+    throw new ConnectError(typeof body?.code === "string" && body.code ? body.code : "google_failed");
+  }
 };

@@ -5,16 +5,17 @@ import { createRoot } from "react-dom/client";
 import * as ReactJSXRuntime from "react/jsx-runtime";
 import * as ReactRouterDOM from "react-router-dom";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
-import { useMemo } from "react";
+import { StrictMode, useMemo } from "react";
 import type { ComponentType } from "react";
 
 /**
  * Entry of e2e/harness/host.html (dev server only): a stand-in for the Hina shell around a hosted Shiori.
  *
  * Query string: `at` (start route under /app/shiori, default /dashboard), `bundle=1` (load the BUILT plugin.js from
- * ../Backend/web/dist, the way the shell does; default: the plugin's source, so a spec can seed the signed-in account), `theme`
+ * ../Backend/web/dist, the way the shell does; default: the plugin's source, whose stores a spec can reach as window.__shiori), `theme`
  * (a theme prop passed to the screens), `attr` (a data-theme attribute on the host's <html>), `fixed` (a pixel height: the host's
- * content area then has that height and scrolls itself; without it the page is as tall as its content and the window scrolls, as in the real shell).
+ * content area then has that height and scrolls itself; without it the page is as tall as its content and the window scrolls, as in the real shell),
+ * `strict=1` (React.StrictMode around the host, as the real shell has: every effect runs twice on mount).
  * The plugin's stylesheet is always the built one (plugin.css). The specs serve /m/shiori/_web/* from that folder.
  */
 interface Api {
@@ -73,9 +74,11 @@ if (params.get("bundle") === "1") {
 } else {
   await import("../../src/plugin/hostedSetup");
   plugin = (await import("../../src/plugin/index")) as unknown as Plugin;
-  // The source build has no sign-in of its own (the host's identity arrives in a later task): put the account in the store.
+  // Specs that need the signed-in store before the page opens (a host user switch) reach it through here.
   const { useAuthStore } = await import("../../src/store/authStore");
-  useAuthStore.setState({ user: { id: "11111111-1111-4111-8111-111111111111", email: "asha@example.com" }, loading: false });
+  const { queryClient } = await import("../../src/services/queryClient");
+  const { useEmailStore } = await import("../../src/store/emailStore");
+  (window as unknown as { __shiori: unknown }).__shiori = { useAuthStore, queryClient, useEmailStore };
 }
 
 // The shell's fetcher: it builds its own `headers` (adding the bearer token) for whatever init it is given.
@@ -100,7 +103,10 @@ window.history.replaceState(null, "", `/app/shiori${params.get("at") ?? "/dashbo
 // so the window scrolls; both kinds of host must work).
 const fixed = Number(params.get("fixed")) || undefined;
 
+const Wrapper = params.get("strict") === "1" ? StrictMode : ({ children }: { children: React.ReactNode }) => <>{children}</>;
+
 createRoot(document.getElementById("root")!).render(
+  <Wrapper>
   <BrowserRouter>
     {/* The structure of the shell's own Shell.tsx: .shell > aside.rail + main.content(.full) */}
     <div className="shell">
@@ -136,5 +142,6 @@ createRoot(document.getElementById("root")!).render(
         </Routes>
       </main>
     </div>
-  </BrowserRouter>,
+  </BrowserRouter>
+  </Wrapper>,
 );

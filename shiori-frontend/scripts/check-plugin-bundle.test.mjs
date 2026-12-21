@@ -92,6 +92,7 @@ test("planted bad JS is rejected, and the problem names the fault", () => {
   reports(checkJs(`${goodJs}createRoot(el)`), /contains createRoot\(/, "createRoot(");
   reports(checkJs(`${goodJs}"socket.io-client"`), /contains socket\.io/, "socket.io");
   reports(checkJs(`${goodJs}"react.production.js"`), /contains react\.production/, "react.production");
+  reports(checkJs(`${goodJs}baseURL:"http://localhost:3000/api"`), /contains localhost:3000/, "build-time backend address");
   reports(checkJs(`${goodJs}unstable_scheduleCallback`), /scheduler package/, "scheduler");
   reports(checkJs(`${goodJs}localStorage.getItem("theme")`), /reads localStorage\.getItem\("theme"\)/, "theme key (double quotes)");
   reports(checkJs(`${goodJs}localStorage.getItem('theme')`), /reads localStorage\.getItem\("theme"\)/, "theme key (single quotes)");

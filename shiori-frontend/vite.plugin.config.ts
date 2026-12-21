@@ -58,7 +58,13 @@ const extractFonts = (): Plugin => ({
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), extractFonts()] as PluginOption[],
-  define: { "process.env.NODE_ENV": '"production"' },
+  define: {
+    "process.env.NODE_ENV": '"production"',
+    // The hosted app is told where its API is (api.baseUrl from the shell), never by the build: the standalone app's own
+    // backend address from the environment must not end up in a bundle that runs inside someone else's page.
+    "import.meta.env.VITE_API_BASE_URL": '""',
+    "import.meta.env.VITE_SOCKET_URL": '""',
+  },
   css: {
     postcss: { plugins: [unlayer, prefixSelector({ prefix: ROOT, transform: scopeSelector })] },
   },

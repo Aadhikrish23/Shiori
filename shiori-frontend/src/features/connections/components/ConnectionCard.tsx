@@ -1,10 +1,12 @@
 import { AlertTriangle, CheckCircle2, RefreshCw, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import Button from "../../../shared/ui/components/Button";
 import ConnectionChip from "../../../shared/ui/components/ConnectionChip";
 import Notice from "../../../shared/ui/components/Notice";
 import type { Connection } from "../../../services/connectionService";
+import { PluginContext } from "../../../plugin/PluginContext";
 import { providerConfig } from "../providers";
+import { googleConsentUrl } from "../googleUrl";
 import { absoluteTime, relativeTime } from "../format";
 import { useReconnect } from "../hooks/useConnections";
 import ConnectionSchedule from "./ConnectionSchedule";
@@ -18,17 +20,6 @@ interface Props {
   onGone: (connection: Connection) => void;
 }
 
-/** The only place a reconnect may send the browser: Google's own consent screen over https. Anything else is refused. */
-const googleConsentUrl = (value: unknown): string | null => {
-  if (typeof value !== "string") return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && url.hostname === "accounts.google.com" ? url.toString() : null;
-  } catch {
-    return null;
-  }
-};
-
 /**
  * One mailbox as a small ledger: the chip and its actions on top, then Status, Last processed and Schedule as labelled
  * rows. Status is always words plus an icon.
@@ -36,6 +27,8 @@ const googleConsentUrl = (value: unknown): string | null => {
 const ConnectionCard = ({ connection, colorIndex, onRemove, onGone }: Props) => {
   const needsReconnect = connection.status === "needs_reconnect";
   const reconnect = useReconnect();
+  // Inside Hina the browser goes to Google with window.location.assign, after a link call that needs no session cookie.
+  const link = useContext(PluginContext).connect === "link";
   const [reconnectError, setReconnectError] = useState(false);
   const provider = providerConfig(connection.provider);
   const labelWord = provider?.label ?? connection.provider;
@@ -57,7 +50,8 @@ const ConnectionCard = ({ connection, colorIndex, onRemove, onGone }: Props) => 
       onSuccess: (url) => {
         const target = googleConsentUrl(url);
         if (!target) return setReconnectError(true);
-        window.location.href = target;
+        if (link) window.location.assign(target);
+        else window.location.href = target;
       },
       onError: () => setReconnectError(true),
     });

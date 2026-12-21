@@ -43,6 +43,23 @@ const LIVE_STATES = ["waiting", "active", "delayed", "prioritized", "waiting-chi
 
 export const isLive = (job: JobState | undefined) => job?.phase === "waiting" || job?.phase === "active";
 
+/** The stage order of a run: fetching comes first, then processing. */
+const STAGE_ORDER = { fetching: 0, processing: 1 } as const;
+
+/**
+ * The counts job-status carries when the backend's queue keeps them (Hina has no socket, so this is how a hosted page learns
+ * them). Nothing in the answer: nothing changes (the standalone page keeps what the socket told it). An answer computed a
+ * moment before a socket event never moves a run backwards: the later stage and the larger counts win.
+ */
+const serverCounts = (item: JobStatus, known: JobState | undefined): Partial<JobState> => {
+  const stage = item.stage === "fetching" || item.stage === "processing" ? item.stage : undefined;
+  if (!stage) return {};
+  const behind = known?.stage !== undefined && STAGE_ORDER[known.stage] > STAGE_ORDER[stage];
+  if (behind) return {};
+  const count = (n: unknown, before: number | undefined) => (typeof n === "number" && Number.isFinite(n) ? Math.max(n, before ?? 0) : before);
+  return { stage, fetched: count(item.fetched, known?.fetched), processed: count(item.processed, known?.processed) };
+};
+
 export const useEmailStore = create<Store>((set) => ({
   jobs: {},
 
@@ -90,6 +107,7 @@ export const useEmailStore = create<Store>((set) => ({
             // job-status answer that was computed a moment earlier.
             phase: active || known?.phase === "active" ? "active" : "waiting",
             reported: item.progress > 0 ? item.progress : known?.reported,
+            ...serverCounts(item, known),
           };
         } else if (isLive(known)) {
           if (item.status === "idle") delete jobs[item.connectionId];

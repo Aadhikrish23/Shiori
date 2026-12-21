@@ -176,6 +176,10 @@ export interface JobStatus {
   connectionId: string;
   status: string;
   progress: number;
+  /** Where the worker is, when the backend's queue keeps it: "fetching" then "processing", with the counts so far. Absent otherwise. */
+  stage?: string;
+  fetched?: number;
+  processed?: number;
 }
 
 /** The latest job of each of the account's mailboxes that has one (finished ones too). */

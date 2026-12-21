@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
 import {
   listConnections,
   reconnectConnection,
   removeConnection,
+  startConnect,
 } from "../../../services/connectionService";
 import type { Connection } from "../../../services/connectionService";
+import { PluginContext } from "../../../plugin/PluginContext";
 import { useAuthStore } from "../../../store/authStore";
 import { connectionColorIndexes } from "../../../shared/ui/connectionPalette";
 
@@ -35,7 +37,11 @@ export const useConnectionColors = (): Record<string, number> => {
   return useMemo(() => connectionColorIndexes((data ?? []).map((c) => c.id)), [data]);
 };
 
-export const useReconnect = () => useMutation({ mutationFn: (id: string) => reconnectConnection(id) });
+/** Asks for the Google consent URL of a mailbox: the backend's own route standalone, the session-less link route inside Hina. */
+export const useReconnect = () => {
+  const link = useContext(PluginContext).connect === "link";
+  return useMutation({ mutationFn: (id: string) => (link ? startConnect(id) : reconnectConnection(id)) });
+};
 
 export const useRemoveConnection = () => {
   const queryClient = useQueryClient();

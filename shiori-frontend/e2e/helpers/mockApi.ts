@@ -72,6 +72,10 @@ export interface MockJob {
   /** BullMQ states as the backend reports them: waiting, active, completed, failed, delayed ... or "idle" (job gone). */
   status: string;
   progress: number;
+  /** What the backend adds to job-status when its queue keeps them (Task B): the worker's stage and counts. Sent only when set. */
+  stage?: "fetching" | "processing";
+  fetched?: number;
+  processed?: number;
   /** Not sent to the client: "bulk" jobs block a second bulk run (Backend processBulkEmails). */
   kind?: "user" | "custom" | "bulk";
 }
@@ -108,6 +112,11 @@ export interface MockState {
    * `address_mismatch`, ...) makes the callback redirect to `/settings?error=<code>` as the backend does.
    */
   connectError: string | null;
+  /**
+   * Extra query for the page the stand-in Google sends the browser back to in the link flow (Hina): the harness host page,
+   * e.g. "&bundle=1" to run the built plugin there.
+   */
+  hostQuery: string;
   /**
    * What POST /email/:c/:id/suggest-reply answers: the text, how long it takes, and whether the mailbox can save drafts
    * (`canDraft` is also what the message detail reports). The tone the page sent shows up in `bodies`.
@@ -153,6 +162,7 @@ export const emptyState = (): MockState => ({
   bodies: [],
   forced: {},
   connectError: null,
+  hostQuery: "",
   reply: { text: "Thanks for the note. [your answer]\n\nBest regards,", delayMs: 0, canDraft: true },
   drafts: [],
 });
@@ -262,10 +272,10 @@ const withoutOptOuts = (label: MockLabel) => {
 };
 
 /** A Google consent URL like the backend's; `mock_flow` tells the stand-in consent screen what is being connected. */
-const googleUrl = (flow: "new" | string) =>
+const googleUrl = (flow: "new" | string, link = false) =>
   `https://accounts.google.com/o/oauth2/v2/auth?access_type=offline&prompt=consent&scope=${encodeURIComponent(
     "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/userinfo.email",
-  )}&state=mock-state&mock_flow=${encodeURIComponent(flow)}`;
+  )}&state=${link ? `mock-state.${encodeURIComponent(flow)}` : "mock-state"}&mock_flow=${encodeURIComponent(flow)}${link ? "&mock_link=1" : ""}`;
 
 type Ctx = { route: Route; url: URL; params: string[]; body: Record<string, unknown>; state: MockState };
 type Handler = (c: Ctx) => Promise<void> | void;
@@ -402,6 +412,55 @@ const requireSession =
   };
 
 const routes: Array<[string, RegExp, Handler]> = [
+  // ---- Hina: who the host says the caller is (Backend module/auth.ts meHandler: the account row, no email of its own) ----
+  [
+    "GET",
+    /^\/me$/,
+    ({ route, state }) => {
+      const a = state.accounts.find((x) => x.id === state.sessionAccountId);
+      if (!a) return json(route, 401, { type: "about:blank", title: "Unauthorized", status: 401, code: "unauthenticated", detail: "Sign in to continue." });
+      return json(route, 200, { user: { id: a.id, workspaceId: "99999999-9999-4999-8999-999999999999", email: null, displayName: a.displayName, plan: a.plan } });
+    },
+  ],
+  // ---- Hina: Gmail connect without a session (Backend controllers/connectLinkController.ts) ----
+  [
+    "POST",
+    /^\/connections\/google\/link$/,
+    requireSession(({ route, body, state }) => {
+      const rid = body.reconnectId;
+      if (rid !== undefined) {
+        if (typeof rid !== "string" || !ownedConnections(state).some((c) => c.id === rid)) return json(route, 404, NOT_FOUND);
+        return json(route, 200, { url: googleUrl(rid, true) });
+      }
+      return json(route, 200, { url: googleUrl("new", true) });
+    }),
+  ],
+  [
+    "POST",
+    /^\/connections\/google\/complete$/,
+    requireSession(({ route, body, state }) => {
+      const flow = typeof body.state === "string" && body.state.startsWith("mock-state.") ? decodeURIComponent(body.state.slice("mock-state.".length)) : null;
+      if (!flow || typeof body.code !== "string" || !body.code) return json(route, 400, { message: "Could not connect that mailbox", code: "state" });
+      if (flow === "new") {
+        const id = crypto.randomUUID();
+        state.connections.push({
+          id,
+          accountId: state.sessionAccountId!,
+          provider: "gmail",
+          address: `new-${state.connections.length + 1}@example.com`,
+          status: "active",
+          schedule: defaultSchedule(),
+          isRunning: false,
+          lastProcessedAt: null,
+        });
+        return json(route, 200, { connectionId: id });
+      }
+      const existing = ownedConnections(state).find((c) => c.id === flow);
+      if (!existing) return json(route, 400, { message: "Could not connect that mailbox", code: "not_found" });
+      existing.status = "active";
+      return json(route, 200, { connectionId: existing.id });
+    }),
+  ],
   // ---- auth ----
   [
     "GET",
@@ -631,7 +690,14 @@ const routes: Array<[string, RegExp, Handler]> = [
     "GET",
     /^\/email\/job-status$/,
     requireSession(({ route, state }) =>
-      json(route, 200, { jobs: state.jobs.map(({ connectionId, status, progress }) => ({ connectionId, status, progress })) }),
+      json(route, 200, {
+        jobs: state.jobs.map(({ connectionId, status, progress, stage, fetched, processed }) => ({
+          connectionId,
+          status,
+          progress,
+          ...(stage !== undefined ? { stage, fetched, processed } : {}),
+        })),
+      }),
     ),
   ],
   [
@@ -926,7 +992,17 @@ export async function mockApi(page: Page, state: MockState = emptyState()): Prom
   // Stand-in for Google's consent screen and the backend callback behind it: connects (or reconnects) a mailbox,
   // or fails with `state.connectError`, then sends the browser back to Settings the way the callback does.
   await page.route(/^https:\/\/accounts\.google\.com\//, (route) => {
-    const flow = new URL(route.request().url()).searchParams.get("mock_flow") ?? "new";
+    const google = new URL(route.request().url()).searchParams;
+    const flow = google.get("mock_flow") ?? "new";
+    if (google.get("mock_link")) {
+      // The link flow (Hina): Google sends the browser back to the shell page /app/shiori/connect/google with a code and the
+      // state it was given; nothing is connected until the page posts them to /connections/google/complete.
+      const query = state.connectError === "access_denied" ? "error=access_denied" : `code=mock-code&state=${encodeURIComponent(google.get("state") ?? "")}`;
+      return route.fulfill({
+        status: 302,
+        headers: { location: `http://localhost:5173/e2e/harness/host.html?at=${encodeURIComponent(`/connect/google?${query}`)}${state.hostQuery}` },
+      });
+    }
     const back = (query: string) =>
       route.fulfill({ status: 302, headers: { location: `http://localhost:5173/settings?${query}` } });
     if (state.connectError) return back(`error=${encodeURIComponent(state.connectError)}`);

@@ -1,6 +1,7 @@
 /* eslint-disable react-refresh/only-export-components -- the plugin's public entry: it exports data and a function next to the screens, and is never hot-reloaded. */
 import type { ComponentType } from "react";
 import { Navigate } from "react-router-dom";
+import ConnectGoogleCallback from "../features/connections/pages/ConnectGoogleCallback";
 import Dashboard from "../features/dashboard/pages/Dashboard";
 import Emails from "../features/email/pages/Emails";
 import Labels from "../features/labels/pages/Labels";
@@ -45,6 +46,9 @@ export const routes: { path: string; Component: ComponentType<ScreenProps> }[] =
   { path: "/emails", Component: screen(Emails) },
   { path: "/labels", Component: screen(Labels) },
   { path: "/settings", Component: screen(Settings) },
+  // Where Google sends the person back after they connect a mailbox: the shell page <Hina>/app/shiori/connect/google. It has
+  // no nav entry (the shell mounts every route it is given, whether or not it is in `nav`).
+  { path: "/connect/google", Component: screen(ConnectGoogleCallback) },
 ];
 
 export function createApiClient(baseUrl: string, fetcher: ApiClient["fetch"]): ApiClient {

@@ -18,6 +18,7 @@ export function checkJs(js) {
     ["react.production", "plugin.js contains react.production: React is bundled instead of using HinaShared.React"],
     ["react-dom.production", "plugin.js contains react-dom.production: ReactDOM is bundled instead of using HinaShared.ReactDOM"],
     ["react.transitional.element", "plugin.js contains React's element symbol: a copy of React is bundled"],
+    ["localhost:3000", "plugin.js contains localhost:3000: the standalone app's build-time backend address leaked in (the hosted app gets its API from the shell)"],
     ["unstable_scheduleCallback", "plugin.js contains the scheduler package: a copy of React is bundled"],
   ];
   for (const [needle, message] of mustNotContain) if (js.includes(needle)) problems.push(message);

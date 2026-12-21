@@ -36,7 +36,10 @@ const Navbar = ({ onOpenMenu }: { onOpenMenu: () => void }) => {
         </div>
   
         <div className="ml-auto flex min-w-0 items-center gap-2">
-          {user?.email && <span className="hidden min-w-0 truncate text-sm text-muted sm:block">{user.email}</span>}
+          {/* Hina's account has no email of its own on this side (GET /me answers null), so the host's display name stands in. */}
+          {(user?.email ?? (hostOwnsSession ? user?.displayName : null)) && (
+            <span className="hidden min-w-0 truncate text-sm text-muted sm:block">{user?.email ?? user?.displayName}</span>
+          )}
           <ThemeToggle />
           {!hostOwnsSession && (
             <Button variant="ghost" size="sm" className="sm:-mr-3" onClick={logout}>

@@ -7,6 +7,7 @@ import { ToastProvider } from "../shared/ui/components/Toast";
 import { adoptHostTheme, useThemeStore } from "../store/themeStore";
 import { hostFetch } from "./hostFetch";
 import type { HostFetcher } from "./hostFetch";
+import PluginAuth from "./PluginAuth";
 import { PluginContext } from "./PluginContext";
 import type { PluginEnv } from "./PluginContext";
 
@@ -29,7 +30,8 @@ interface Props {
  * Everything a Shiori page needs inside a host page: its own root element (the only part of the page it styles and
  * the place its dialogs open), the theme class on that element, the API pointed at the module through the host's
  * fetch, the query cache (this bundle's own, never the host's) and the toasts. No socket and no /auth/me call: who
- * the person is comes from the host, not from a Shiori session (Providers, which does both, is not used here).
+ * the person is comes from the host (PluginAuth asks GET /me through the host's fetch), not from a Shiori session
+ * (Providers, which does both, is not used here).
  */
 const ShioriPlugin = ({ api, basePath, theme: hostTheme, children }: Props) => {
   // The element exists only after the first commit; the app renders into it from the second one, so nothing ever
@@ -58,7 +60,9 @@ const ShioriPlugin = ({ api, basePath, theme: hostTheme, children }: Props) => {
         {root && (
           <QueryClientProvider client={queryClient}>
             <div data-shiori-app="" className="flex min-w-0 flex-1 flex-col">
-              <ToastProvider>{children}</ToastProvider>
+              <ToastProvider>
+                <PluginAuth>{children}</PluginAuth>
+              </ToastProvider>
             </div>
           </QueryClientProvider>
         )}
