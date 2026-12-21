@@ -17,7 +17,7 @@ import type { AuthRequest, AuthUser } from "../types/express";
 const loginPage = (query: string) => `${config.frontendUrl}/auth/login?${query}`;
 
 // A fresh session id on every login, so an id planted before login is worthless.
-const startSession = (req: Request, accountId: string) =>
+export const startSession = (req: Request, accountId: string) =>
   new Promise<void>((resolve, reject) => {
     req.session.regenerate((err) => {
       if (err) return reject(err);

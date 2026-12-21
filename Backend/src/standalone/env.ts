@@ -35,6 +35,46 @@ const MODULE_KEYS = [
   "CONFORMANCE_PROBE",
 ] as const;
 
+// Optional "Sign in with Hina" (standalone only). All three keys or none; a partial set is a startup error that names
+// the missing keys and never prints a value.
+const HINA_KEYS = ["HINA_URL", "HINA_CLIENT_ID", "HINA_REDIRECT_URI"] as const;
+
+export interface HinaSignInConfig {
+  /** Hina's public address, trailing slashes trimmed. */
+  url: string;
+  clientId: string;
+  /** Must match the client registered in Hina (HINA_OAUTH_CLIENTS) exactly. */
+  redirectUri: string;
+}
+
+const parseHttpUrl = (raw: string): URL | null => {
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" || u.protocol === "http:" ? u : null;
+  } catch {
+    return null;
+  }
+};
+
+const isLoopback = (host: string): boolean => host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+
+export function readHinaConfig(env: NodeJS.ProcessEnv): HinaSignInConfig | undefined {
+  const value = (key: (typeof HINA_KEYS)[number]) => env[key]?.trim() || undefined;
+  const missing = HINA_KEYS.filter((key) => value(key) === undefined);
+  if (missing.length === HINA_KEYS.length) return undefined;
+  if (missing.length > 0) {
+    throw new Error(`Sign in with Hina is only partly configured; set the missing key(s) or remove the others: ${missing.join(", ")}`);
+  }
+  const url = parseHttpUrl(value("HINA_URL")!);
+  if (!url) throw new Error("HINA_URL must be an http(s) URL");
+  const redirect = parseHttpUrl(value("HINA_REDIRECT_URI")!);
+  if (!redirect) throw new Error("HINA_REDIRECT_URI must be an http(s) URL");
+  if (redirect.protocol === "http:" && !isLoopback(redirect.hostname)) {
+    throw new Error("HINA_REDIRECT_URI must be https (http only on localhost, 127.0.0.1 or [::1])");
+  }
+  return { url: value("HINA_URL")!.replace(/\/+$/, ""), clientId: value("HINA_CLIENT_ID")!, redirectUri: value("HINA_REDIRECT_URI")! };
+}
+
 export interface StandaloneEnv {
   /** What the module may read (ctx.config). */
   config: Record<string, string | undefined>;
@@ -44,6 +84,8 @@ export interface StandaloneEnv {
   databaseUrl: string;
   schema: string;
   redisUrl: string;
+  /** Present only when HINA_URL, HINA_CLIENT_ID and HINA_REDIRECT_URI are all set. */
+  hina?: HinaSignInConfig;
 }
 
 export function readEnv(env: NodeJS.ProcessEnv = process.env): StandaloneEnv {
@@ -51,6 +93,7 @@ export function readEnv(env: NodeJS.ProcessEnv = process.env): StandaloneEnv {
   for (const key of MODULE_KEYS) config[key] = env[key];
   const databaseUrl = env.DATABASE_URL ?? "";
   const port = Number(env.PORT || "3000");
+  const hina = readHinaConfig(env);
   return {
     config,
     port: Number.isInteger(port) && port >= 0 ? port : 3000,
@@ -59,5 +102,6 @@ export function readEnv(env: NodeJS.ProcessEnv = process.env): StandaloneEnv {
     databaseUrl,
     schema: schemaFromUrl(databaseUrl),
     redisUrl: env.REDIS_URL?.trim() || DEFAULT_REDIS_URL,
+    ...(hina ? { hina } : {}),
   };
 }

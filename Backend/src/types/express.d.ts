@@ -19,6 +19,8 @@ declare module "express-session" {
   interface SessionData {
     accountId?: string;
     googleState?: string;
+    // A "Sign in with Hina" that is on its way to Hina and back.
+    hina?: { state: string; verifier: string; startedAt: number; linkAccountId?: string };
     // Set by the standalone connect flow (controllers/standaloneConnectController.ts); the module itself never reads a session.
     connectState?: ConnectState;
   }

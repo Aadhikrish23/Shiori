@@ -8,6 +8,7 @@ import AuthField from "../components/AuthField";
 import CheckEmail from "../components/CheckEmail";
 import FormMessage from "../components/FormMessage";
 import GoogleButton from "../components/GoogleButton";
+import HinaButton from "../components/HinaButton";
 import OrDivider from "../components/OrDivider";
 import PasswordInput from "../components/PasswordInput";
 import { toAuthFailure } from "../authErrors";
@@ -168,6 +169,7 @@ const Register = () => {
 
       <OrDivider />
       <GoogleButton disabled={submitting} />
+      <HinaButton disabled={submitting} />
     </AuthLayout>
   );
 };

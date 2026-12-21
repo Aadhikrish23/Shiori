@@ -9,6 +9,7 @@ import AuthField from "../components/AuthField";
 import CheckEmail from "../components/CheckEmail";
 import FormMessage from "../components/FormMessage";
 import GoogleButton from "../components/GoogleButton";
+import HinaButton from "../components/HinaButton";
 import OrDivider from "../components/OrDivider";
 import PasswordInput from "../components/PasswordInput";
 import { toAuthFailure } from "../authErrors";
@@ -95,6 +96,7 @@ const Login = () => {
 
   const verified = params.get("verified");
   const fromGoogleError = params.get("error") === "google";
+  const fromHinaError = params.get("error") === "hina";
 
   return (
     <AuthLayout
@@ -124,6 +126,12 @@ const Login = () => {
       {fromGoogleError && (
         <Notice tone="danger" className="mb-5">
           Google sign in did not finish. Try again, or sign in with your email and password.
+        </Notice>
+      )}
+
+      {fromHinaError && (
+        <Notice tone="danger" className="mb-5">
+          Hina sign in did not finish. Try again, or sign in another way.
         </Notice>
       )}
 
@@ -170,6 +178,7 @@ const Login = () => {
 
       <OrDivider />
       <GoogleButton disabled={submitting} />
+      <HinaButton disabled={submitting} />
     </AuthLayout>
   );
 };

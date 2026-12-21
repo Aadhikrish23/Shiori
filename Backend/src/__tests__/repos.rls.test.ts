@@ -275,6 +275,7 @@ const TABLE: Entry[] = [
   },
   { repo: "identityRepo", fn: "createPassword", cases: () => [[() => identityRepo.createPassword(A.accountId, "evil@rls.test", "h"), throwsOwnerNotFound]] },
   { repo: "identityRepo", fn: "createGoogle", cases: () => [[() => identityRepo.createGoogle(A.accountId, "sub-evil", "evil@rls.test"), throwsOwnerNotFound]] },
+  { repo: "identityRepo", fn: "createHina", cases: () => [[() => identityRepo.createHina(A.accountId, "hina-evil"), throwsOwnerNotFound]] },
   { repo: "identityRepo", fn: "markVerified", cases: () => [[() => identityRepo.markVerified(A.identityId), isZero]] },
   {
     repo: "identityRepo",

@@ -112,6 +112,8 @@ export interface MockState {
    * `address_mismatch`, ...) makes the callback redirect to `/settings?error=<code>` as the backend does.
    */
   connectError: string | null;
+  /** Whether GET /auth/providers offers "Sign in with Hina". */
+  hinaSignIn: boolean;
   /**
    * Extra query for the page the stand-in Google sends the browser back to in the link flow (Hina): the harness host page,
    * e.g. "&bundle=1" to run the built plugin there.
@@ -162,6 +164,7 @@ export const emptyState = (): MockState => ({
   bodies: [],
   forced: {},
   connectError: null,
+  hinaSignIn: false,
   hostQuery: "",
   reply: { text: "Thanks for the note. [your answer]\n\nBest regards,", delayMs: 0, canDraft: true },
   drafts: [],
@@ -556,6 +559,21 @@ const routes: Array<[string, RegExp, Handler]> = [
       // Stand-in for the Google round trip: sign the first account in and land on the dashboard.
       state.sessionAccountId = state.accounts[0]?.id ?? null;
       return route.fulfill({ status: 302, headers: { location: `${origin(route)}/dashboard` } });
+    },
+  ],
+  [
+    "GET",
+    /^\/auth\/providers$/,
+    ({ route, state }) => json(route, 200, { password: true, google: true, hina: state.hinaSignIn }),
+  ],
+  [
+    "GET",
+    /^\/auth\/hina$/,
+    ({ route, url, state }) => {
+      // Stand-in for the Hina round trip, with the backend's two landing places.
+      state.sessionAccountId ??= state.accounts[0]?.id ?? null;
+      const to = url.searchParams.get("link") === "1" ? "/settings?hina=linked" : "/dashboard";
+      return route.fulfill({ status: 302, headers: { location: `${origin(route)}${to}` } });
     },
   ],
   // ---- connections ----
