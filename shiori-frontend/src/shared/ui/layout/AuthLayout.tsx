@@ -18,7 +18,7 @@ const AuthLayout = ({ title, intro, children, footer }: Props) => {
   const hosted = useHostedRoot() !== undefined;
   const { id: mainId, href: skipHref, onClick: onSkip, attachMain } = useSkipLink();
   return (
-    <div className={hosted ? "flex min-h-full flex-col bg-bg" : "flex min-h-screen flex-col bg-bg"}>
+    <div className={hosted ? "flex flex-1 flex-col bg-bg" : "flex min-h-screen flex-col bg-bg"}>
       <a
         href={skipHref}
         onClick={onSkip}

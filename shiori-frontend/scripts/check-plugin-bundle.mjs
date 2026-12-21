@@ -28,7 +28,54 @@ export function checkJs(js) {
   return problems;
 }
 
-const AT_RULES_WITHOUT_SELECTORS = /^(-\w+-)?(keyframes)$/i;
+/** At-rules the stylesheet may contain. Anything else (@page, @scope, @view-transition, @namespace, @container, @layer, @import...) is a fault. */
+const ALLOWED_AT_RULES = new Set(["media", "supports", "font-face", "keyframes", "property"]);
+/** @keyframes names share one global namespace with the host's: Shiori's own start with shiori-, and these are Tailwind's (animate-spin and friends). */
+const ALLOWED_KEYFRAMES = new Set(["spin", "ping", "pulse", "bounce"]);
+const keyframesNameOk = (name) => name.startsWith("shiori-") || ALLOWED_KEYFRAMES.has(name);
+/** @property registrations are global too: Tailwind's own (--tw-*) and Shiori's (--shiori-*). */
+const propertyNameOk = (name) => name.startsWith("--tw-") || name.startsWith("--shiori-");
+
+/**
+ * Whether a selector's first compound is #shiori-root itself and a sibling combinator (~ or +) follows it, which would reach
+ * the host's elements next to the root. Parentheses, brackets and strings are skipped, so :where(a ~ b) is not a hit.
+ */
+const rootHasSibling = (selector) => {
+  let depth = 0;
+  let quote = "";
+  for (let i = ROOT.length; i < selector.length; i++) {
+    const c = selector[i];
+    if (quote) {
+      if (c === "\\") i++;
+      else if (c === quote) quote = "";
+    } else if (c === '"' || c === "'") quote = c;
+    else if (c === "\\") i++;
+    else if (c === "(" || c === "[") depth++;
+    else if (c === ")" || c === "]") depth--;
+    else if (depth === 0 && (c === "~" || c === "+")) return true;
+    else if (depth === 0 && (c === ">" || /\s/.test(c))) {
+      // A descendant or child combinator ends the root's own compound; a sibling one may still follow (`#shiori-root > x` is fine, `#shiori-root ~ x` is not).
+      const rest = selector.slice(i).trimStart();
+      return rest.startsWith("~") || rest.startsWith("+");
+    }
+  }
+  return false;
+};
+
+const stripKeyframesPrefix = (name) => name.replace(/^-\w+-/, "");
+
+/** What the stylesheet declares globally: its at-rules, @keyframes names and @property names (printed by the check). */
+export function cssInventory(css) {
+  const atRules = {};
+  const keyframes = new Set();
+  const properties = new Set();
+  postcss.parse(css).walkAtRules((atRule) => {
+    atRules[atRule.name] = (atRules[atRule.name] ?? 0) + 1;
+    if (atRule.name === "keyframes") keyframes.add(atRule.params.trim());
+    if (atRule.name === "property") properties.add(atRule.params.trim());
+  });
+  return { atRules, keyframes: [...keyframes], properties: [...properties] };
+}
 
 /** Problems with the stylesheet. `css` is the text of plugin.css. */
 export function checkCss(css) {
@@ -41,15 +88,24 @@ export function checkCss(css) {
   }
   root.walkAtRules((atRule) => {
     if (atRule.name === "layer") problems.push("plugin.css has an @layer: a layered rule always loses to the host's own (unlayered) rules");
-    if (atRule.name === "import") problems.push(`plugin.css has an @import (${atRule.params}): everything must be in the one file`);
+    else if (atRule.name === "import") problems.push(`plugin.css has an @import (${atRule.params}): everything must be in the one file`);
+    else if (!ALLOWED_AT_RULES.has(atRule.name)) {
+      problems.push(`plugin.css has an @${atRule.name} rule, which may reach the host page (allowed at-rules: ${[...ALLOWED_AT_RULES].map((n) => `@${n}`).join(", ")})`);
+    } else if (atRule.name === "keyframes" && !keyframesNameOk(atRule.params.trim())) {
+      problems.push(`plugin.css has @keyframes ${atRule.params.trim()}: keyframe names are global, so they must start with shiori- (or be one of Tailwind's: ${[...ALLOWED_KEYFRAMES].join(", ")})`);
+    } else if (atRule.name === "property" && !propertyNameOk(atRule.params.trim())) {
+      problems.push(`plugin.css has @property ${atRule.params.trim()}: registered properties are global, so they must start with --tw- or --shiori-`);
+    }
   });
   root.walkRules((rule) => {
     // The steps of a @keyframes (from, to, 50%) are not selectors.
-    if (rule.parent?.type === "atrule" && AT_RULES_WITHOUT_SELECTORS.test(rule.parent.name)) return;
+    if (rule.parent?.type === "atrule" && stripKeyframesPrefix(rule.parent.name) === "keyframes") return;
     for (const selector of rule.selectors) {
       const s = selector.trim();
-      if (s !== ROOT && !s.startsWith(`${ROOT} `) && !s.startsWith(`${ROOT}.`) && !s.startsWith(`${ROOT}:`) && !s.startsWith(`${ROOT}[`) && !s.startsWith(`${ROOT}>`)) {
+      if (!s.startsWith(ROOT) || /^[\w-]/.test(s.slice(ROOT.length))) {
         problems.push(`plugin.css selector does not start with ${ROOT}: ${s}`);
+      } else if (rootHasSibling(s)) {
+        problems.push(`plugin.css selector reaches the root's siblings with a ~ or + combinator: ${s}`);
       }
     }
   });
@@ -89,6 +145,10 @@ export function checkDist(dist, log = console.log) {
   log(`plugin.js   ${kb(Buffer.byteLength(js))}  (gzip ${kb(gzipSync(js).length)})`);
   log(`plugin.css  ${kb(Buffer.byteLength(css))}  (gzip ${kb(gzipSync(css).length)})`);
   log(`fonts/      ${kb(fontBytes)} in ${new Set(fonts).size} files (fetched on demand, by unicode range)`);
+  const { atRules, keyframes, properties } = cssInventory(css);
+  log(`at-rules    ${Object.entries(atRules).map(([name, count]) => `@${name} x${count}`).join(", ")}`);
+  log(`@keyframes  ${keyframes.join(", ")}`);
+  log(`@property   ${properties.length} registered (${[...new Set(properties.map((p) => p.replace(/^(--[a-z]+-).*/, "$1*")))].join(", ")})`);
   return problems;
 }
 

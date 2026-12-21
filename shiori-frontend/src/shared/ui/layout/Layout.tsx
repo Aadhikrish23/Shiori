@@ -12,8 +12,10 @@ import SidebarNav from "./SidebarNav";
  * App shell: skip link, navigation rail (drawer under 768 px), top bar, and one main landmark.
  * Pages render inside <main id="main">; they supply their own h1/h2.
  * Inside a host page the rail shows from 1024 px, not 768 px: the host has its own rail, and the page needs room beside both.
- * Inside a host page the shell fills the host's content area (height of the app's root, not of the viewport) and the
- * column beside the rail is its own scroll container, so the host's page does not get a second scrollbar.
+ * Inside a host page the shell is at least as tall as the host's content area and grows with the page; it has no scroll
+ * container of its own (a host may be one that scrolls the window, as the Hina shell does, or one that scrolls its own
+ * content area, and the app must work in both). The rail and the top bar are sticky, so they stay in view whichever
+ * element scrolls.
  */
 const Layout = ({ children }: { children: React.ReactNode }) => {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -32,7 +34,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
   }, [hosted]);
 
   return (
-    <div className={hosted ? "flex h-full min-h-0 bg-bg" : "min-h-screen bg-bg md:flex"}>
+    <div className={hosted ? "flex flex-1 bg-bg" : "min-h-screen bg-bg md:flex"}>
       <a
         href={skipHref}
         onClick={onSkip}
@@ -47,7 +49,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
         <SidebarNav onNavigate={() => setMenuOpen(false)} />
       </Dialog>
 
-      <div className={hosted ? "min-w-0 flex-1 overflow-y-auto" : "min-w-0 flex-1"} data-shiori-scroll={hosted ? "" : undefined}>
+      <div className="min-w-0 flex-1">
         <Navbar onOpenMenu={() => setMenuOpen(true)} />
         <main id={mainId} ref={attachMain} tabIndex={-1} className="mx-auto w-full max-w-[1120px] px-4 py-6 outline-none md:px-6 md:py-8">
           {signOutError && (

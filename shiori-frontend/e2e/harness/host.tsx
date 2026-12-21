@@ -13,7 +13,8 @@ import type { ComponentType } from "react";
  *
  * Query string: `at` (start route under /app/shiori, default /dashboard), `bundle=1` (load the BUILT plugin.js from
  * ../Backend/web/dist, the way the shell does; default: the plugin's source, so a spec can seed the signed-in account), `theme`
- * (a theme prop passed to the screens), `attr` (a data-theme attribute on the host's <html>).
+ * (a theme prop passed to the screens), `attr` (a data-theme attribute on the host's <html>), `fixed` (a pixel height: the host's
+ * content area then has that height and scrolls itself; without it the page is as tall as its content and the window scrolls, as in the real shell).
  * The plugin's stylesheet is always the built one (plugin.css). The specs serve /m/shiori/_web/* from that folder.
  */
 interface Api {
@@ -95,20 +96,41 @@ const Module = () => {
 
 window.history.replaceState(null, "", `/app/shiori${params.get("at") ?? "/dashboard"}`);
 
+// `fixed=<px>`: a host whose content area has a height of its own and scrolls itself (the shell's is as tall as its content,
+// so the window scrolls; both kinds of host must work).
+const fixed = Number(params.get("fixed")) || undefined;
+
 createRoot(document.getElementById("root")!).render(
   <BrowserRouter>
+    {/* The structure of the shell's own Shell.tsx: .shell > aside.rail + main.content(.full) */}
     <div className="shell">
       <aside className="rail">
+        <div className="rail-head">
+          <span className="wordmark small">Hina</span>
+          <span className="workspace" title="Workspace">
+            Test workspace
+          </span>
+        </div>
         <h1 id="host-title">Hina</h1>
         <nav aria-label="Modules">
-          <a href="/app/shiori/dashboard">Shiori</a>
+          <a href="/">Home</a>
+          <a href="/app/shiori/dashboard" className="active">
+            <span className="swatch" aria-hidden="true" />
+            Shiori
+          </a>
         </nav>
         <label>
           Host search
           <input id="host-input" placeholder="host search" />
         </label>
+        <div className="rail-foot">
+          <span className="who">Asha</span>
+          <button type="button" className="link">
+            Sign out
+          </button>
+        </div>
       </aside>
-      <main id="main" className="content full">
+      <main id="main" className="content full" style={fixed ? { height: fixed, overflow: "auto" } : undefined}>
         <Routes>
           <Route path="/app/:moduleId/*" element={<Module />} />
         </Routes>

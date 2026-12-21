@@ -1,0 +1,116 @@
+/*
+  FIXTURE, not part of Shiori. A verbatim copy of the Hina shell stylesheet, loaded by host.html so the hosted-page specs run
+  against the real thing. Source: E:\Hina\apps\shell\src\styles.css (last changed in Hina commit 71edcdb, copied 2026-12-21).
+  Refresh it by copying that file over everything below this comment; e2e/pluginHosted.spec.ts fails when the two differ.
+*/
+:root {
+  --bg: #e8ecf0;
+  --surface: #fafbfc;
+  --ink: #16202a;
+  --muted: #5a6877;
+  --line: #cfd7df;
+  --accent: #2a4a9f;
+  --accent-ink: #ffffff;
+  --danger: #a1302a;
+  --rail: 15rem;
+  font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--bg);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #11161c;
+    --surface: #182028;
+    --ink: #e4eaf0;
+    --muted: #93a1b0;
+    --line: #2a3541;
+    --accent: #8ea8f2;
+    --accent-ink: #0d1320;
+    --danger: #f08a82;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+h1 { font-size: 1.75rem; line-height: 1.2; margin: 0 0 1.25rem; font-weight: 600; letter-spacing: -0.01em; }
+h2 { font-size: 1.125rem; margin: 0 0 0.75rem; font-weight: 600; }
+p { margin: 0 0 0.75rem; max-width: 60ch; }
+a { color: var(--accent); }
+.muted { color: var(--muted); }
+.hint { display: block; color: var(--muted); font-size: 0.8125rem; margin-top: 0.25rem; }
+.error { color: var(--danger); font-weight: 500; }
+.empty { color: var(--muted); border-left: 3px solid var(--line); padding-left: 0.875rem; }
+.boot { min-height: 100vh; display: grid; place-items: center; color: var(--muted); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.wordmark { font-size: 3.25rem; font-weight: 300; letter-spacing: 0.04em; margin: 0 0 1.5rem; line-height: 1; }
+.wordmark.small { font-size: 1.75rem; margin: 0; }
+
+/* Forms */
+label { display: block; font-weight: 500; margin-bottom: 1rem; font-size: 0.9375rem; }
+input {
+  display: block; width: 100%; margin-top: 0.3rem; padding: 0.55rem 0.7rem; font: inherit; color: inherit;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+}
+input:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
+button {
+  font: inherit; font-weight: 600; cursor: pointer; padding: 0.6rem 1.1rem; border-radius: 6px;
+  border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink);
+}
+button:disabled { opacity: 0.55; cursor: progress; }
+button.link { background: none; border: none; color: var(--accent); padding: 0.25rem 0; font-weight: 500; text-decoration: underline; }
+
+/* Sign in */
+.login { min-height: 100vh; display: flex; align-items: center; padding: clamp(1.25rem, 8vw, 7rem); }
+.login-panel { width: min(24rem, 100%); }
+.login form button[type='submit'] { width: 100%; margin: 0.5rem 0 1rem; }
+
+/* Shell */
+.shell { display: grid; grid-template-columns: var(--rail) 1fr; min-height: 100vh; }
+.rail {
+  display: flex; flex-direction: column; gap: 1.5rem; padding: 1.5rem 1rem; background: var(--surface);
+  border-right: 1px solid var(--line); position: sticky; top: 0; height: 100vh;
+}
+.rail-head { display: flex; flex-direction: column; gap: 0.2rem; padding: 0 0.5rem; }
+.workspace { color: var(--muted); font-size: 0.8125rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail nav { display: flex; flex-direction: column; gap: 0.15rem; flex: 1; }
+.rail nav a {
+  display: flex; align-items: center; gap: 0.6rem; padding: 0.5rem 0.6rem; border-radius: 6px;
+  color: var(--ink); text-decoration: none; font-weight: 500;
+}
+.rail nav a:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.rail nav a.active { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.rail-foot { display: flex; flex-direction: column; align-items: flex-start; gap: 0.1rem; padding: 0 0.5rem; font-size: 0.875rem; }
+.who { font-weight: 500; }
+
+.swatch {
+  --mod-hue: 210; width: 0.7rem; height: 0.7rem; border-radius: 2px; flex: none;
+  background: hsl(var(--mod-hue) 55% 48%);
+}
+.content { padding: clamp(1.25rem, 4vw, 3rem); max-width: 56rem; width: 100%; }
+
+/* Module list */
+.modules { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.modules li { display: flex; align-items: flex-start; gap: 0.9rem; padding: 1rem 0.25rem; border-bottom: 1px solid var(--line); }
+.modules li .swatch { margin-top: 0.4rem; }
+.modules li > div { flex: 1; }
+.modules p { margin: 0.1rem 0 0; }
+.modules a, .modules strong { font-weight: 600; font-size: 1.0625rem; }
+.version { color: var(--muted); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
+
+.inline-form { display: flex; gap: 0.75rem; align-items: flex-end; max-width: 32rem; margin-bottom: 1.25rem; }
+.inline-form label { flex: 1; margin: 0; }
+.plain { padding-left: 1.1rem; }
+
+@media (max-width: 44rem) {
+  .shell { grid-template-columns: 1fr; }
+  .rail { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0.75rem 1rem; border-right: none; border-bottom: 1px solid var(--line); padding: 0.75rem 1rem; }
+  .rail nav { flex-direction: row; flex-wrap: wrap; flex: 1 1 100%; order: 3; }
+  .rail-foot { flex-direction: row; gap: 0.75rem; align-items: center; margin-left: auto; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+.consent { max-width: 34rem; margin: 12vh auto 0; padding: 0 1.25rem; line-height: 1.55; }
+.consent h1 { margin-bottom: 0.75rem; }
+.content.full { max-width: none; padding: 0; }

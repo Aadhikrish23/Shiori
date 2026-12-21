@@ -57,7 +57,7 @@ const ShioriPlugin = ({ api, basePath, theme: hostTheme, children }: Props) => {
       <div id="shiori-root" ref={setRoot} className={theme}>
         {root && (
           <QueryClientProvider client={queryClient}>
-            <div data-shiori-app="" className="h-full">
+            <div data-shiori-app="" className="flex min-w-0 flex-1 flex-col">
               <ToastProvider>{children}</ToastProvider>
             </div>
           </QueryClientProvider>

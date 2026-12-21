@@ -5,34 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Hina host stand-in</title>
     <!-- Test page for e2e/pluginHosted.spec.ts. Served by the dev server only. It stands in for the Hina shell (E:\Hina\apps\shell):
-         the same global element rules (h1, p, label, input, button, a, *), the same grid, rail and `.content.full` area, and its own
+         the shell's real stylesheet (shell.css, a verbatim copy), the same grid, rail and `.content.full` area, and its own
          #root and #main, so a hosted Shiori that leaks into the page or the page that leaks into Shiori shows up. -->
-    <style>
-      :root { --bg: #e8ecf0; --surface: #fafbfc; --ink: #16202a; --muted: #5a6877; --line: #cfd7df; --accent: #2a4a9f; --accent-ink: #ffffff; --danger: #a1302a; --rail: 15rem;
-        font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 16px; line-height: 1.5; color: var(--ink); background: var(--bg); }
-      * { box-sizing: border-box; }
-      body { margin: 0; }
-      h1 { font-size: 1.75rem; line-height: 1.2; margin: 0 0 1.25rem; font-weight: 600; letter-spacing: -0.01em; }
-      h2 { font-size: 1.125rem; margin: 0 0 0.75rem; font-weight: 600; }
-      p { margin: 0 0 0.75rem; max-width: 60ch; }
-      a { color: var(--accent); }
-      :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-      label { display: block; font-weight: 500; margin-bottom: 1rem; font-size: 0.9375rem; }
-      input { display: block; width: 100%; margin-top: 0.3rem; padding: 0.55rem 0.7rem; font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
-      button { font: inherit; font-weight: 600; cursor: pointer; padding: 0.6rem 1.1rem; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); }
-      button:disabled { opacity: 0.55; cursor: progress; }
-      .shell { display: grid; grid-template-columns: var(--rail) 1fr; min-height: 100vh; }
-      .rail { display: flex; flex-direction: column; gap: 1.5rem; padding: 1.5rem 1rem; background: var(--surface); border-right: 1px solid var(--line); position: sticky; top: 0; height: 100vh; }
-      .rail nav { display: flex; flex-direction: column; gap: 0.15rem; flex: 1; }
-      .rail nav a { display: flex; align-items: center; padding: 0.5rem 0.6rem; border-radius: 6px; color: var(--ink); text-decoration: none; font-weight: 500; }
-      .content { padding: clamp(1.25rem, 4vw, 3rem); max-width: 56rem; width: 100%; }
-      .content.full { max-width: none; padding: 0; }
-      @media (max-width: 44rem) {
-        .shell { grid-template-columns: 1fr; }
-        .rail { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0.75rem 1rem; border-right: none; border-bottom: 1px solid var(--line); padding: 0.75rem 1rem; }
-        .rail nav { flex-direction: row; flex-wrap: wrap; flex: 1 1 100%; order: 3; }
-      }
-    </style>
+    <link rel="stylesheet" href="/e2e/harness/shell.css" />
   </head>
   <body>
     <div id="root"></div>
