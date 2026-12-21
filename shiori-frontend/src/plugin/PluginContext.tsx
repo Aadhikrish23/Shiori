@@ -18,6 +18,13 @@ export interface PluginEnv {
   apiBaseUrl?: string;
   /** The host's fetch (it adds the Hina auth header). Unset: the browser's own transport. */
   fetcher?: typeof fetch;
+  /**
+   * The element the hosted app lives in (#shiori-root); null until it exists. Setting it (even to null) is what says
+   * "this page is not ours": dialogs open inside it instead of <body>, the scroll lock and the inert page behind a dialog
+   * apply to the app's own wrapper and scroll container instead of <body> and #root, keys outside it are left alone, and
+   * the layout fills it instead of the viewport. Unset: the standalone app, which owns the whole page.
+   */
+  root?: HTMLElement | null;
 }
 
 export const defaultPluginEnv: PluginEnv = { basePath: "", mode: "session", connect: "redirect" };

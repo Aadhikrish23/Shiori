@@ -1,8 +1,9 @@
 import { X } from "lucide-react";
-import { useEffect, useId, useRef } from "react";
+import { useContext, useEffect, useId, useRef } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "../cn";
+import { PluginContext } from "../../../plugin/PluginContext";
 
 interface Props {
   open: boolean;
@@ -20,15 +21,33 @@ interface Props {
   hideTitle?: boolean;
 }
 
+/**
+ * What an open dialog freezes. Standalone: the page (<body> stops scrolling, #root is inert). Hosted: only the app's own
+ * part of the host's page, because <body> and #root belong to the host: the app's scroll container stops scrolling and the
+ * app's wrapper is inert (the dialog itself sits beside that wrapper, inside the app's root element).
+ */
+interface Scope {
+  scroller: HTMLElement | null;
+  inert: HTMLElement | null;
+}
+
+const scopeOf = (root: HTMLElement | null | undefined): Scope =>
+  root === undefined
+    ? { scroller: document.body, inert: document.getElementById("root") }
+    : {
+        scroller: root?.querySelector<HTMLElement>("[data-shiori-scroll]") ?? null,
+        inert: root?.querySelector<HTMLElement>(":scope > [data-shiori-app]") ?? null,
+      };
+
 // Open dialogs, bottom to top. Only the top one reacts to keys; the ones below it and the app root are inert.
 const stack: HTMLElement[] = [];
-let savedOverflow = "";
+let locked: (Scope & { savedOverflow: string }) | null = null;
 
-const pushDialog = (el: HTMLElement) => {
+const pushDialog = (el: HTMLElement, scope: Scope) => {
   if (stack.length === 0) {
-    savedOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    document.getElementById("root")?.setAttribute("inert", "");
+    locked = { ...scope, savedOverflow: scope.scroller?.style.overflow ?? "" };
+    if (scope.scroller) scope.scroller.style.overflow = "hidden";
+    scope.inert?.setAttribute("inert", "");
   } else {
     stack[stack.length - 1].inert = true;
   }
@@ -40,8 +59,9 @@ const popDialog = (el: HTMLElement) => {
   if (i === -1) return;
   stack.splice(i, 1);
   if (stack.length === 0) {
-    document.body.style.overflow = savedOverflow;
-    document.getElementById("root")?.removeAttribute("inert");
+    if (locked?.scroller) locked.scroller.style.overflow = locked.savedOverflow;
+    locked?.inert?.removeAttribute("inert");
+    locked = null;
   } else if (i === stack.length) {
     stack[stack.length - 1].inert = false;
   }
@@ -60,6 +80,8 @@ const Dialog = ({ open, onClose, title, description, children, footer, variant =
   const onCloseRef = useRef(onClose);
   const titleId = useId();
   const descId = useId();
+  // undefined: the standalone app, which owns the page. Otherwise the element the hosted app lives in (see PluginEnv.root).
+  const root = useContext(PluginContext).root;
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -72,7 +94,7 @@ const Dialog = ({ open, onClose, title, description, children, footer, variant =
     const panel = panelRef.current!;
     const items = () => Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE));
 
-    pushDialog(layer);
+    pushDialog(layer, scopeOf(root));
     (items().find((el) => el.dataset.autofocus !== undefined) ?? items()[0] ?? panel).focus();
 
     const onKey = (e: KeyboardEvent) => {
@@ -101,13 +123,15 @@ const Dialog = ({ open, onClose, title, description, children, footer, variant =
       }
     };
 
-    document.addEventListener("keydown", onKey, true);
+    // Standalone: any key on the page. Hosted: only keys that happen inside the app, so the host's own keys are never swallowed.
+    const keyScope: EventTarget = root ?? document;
+    keyScope.addEventListener("keydown", onKey as EventListener, true);
     return () => {
-      document.removeEventListener("keydown", onKey, true);
+      keyScope.removeEventListener("keydown", onKey as EventListener, true);
       popDialog(layer);
       previous?.focus?.();
     };
-  }, [open]);
+  }, [open, root]);
 
   if (!open) return null;
 
@@ -158,7 +182,7 @@ const Dialog = ({ open, onClose, title, description, children, footer, variant =
         {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3">{footer}</div>}
       </div>
     </div>,
-    document.body,
+    root ?? document.body,
   );
 };
 

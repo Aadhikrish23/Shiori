@@ -1,0 +1,88 @@
+/* ---------- motion ---------- */
+
+@keyframes shiori-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes shiori-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes shiori-slide-in {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes shiori-slide-in-right {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes shiori-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.motion-rise {
+  animation: shiori-rise 200ms var(--ease-out-soft) both;
+}
+
+.motion-fade {
+  animation: shiori-fade 160ms var(--ease-out-soft) both;
+}
+
+.motion-slide-in {
+  animation: shiori-slide-in 220ms var(--ease-out-soft) both;
+}
+
+.motion-slide-in-right {
+  animation: shiori-slide-in-right 220ms var(--ease-out-soft) both;
+}
+
+.skeleton {
+  background: var(--border);
+  border-radius: var(--radius-control);
+  animation: shiori-pulse 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .skeleton {
+    animation: none;
+    opacity: 0.7;
+  }
+}

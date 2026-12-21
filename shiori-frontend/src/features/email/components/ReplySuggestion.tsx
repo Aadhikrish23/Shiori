@@ -15,6 +15,7 @@ import { safeDraftUrl } from "../lib/draftUrl";
 import { hasPlaceholders } from "../lib/placeholders";
 import type { ReplyFailure } from "../lib/replyFailure";
 import { useAppPath } from "../../../plugin/useAppPath";
+import { useHostedRoot } from "../../../plugin/useHostedRoot";
 
 /**
  * What a failure says. Chosen by the kind of failure and the step only: the server's own message text is never shown
@@ -110,14 +111,18 @@ const ReplySuggestion = ({ email, onDirtyChange, leaveRequested = false, onDisca
 
   // A finished suggestion puts the cursor in the text, ready to edit. Only when focus is still where the person pressed
   // the button (or nowhere): someone who has already moved on to Copy, Save or the message is not pulled back.
+  // Inside a host page, focus anywhere outside the app (the host's own controls) is the host's and is never taken back.
+  const hostRoot = useHostedRoot();
   useEffect(() => {
     if (r.readyCount > lastReady.current) {
       lastReady.current = r.readyCount;
-      const active = document.activeElement;
+      const doc = hostRoot?.ownerDocument ?? document;
+      const active = doc.activeElement;
       const panel = rootRef.current?.closest('[role="dialog"]');
-      if (!active || active === document.body || active === panel || active.hasAttribute("data-reply-generate")) textRef.current?.focus();
+      const hosts = !!hostRoot && !!active && active !== doc.body && !hostRoot.contains(active);
+      if (!hosts && (!active || active === doc.body || active === panel || active.hasAttribute("data-reply-generate"))) textRef.current?.focus();
     }
-  }, [r.readyCount]);
+  }, [r.readyCount, hostRoot]);
 
   const dirtyForClose = r.dirtyForClose;
   useEffect(() => {
