@@ -1,0 +1,41 @@
+/*
+  The Hina plugin's stylesheet (built by vite.plugin.config.ts). The host page owns <html>, <body> and every element
+  outside #shiori-root, so nothing here may reach them:
+  - Tailwind's preflight (its reset) is included, but the build puts "#shiori-root" in front of every selector and turns
+    :root, html and body into #shiori-root itself. The host's own element rules (its h1, p, label, input, button) would
+    otherwise restyle Shiori's markup, and Shiori's reset would restyle the host's.
+  - The cascade layers are unwrapped by the build: a rule inside a layer always loses to an unlayered host rule,
+    whatever its specificity, and the prefix is what keeps these rules ahead of the host's.
+  - The design tokens are the same file the standalone app uses; :root becomes #shiori-root and .dark becomes
+    #shiori-root.dark.
+  - Fonts are emitted next to this file and referenced by relative URLs, so they load from wherever the host serves it.
+*/
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "@fontsource-variable/hanken-grotesk";
+@import "@fontsource-variable/source-serif-4";
+@import "../styles/tokens.css";
+@import "../styles/base.css";
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@import "../styles/motion.css";
+
+/* Class names are read from the app's own sources only (not the e2e folder, not the development gallery). */
+@source "../";
+@source not "../features/dev";
+
+/* The dark theme is the .dark class on #shiori-root, never on the host's <html>. */
+@custom-variant dark (&:where(#shiori-root.dark, #shiori-root.dark *));
+
+/*
+  The root fills the host's content area: its height is the host's, never the window's, and its width is the host's too.
+  `contain: inline-size` is the second half: a host that puts the app in a grid cell (the shell does) would otherwise
+  let the cell grow to the app's widest unbreakable content (a grid item's minimum width is its content's), and the
+  whole host page would scroll sideways on a phone.
+*/
+#shiori-root {
+  position: relative;
+  isolation: isolate;
+  height: 100%;
+  contain: inline-size;
+}

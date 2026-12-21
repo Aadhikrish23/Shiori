@@ -320,6 +320,29 @@
       ]
     }
   ],
+  "web": {
+    "entry": "web/dist/plugin.js",
+    "layout": "full",
+    "basePath": "/shiori",
+    "nav": [
+      {
+        "label": "Dashboard",
+        "path": "/dashboard"
+      },
+      {
+        "label": "Emails",
+        "path": "/emails"
+      },
+      {
+        "label": "Labels",
+        "path": "/labels"
+      },
+      {
+        "label": "Settings",
+        "path": "/settings"
+      }
+    ]
+  },
   "standalone": {
     "supported": true,
     "port": 3000
