@@ -14,6 +14,15 @@ const initialTheme = (): Theme => {
   return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 };
 
+/**
+ * Puts the theme's class (light or dark) on `target`: the page's <html> element when the app runs on its own, or the
+ * wrapper element a host hands over, so a hosted app never styles the host's page.
+ */
+export const applyTheme = (theme: Theme, target: HTMLElement = document.documentElement) => {
+  target.classList.remove("light", "dark");
+  target.classList.add(theme);
+};
+
 export const useThemeStore = create<ThemeStore>((set) => ({
   theme: initialTheme(),
 

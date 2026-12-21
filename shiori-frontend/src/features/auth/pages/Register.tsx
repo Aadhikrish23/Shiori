@@ -12,6 +12,7 @@ import OrDivider from "../components/OrDivider";
 import PasswordInput from "../components/PasswordInput";
 import { toAuthFailure } from "../authErrors";
 import { useAuth } from "../hooks/useAuth";
+import { useAppPath } from "../../../plugin/useAppPath";
 
 type Field = "email" | "password";
 
@@ -22,6 +23,7 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const Register = () => {
   const { register } = useAuth();
+  const appPath = useAppPath();
   const ids = useId();
 
   const [name, setName] = useState("");
@@ -100,7 +102,7 @@ const Register = () => {
       footer={
         <>
           Already have an account?{" "}
-          <Link to="/auth/login" className="font-medium text-accent underline underline-offset-4">
+          <Link to={appPath("/auth/login")} className="font-medium text-accent underline underline-offset-4">
             Sign in
           </Link>
         </>

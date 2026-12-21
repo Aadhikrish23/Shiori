@@ -4,12 +4,14 @@ import { useAuthStore } from "../../../store/authStore";
 import type { User } from "../../../store/authStore";
 import API from "../../../services/api";
 import { resetSession } from "../resetSession";
+import { useAppPath } from "../../../plugin/useAppPath";
 
 export const SIGN_OUT_FAILED = "Could not sign out. Check your connection and try again.";
 
 export const useAuth = () => {
   const { user, loading, setUser, setLoading } = useAuthStore();
   const navigate = useNavigate();
+  const appPath = useAppPath();
 
   const fetchUser = async () => {
     try {
@@ -65,7 +67,7 @@ export const useAuth = () => {
     }
     useAuthStore.setState({ signedOutOnPurpose: true });
     resetSession();
-    navigate("/auth/login", { replace: true });
+    navigate(appPath("/auth/login"), { replace: true });
   };
 
   return {

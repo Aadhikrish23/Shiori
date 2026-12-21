@@ -14,6 +14,7 @@ import { MAX_DRAFT_CHARS, countChars, useReplySuggestion } from "../hooks/useRep
 import { safeDraftUrl } from "../lib/draftUrl";
 import { hasPlaceholders } from "../lib/placeholders";
 import type { ReplyFailure } from "../lib/replyFailure";
+import { useAppPath } from "../../../plugin/useAppPath";
 
 /**
  * What a failure says. Chosen by the kind of failure and the step only: the server's own message text is never shown
@@ -55,6 +56,7 @@ const FailureNotice = ({
   onRetry: () => void;
   onDismiss: () => void;
 }) => {
+  const appPath = useAppPath();
   const t = failureText(failure, address);
   return (
     <Notice
@@ -64,7 +66,7 @@ const FailureNotice = ({
       action={
         <div className="flex flex-wrap items-center gap-2">
           {t.reconnect && (
-            <LinkButton to="/settings" size="sm" variant="secondary">
+            <LinkButton to={appPath("/settings")} size="sm" variant="secondary">
               Reconnect in Settings
             </LinkButton>
           )}

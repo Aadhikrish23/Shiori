@@ -16,6 +16,7 @@ import type { ActionFailure, MessageAction } from "../hooks/useMessageActions";
 import { buildSrcDoc, hasRemoteImages, looksLikeHtml } from "../lib/messageHtml";
 import ActionNotice from "./ActionNotice";
 import ReplySuggestion from "./ReplySuggestion";
+import { useAppPath } from "../../../plugin/useAppPath";
 
 const ACTION_LABEL: Record<EmailAction, string> = {
   needs_action: "Needs action",
@@ -51,6 +52,7 @@ const frameHeight = (html: string) => {
 };
 
 const Body = ({ email }: { email: EmailListItem }) => {
+  const appPath = useAppPath();
   const detail = useEmailDetail(email.connectionId, email.externalId);
   const [showImages, setShowImages] = useState(false);
 
@@ -84,7 +86,7 @@ const Body = ({ email }: { email: EmailListItem }) => {
             urgent
             title={`${email.connection.address} needs to be reconnected`}
             action={
-              <LinkButton to="/settings" size="sm" variant="secondary">
+              <LinkButton to={appPath("/settings")} size="sm" variant="secondary">
                 Reconnect in Settings
               </LinkButton>
             }

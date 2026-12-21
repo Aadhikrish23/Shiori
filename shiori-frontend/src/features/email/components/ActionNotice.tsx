@@ -2,6 +2,7 @@ import DismissButton from "../../../shared/ui/components/DismissButton";
 import LinkButton from "../../../shared/ui/components/LinkButton";
 import Notice from "../../../shared/ui/components/Notice";
 import type { ActionFailure, MessageAction } from "../hooks/useMessageActions";
+import { useAppPath } from "../../../plugin/useAppPath";
 
 const VERB: Record<MessageAction, string> = {
   star: "star",
@@ -21,6 +22,7 @@ interface Props {
  * The 409 case (the mailbox's Google sign-in is gone) offers the way to Settings.
  */
 const ActionNotice = ({ failure, onDismiss, className }: Props) => {
+  const appPath = useAppPath();
   const dismiss = onDismiss && <DismissButton onClick={onDismiss} />;
 
   if (failure.kind === "reconnect") {
@@ -32,7 +34,7 @@ const ActionNotice = ({ failure, onDismiss, className }: Props) => {
         title={`${failure.address} needs to be reconnected`}
         action={
           <div className="flex flex-wrap justify-end gap-1">
-            <LinkButton to="/settings" size="sm" variant="secondary">
+            <LinkButton to={appPath("/settings")} size="sm" variant="secondary">
               Reconnect in Settings
             </LinkButton>
             {dismiss}

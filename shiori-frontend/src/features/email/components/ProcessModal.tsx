@@ -19,6 +19,7 @@ import { apiMessage, apiStatus } from "../../connections/apiError";
 import { jobKeys } from "../queryKeys";
 import JobAnnouncer from "./JobAnnouncer";
 import JobProgress from "./JobProgress";
+import { useAppPath } from "../../../plugin/useAppPath";
 
 type Mode = "new" | "range" | "bulk";
 
@@ -72,6 +73,7 @@ const row = "flex min-h-11 cursor-pointer items-center gap-3 rounded-control px-
  * after the window is closed. Mailboxes that need a reconnect, or are already running, cannot be picked and say why.
  */
 const ProcessModal = ({ open, onClose, connections, colors }: Props) => {
+  const appPath = useAppPath();
   const queryClient = useQueryClient();
   const accountId = useAuthStore((s) => s.user?.id);
   const jobs = useEmailStore((s) => s.jobs);
@@ -203,7 +205,7 @@ const ProcessModal = ({ open, onClose, connections, colors }: Props) => {
             tone="warn"
             title={`${started.skipped.length} ${started.skipped.length === 1 ? "mailbox" : "mailboxes"} skipped: needs reconnect`}
             action={
-              <LinkButton to="/settings" size="sm" variant="secondary">
+              <LinkButton to={appPath("/settings")} size="sm" variant="secondary">
                 Reconnect in Settings
               </LinkButton>
             }
@@ -226,7 +228,7 @@ const ProcessModal = ({ open, onClose, connections, colors }: Props) => {
             tone="danger"
             title="None of the chosen mailboxes could be processed"
             action={
-              <LinkButton to="/settings" size="sm" variant="secondary">
+              <LinkButton to={appPath("/settings")} size="sm" variant="secondary">
                 Reconnect in Settings
               </LinkButton>
             }
@@ -258,7 +260,7 @@ const ProcessModal = ({ open, onClose, connections, colors }: Props) => {
                 : "No mailbox can be processed until one is reconnected."}
             </p>
             {!connections.some((c) => c.status === "active") && (
-              <LinkButton to="/settings" size="sm" variant="secondary">
+              <LinkButton to={appPath("/settings")} size="sm" variant="secondary">
                 Open Settings
               </LinkButton>
             )}
@@ -313,7 +315,7 @@ const ProcessModal = ({ open, onClose, connections, colors }: Props) => {
                       />
                     </label>
                     {needsReconnect && (
-                      <LinkButton to="/settings" size="sm" variant="ghost" className="text-accent">
+                      <LinkButton to={appPath("/settings")} size="sm" variant="ghost" className="text-accent">
                         Reconnect in Settings
                       </LinkButton>
                     )}
