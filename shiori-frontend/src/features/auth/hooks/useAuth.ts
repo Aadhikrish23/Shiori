@@ -36,6 +36,14 @@ export const useAuth = () => {
     return res.data.user;
   };
 
+  /** Creates the account the person asked for after "Continue with Hina" found none. */
+  const createWithHina = async () => {
+    const res = await API.post<{ user: User }>("/auth/hina/create");
+    resetSession();
+    useAuthStore.setState({ signedOutOnPurpose: false });
+    setUser(res.data.user);
+  };
+
   /**
    * Starts a sign up. The server answers the same way whether or not the address is already registered, and mails
    * the confirmation link. Calling it again for the same email and password is how a link is sent again.
@@ -75,6 +83,7 @@ export const useAuth = () => {
     loading,
     fetchUser,
     login,
+    createWithHina,
     register,
     logout,
   };

@@ -46,6 +46,7 @@ enum EmailAction {
 enum LoginKind {
   password
   google
+  hina
 }
 
 enum Provider {

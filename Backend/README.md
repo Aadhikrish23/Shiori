@@ -91,6 +91,23 @@ Two steps, two routes (both under `/api/email/:connectionId/:id/`, both need a s
 - The reply-draft save queue and the rate limiters live in the memory of one process; a second instance does not share them (see Reply suggestions).
 - The AI service has no authentication and must stay on localhost.
 
+## Sign in with Hina (optional, standalone only)
+
+Off unless all three are set (a partial set stops the server at startup, naming the missing keys):
+
+| Variable | Value |
+|---|---|
+| `HINA_URL` | Hina's public address, e.g. `http://localhost:4000` (https, or http on loopback) |
+| `HINA_CLIENT_ID` | `shiori-web` |
+| `HINA_REDIRECT_URI` | `http://localhost:3000/api/auth/hina/callback` (https, or http on loopback) |
+
+The Hina owner registers that client id and the exact redirect URI in `HINA_OAUTH_CLIENTS`. Run `npx prisma migrate deploy` once.
+
+- A person is matched by Hina user id only, never by email. A Hina user Shiori does not know gets no account until they choose "Create a new account". An existing account is attached from Settings, "Link Hina account", and can be unlinked there while it has another way to sign in.
+- Hina's tokens are used once to learn who the person is, then revoked and dropped. The Shiori session works as for any other sign-in.
+- `src/standalone/hinaAuth.ts` is a copy of Hina's `packages/standalone-auth`; compare again when Hina changes it. It needs `jose` 6, which needs Node 22.12 or newer.
+- Tested against a fake that follows contract section 7 (`src/__tests__/helpers/fakeHina.ts`), **not against a real Hina**.
+
 ## Hina module
 Shiori mounts into Hina as a module and still runs on its own from the same code. The full report (kit output, departures, schema changes, what is not verified, questions for Hina) is [../Docs/hina-conformance.md](../Docs/hina-conformance.md).
 - `hina.module.json`: the manifest (id `shiori`, schema `shiori`, six tools, seven config keys, the `web` plugin). `hina.conformance.json`: the fixture the kit uses.

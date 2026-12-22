@@ -88,6 +88,7 @@ export async function startStandalone(options: StandaloneOptions = {}): Promise<
       router: module.router as unknown as Router,
       sessionSecret: e.sessionSecret,
       trustProxy: e.trustProxy,
+      hina: e.hina,
     });
     const server = http.createServer(app);
     const io = await startSocketRelay(server, sessionMiddleware, bus);

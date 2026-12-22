@@ -112,6 +112,10 @@ export interface MockState {
    * `address_mismatch`, ...) makes the callback redirect to `/settings?error=<code>` as the backend does.
    */
   connectError: string | null;
+  /** Whether GET /auth/providers offers "Sign in with Hina". */
+  hinaSignIn: boolean;
+  /** Whether the signed-in account has Hina linked. */
+  hinaLinked: boolean;
   /**
    * Extra query for the page the stand-in Google sends the browser back to in the link flow (Hina): the harness host page,
    * e.g. "&bundle=1" to run the built plugin there.
@@ -162,6 +166,8 @@ export const emptyState = (): MockState => ({
   bodies: [],
   forced: {},
   connectError: null,
+  hinaSignIn: false,
+  hinaLinked: false,
   hostQuery: "",
   reply: { text: "Thanks for the note. [your answer]\n\nBest regards,", delayMs: 0, canDraft: true },
   drafts: [],
@@ -556,6 +562,53 @@ const routes: Array<[string, RegExp, Handler]> = [
       // Stand-in for the Google round trip: sign the first account in and land on the dashboard.
       state.sessionAccountId = state.accounts[0]?.id ?? null;
       return route.fulfill({ status: 302, headers: { location: `${origin(route)}/dashboard` } });
+    },
+  ],
+  [
+    "GET",
+    /^\/auth\/providers$/,
+    ({ route, state }) => json(route, 200, { password: true, google: true, hina: state.hinaSignIn }),
+  ],
+  [
+    "GET",
+    /^\/auth\/hina$/,
+    ({ route, state }) => {
+      // Stand-in for the Hina round trip.
+      state.sessionAccountId ??= state.accounts[0]?.id ?? null;
+      return route.fulfill({ status: 302, headers: { location: `${origin(route)}/dashboard` } });
+    },
+  ],
+  [
+    "GET",
+    /^\/auth\/hina\/link$/,
+    requireSession(({ route, state }) => json(route, 200, { linked: state.hinaLinked, canUnlink: state.hinaLinked })),
+  ],
+  [
+    "POST",
+    /^\/auth\/hina\/link$/,
+    requireSession(({ route, state }) => {
+      state.hinaLinked = true;
+      return json(route, 200, { url: `${origin(route)}/settings?hina=linked` });
+    }),
+  ],
+  [
+    "DELETE",
+    /^\/auth\/hina\/link$/,
+    requireSession(({ route, state }) => {
+      state.hinaLinked = false;
+      return route.fulfill({
+        status: 204,
+        headers: { "access-control-allow-origin": origin(route), "access-control-allow-credentials": "true" },
+      });
+    }),
+  ],
+  [
+    "POST",
+    /^\/auth\/hina\/create$/,
+    ({ route, state }) => {
+      const a = state.accounts[0];
+      state.sessionAccountId = a.id;
+      return json(route, 200, { user: { id: a.id, email: a.email, displayName: a.displayName, plan: a.plan } });
     },
   ],
   // ---- connections ----

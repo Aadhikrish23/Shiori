@@ -303,6 +303,48 @@ test.describe("sign in", () => {
     expect(state.calls).toContain("GET /auth/google");
   });
 
+  test("there is no Hina button unless the server offers it", async ({ page }) => {
+    const { state } = await mockApi(page, signedOut());
+    await page.goto("/auth/login");
+    await expect.poll(() => state.calls).toContain("GET /auth/providers");
+    await expect(page.getByRole("button", { name: "Continue with Hina" })).toHaveCount(0);
+  });
+
+  test("Continue with Hina goes to /api/auth/hina", async ({ page }) => {
+    const { state } = await mockApi(page, signedOut({ hinaSignIn: true }));
+    await page.goto("/auth/login");
+    await page.getByRole("button", { name: "Continue with Hina" }).click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    expect(state.calls).toContain("GET /auth/hina");
+  });
+
+  test("?error=hina explains Hina sign in did not finish", async ({ page }) => {
+    await mockApi(page, signedOut({ hinaSignIn: true }));
+    await page.goto("/auth/login?error=hina");
+    await expect(page.getByRole("alert").filter({ hasText: /Hina sign in did not finish/ })).toBeVisible();
+  });
+
+  test("Settings links a Hina account, says so once, and reports a refusal", async ({ page }) => {
+    await mockApi(page, seededState({ hinaSignIn: true }));
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "Link Hina account" }).click();
+    await expect(page.getByRole("status").filter({ hasText: /Hina is linked/ })).toBeVisible();
+    await expect(page).toHaveURL(/\/settings$/);
+    await page.getByRole("button", { name: "Unlink Hina" }).click();
+    await expect(page.getByRole("button", { name: "Link Hina account" })).toBeVisible();
+    await page.goto("/settings?hina=taken");
+    await expect(page.getByRole("alert").filter({ hasText: /already linked to another/ })).toBeVisible();
+  });
+
+  test("an unknown Hina user is asked before an account is created", async ({ page }) => {
+    const { state } = await mockApi(page, signedOut({ hinaSignIn: true }));
+    await page.goto("/auth/login?hina=new");
+    expect(state.calls).not.toContain("POST /auth/hina/create");
+    await page.getByRole("button", { name: "Create a new account" }).click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    expect(state.calls).toContain("POST /auth/hina/create");
+  });
+
   test("the password can be shown and hidden with a real button", async ({ page }) => {
     await mockApi(page, signedOut());
     await page.goto("/auth/login");

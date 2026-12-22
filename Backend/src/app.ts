@@ -11,6 +11,7 @@ import { createShioriRouter } from "./module/router";
 import { makeRequireAuth, requireAuth } from "./middlewares/auth.middleware";
 import { requireSameOrigin } from "./middlewares/originCheck";
 import type { AuthRequest } from "./types/express";
+import type { HinaSignInConfig } from "./standalone/env";
 
 export type CreateAppOptions = {
   // Mount the tag router.
@@ -19,7 +20,9 @@ export type CreateAppOptions = {
   // limiters of this app). The standalone guards and /api/auth routes stay in front of it: the session guards on
   // /api/connections, /api/me, /api/email, /api/labels, /api/schedule and /api/tags still apply to an injected router.
   router?: Router;
-  // Per-IP limit on /auth/login and /auth/register. `false` disables it.
+  // "Sign in with Hina". Omitted: its routes are not mounted.
+  hina?: HinaSignInConfig;
+  // Per-IP limit on /auth/login, /auth/register and the Hina callback. `false` disables it.
   rateLimit?: boolean | { limit: number; windowMs: number };
   sessionSecret?: string;
   // Reverse proxies in front of the app (hops). Defaults to TRUST_PROXY; unset means none.
@@ -72,11 +75,18 @@ export const createApp = (options: CreateAppOptions = {}) => {
   const makeLimiter = (skipSuccessfulRequests: boolean) =>
     rateLimit({
       skipSuccessfulRequests,
+      // A browser flow fails with a redirect, so the status alone does not say whether it succeeded.
+      requestWasSuccessful: (_req, res) => res.statusCode < 400 && !res.locals.authFailed,
       windowMs: typeof rateLimitOption === "object" ? rateLimitOption.windowMs : 15 * 60 * 1000,
       limit: typeof rateLimitOption === "object" ? rateLimitOption.limit : 10,
       standardHeaders: "draft-7",
       legacyHeaders: false,
       message: { message: "Too many attempts. Try again in a few minutes." },
+      // A browser navigation (the Hina callback) names a page to go to instead of a JSON body.
+      handler: (_req, res, _next, options) => {
+        if (res.locals.limitedRedirect) return void res.redirect(res.locals.limitedRedirect);
+        res.status(options.statusCode).send(options.message);
+      },
     });
   const limiters = rateLimitOption ? { login: makeLimiter(true), register: makeLimiter(false) } : undefined;
 
@@ -98,7 +108,7 @@ export const createApp = (options: CreateAppOptions = {}) => {
     draftLimiter: replyLimiter(options.draftRateLimit, { limit: 60, windowMs: 10 * 60 * 1000 }),
   };
 
-  app.use("/api/auth", createAuthRoutes({ limiters }));
+  app.use("/api/auth", createAuthRoutes({ limiters, hina: options.hina }));
 
   // Standalone identity is the browser session: each prefix sits behind requireAuth here, so the shared router needs no
   // guard of its own (a pass-through) and the 401 bodies stay exactly as they were.

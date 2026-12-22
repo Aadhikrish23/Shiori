@@ -270,7 +270,7 @@ Nothing below was run; each is a risk until someone does. The Hina shell and hos
 ## 7. NOT built
 
 By the guide's own wording these are for later. Also not built:
-- **Stage D, "Sign in with Hina" in standalone.** Not started. It will be off unless `HINA_URL`, `HINA_CLIENT_ID` and `HINA_REDIRECT_URI` are all set. It needs the owner to register the client with the Hina host first.
+- Not an item of "later": **Stage D, "Sign in with Hina" in standalone, is built** (off unless `HINA_URL`, `HINA_CLIENT_ID` and `HINA_REDIRECT_URI` are all set; see `Backend/README.md`). Tested against a fake only; it needs the owner to register the client with the Hina host before it works for real.
 - **Phase 2:** Microsoft mail and the chat platforms are parked, not built.
 - **Launcher integration** (`packages/local-launch`): Shiori has no code for it. Module code never asks whether it runs inside Hina.
 - **The `.hinapkg` package.** Notes for later: `googleapis` is large; `bullmq`, `socket.io`, `node-cron` and `ioredis` must stay out of the package's production dependencies, except `bullmq` for `UnrecoverableError`, or that one error becomes a local class.
