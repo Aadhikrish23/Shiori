@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
+import axios from "axios";
 import { useSearchParams } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import API from "../../../services/api";
+import { useAuthStore } from "../../../store/authStore";
+import { resetSession } from "../../auth/resetSession";
 import Button from "../../../shared/ui/components/Button";
 import Notice from "../../../shared/ui/components/Notice";
 import Panel from "../../../shared/ui/components/Panel";
@@ -18,6 +23,31 @@ const HinaLinkPanel = () => {
   const [params, setParams] = useSearchParams();
   const [outcome] = useState(() => params.get("hina"));
   const [opening, setOpening] = useState(false);
+  const accountId = useAuthStore((s) => s.user?.id);
+  const queryClient = useQueryClient();
+  const queryKey = ["auth", "hina-link", accountId];
+  const status = useQuery({
+    queryKey,
+    queryFn: async () => (await API.get<{ linked: boolean; canUnlink: boolean }>("/auth/hina/link")).data,
+    enabled: offered && !!accountId,
+  });
+  // A 401 from an /auth/ call is not handled globally: here it means the session is gone.
+  const onAuthError = (err: unknown) => {
+    if (axios.isAxiosError(err) && err.response?.status === 401) resetSession();
+  };
+  const link = useMutation({
+    mutationFn: async () => (await API.post<{ url: string }>("/auth/hina/link")).data.url,
+    onSuccess: (url) => {
+      setOpening(true);
+      window.location.href = url;
+    },
+    onError: onAuthError,
+  });
+  const unlink = useMutation({
+    mutationFn: () => API.delete("/auth/hina/link"),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey }),
+    onError: onAuthError,
+  });
 
   // The outcome is shown once: a reload or a copied address does not repeat it.
   useEffect(() => {
@@ -45,16 +75,24 @@ const HinaLinkPanel = () => {
           {result.text}
         </Notice>
       )}
-      <Button
-        variant="secondary"
-        loading={opening}
-        onClick={() => {
-          setOpening(true);
-          window.location.href = `${import.meta.env.VITE_API_BASE_URL}/auth/hina?link=1`;
-        }}
-      >
-        {opening ? "Opening Hina" : "Link Hina account"}
-      </Button>
+      {(link.isError || unlink.isError) && (
+        <Notice tone="danger" className="mb-4">
+          Shiori could not change the link. Try again.
+        </Notice>
+      )}
+      {status.data?.linked ? (
+        status.data.canUnlink ? (
+          <Button variant="secondary" loading={unlink.isPending} onClick={() => unlink.mutate()}>
+            Unlink Hina
+          </Button>
+        ) : (
+          <p className="text-base text-muted">Hina is linked. It is the only way to sign in to this account, so it cannot be removed.</p>
+        )
+      ) : (
+        <Button variant="secondary" loading={opening || link.isPending} disabled={status.isPending} onClick={() => link.mutate()}>
+          {opening || link.isPending ? "Opening Hina" : "Link Hina account"}
+        </Button>
+      )}
     </Panel>
   );
 };

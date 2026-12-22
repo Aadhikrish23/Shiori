@@ -50,6 +50,8 @@ test("hina config: shapes are checked without echoing a value", () => {
     );
   bad({ HINA_URL: "not a url" }, "HINA_URL");
   bad({ HINA_URL: "ftp://h.test" }, "HINA_URL");
+  bad({ HINA_URL: "http://public-host.test" }, "HINA_URL"); // http only on loopback
+  assert.ok(readEnv({ ...base, ...ok, HINA_URL: "http://localhost:4000" }).hina);
   bad({ HINA_REDIRECT_URI: "nonsense" }, "HINA_REDIRECT_URI");
   bad({ HINA_REDIRECT_URI: "http://public-host.test/cb" }, "HINA_REDIRECT_URI"); // http only on loopback
   assert.ok(readEnv({ ...base, ...ok, HINA_REDIRECT_URI: "http://127.0.0.1:3000/cb" }).hina);
@@ -94,7 +96,6 @@ test("login kind: 'hina' can be stored and the migration applied twice is a no-o
     .sort();
   const mine = names.find((n) => n.endsWith("_login_kind_hina"));
   assert.ok(mine, "the migration folder exists");
-  assert.equal(mine, names[names.length - 1], "it is the newest migration");
   const sql = fs.readFileSync(path.join(migrationsDir, mine, "migration.sql"), "utf8");
   const code = sql.replace(/--.*$/gm, "");
   assert.ok(!/^\s*(begin|commit)\s*;/im.test(code), "no transaction control");
@@ -107,7 +108,7 @@ test("login kind: 'hina' can be stored and the migration applied twice is a no-o
     await c.connect();
     try {
       await c.query(`set search_path to "${scratch}"`);
-      for (const name of names) await c.query(fs.readFileSync(path.join(migrationsDir, name, "migration.sql"), "utf8"));
+      for (const name of names.filter((n) => n <= mine)) await c.query(fs.readFileSync(path.join(migrationsDir, name, "migration.sql"), "utf8"));
       await c.query(sql); // second application
       await c.query(sql); // and a third
 

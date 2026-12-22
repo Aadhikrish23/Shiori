@@ -34,6 +34,7 @@ export async function startFakeHina(redirectUri = "http://localhost:3000/api/aut
     /** Changes the next access tokens' claims (to prove they are checked). */
     mint: {} as Partial<MintOptions>,
     failRevoke: false,
+    failJwks: false,
     codeTtlMs: 60_000,
     tokenRequests: 0,
   };
@@ -93,7 +94,7 @@ export async function startFakeHina(redirectUri = "http://localhost:3000/api/aut
     res.status(state.failRevoke ? 500 : 200).end();
   });
 
-  app.get("/hina/.well-known/jwks.json", (_req, res) => void res.json({ keys: [jwk] }));
+  app.get("/hina/.well-known/jwks.json", (_req, res) => void (state.failJwks ? res.status(500).end() : res.json({ keys: [jwk] })));
 
   const server = app.listen(0);
   await once(server, "listening");

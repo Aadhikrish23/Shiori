@@ -82,6 +82,11 @@ export const createApp = (options: CreateAppOptions = {}) => {
       standardHeaders: "draft-7",
       legacyHeaders: false,
       message: { message: "Too many attempts. Try again in a few minutes." },
+      // A browser navigation (the Hina callback) names a page to go to instead of a JSON body.
+      handler: (_req, res, _next, options) => {
+        if (res.locals.limitedRedirect) return void res.redirect(res.locals.limitedRedirect);
+        res.status(options.statusCode).send(options.message);
+      },
     });
   const limiters = rateLimitOption ? { login: makeLimiter(true), register: makeLimiter(false) } : undefined;
 

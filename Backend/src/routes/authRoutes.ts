@@ -34,9 +34,22 @@ export const createAuthRoutes = ({ limiters, hina }: AuthRouteOptions = {}) => {
   // Which ways to sign in this server offers (the sign-in page asks before showing the Hina button).
   router.get("/providers", (_req, res) => void res.json({ password: true, google: true, hina: !!hina }));
   if (hina) {
-    const { start, callback } = createHinaAuthController(hina);
+    const { start, startLink, linkStatus, unlink, create, callback, limitedUrl } = createHinaAuthController(hina);
+    const signedIn = makeRequireAuth();
     router.get("/hina", start);
-    router.get("/hina/callback", limiters?.login ?? pass, callback);
+    router.get(
+      "/hina/callback",
+      (req, res, next) => {
+        res.locals.limitedRedirect = limitedUrl(req);
+        next();
+      },
+      limiters?.login ?? pass,
+      callback,
+    );
+    router.get("/hina/link", signedIn, linkStatus);
+    router.post("/hina/link", signedIn, startLink);
+    router.delete("/hina/link", signedIn, unlink);
+    router.post("/hina/create", create);
   }
 
   return router;

@@ -21,6 +21,8 @@ declare module "express-session" {
     googleState?: string;
     // A "Sign in with Hina" that is on its way to Hina and back.
     hina?: { state: string; verifier: string; startedAt: number; linkAccountId?: string };
+    // A Hina user with no Shiori account yet, waiting for the person to choose to create one.
+    hinaNew?: { userId: string; startedAt: number };
     // Set by the standalone connect flow (controllers/standaloneConnectController.ts); the module itself never reads a session.
     connectState?: ConnectState;
   }

@@ -67,6 +67,10 @@ export function readHinaConfig(env: NodeJS.ProcessEnv): HinaSignInConfig | undef
   }
   const url = parseHttpUrl(value("HINA_URL")!);
   if (!url) throw new Error("HINA_URL must be an http(s) URL");
+  // Codes, tokens and the keys that verify them travel to and from this address.
+  if (url.protocol === "http:" && !isLoopback(url.hostname)) {
+    throw new Error("HINA_URL must be https (http only on localhost, 127.0.0.1 or [::1])");
+  }
   const redirect = parseHttpUrl(value("HINA_REDIRECT_URI")!);
   if (!redirect) throw new Error("HINA_REDIRECT_URI must be an http(s) URL");
   if (redirect.protocol === "http:" && !isLoopback(redirect.hostname)) {

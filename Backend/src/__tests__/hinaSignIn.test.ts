@@ -53,6 +53,7 @@ const startApp = async (opts: Parameters<typeof createApp>[0] = {}) => {
 
   class Client {
     cookie = "";
+    base = base;
     async get(path: string) {
       const res = await fetch(base + path, { redirect: "manual", headers: this.cookie ? { cookie: this.cookie } : {} });
       for (const sc of res.headers.getSetCookie()) this.cookie = sc.split(";")[0];
@@ -67,8 +68,8 @@ const startApp = async (opts: Parameters<typeof createApp>[0] = {}) => {
     }
 
     /** start -> Hina -> the callback URL Hina sends the browser back to (not yet requested). */
-    async toHina(query = "") {
-      const start = await this.get(`/api/auth/hina${query}`);
+    async toHina() {
+      const start = await this.get("/api/auth/hina");
       assert.equal(start.status, 302);
       const authorize = await fetch(start.location, { redirect: "manual" });
       assert.equal(authorize.status, 302, "Hina accepts the request");
@@ -76,8 +77,31 @@ const startApp = async (opts: Parameters<typeof createApp>[0] = {}) => {
       return { authorizeUrl: new URL(start.location), callback: back.pathname + back.search };
     }
 
-    async signIn(query = "") {
-      return this.get((await this.toHina(query)).callback);
+    async send(method: "POST" | "DELETE", path: string) {
+      const res = await fetch(base + path, { method, headers: this.cookie ? { cookie: this.cookie } : {} });
+      for (const sc of res.headers.getSetCookie()) this.cookie = sc.split(";")[0];
+      const json: any = await res.json().catch(() => null);
+      return { status: res.status, json };
+    }
+
+    /** POST the link start -> Hina -> the callback URL (not yet requested). */
+    async linkToHina() {
+      const start = await this.send("POST", "/api/auth/hina/link");
+      assert.equal(start.status, 200);
+      const back = new URL((await fetch(start.json.url, { redirect: "manual" })).headers.get("location")!);
+      return back.pathname + back.search;
+    }
+
+    async link() {
+      return this.get(await this.linkToHina());
+    }
+
+    /** Signs in with Hina, creating the account when Shiori does not know the person yet. */
+    async signIn() {
+      const res = await this.get((await this.toHina()).callback);
+      if (res.location !== `${config.frontendUrl}/auth/login?hina=new`) return res;
+      assert.equal((await this.send("POST", "/api/auth/hina/create")).status, 200);
+      return { ...res, location: `${config.frontendUrl}/dashboard` };
     }
   }
   return { client: () => new Client() };
@@ -89,7 +113,7 @@ const settings = (q: string) => `${config.frontendUrl}/settings?hina=${q}`;
 
 const identityOf = (sub: string) => identityRepo.findByKindSubject("hina", sub);
 
-/** A signed-in account made the old way (no password flow needed: a verified password identity and a login). */
+/** A signed-in account that also has a verified Google identity, so Hina is not its only way in. */
 const passwordUser = async (app: Awaited<ReturnType<typeof startApp>>) => {
   // Signs in through Hina as a throwaway person, so the session belongs to a fresh account.
   const client = app.client();
@@ -98,7 +122,10 @@ const passwordUser = async (app: Awaited<ReturnType<typeof startApp>>) => {
   hina.state.sub = sub;
   await client.signIn();
   hina.state.sub = before;
-  return { client, accountId: (await identityOf(sub))!.accountId };
+  const accountId = (await identityOf(sub))!.accountId;
+  await identityRepo.createGoogle(accountId, `${run}-g-${randomUUID()}`, `${run}-owner@test.local`);
+  await identityRepo.removeHina(accountId);
+  return { client, accountId };
 };
 
 test("hina: routes are not mounted and /api/auth/providers says hina false when unconfigured", async () => {
@@ -139,7 +166,7 @@ test("hina callback: wrong, missing, reused or expired state goes to ?error=hina
   await refused(missing.callback.replace(/&state=[^&]+/, ""));
 
   const reused = await client.toHina();
-  assert.equal((await client.get(reused.callback)).location, dashboard());
+  assert.equal((await client.get(reused.callback)).location, `${config.frontendUrl}/auth/login?hina=new`);
   await refused(reused.callback);
 
   const stale = await app.client().toHina();
@@ -184,12 +211,12 @@ test("hina callback: an existing Shiori account with the same email is NOT merge
 test("hina link: the signed-in account gets the identity; the same Hina user on a second account is refused", async () => {
   const app = await startApp();
   const a = await passwordUser(app);
-  assert.equal((await a.client.signIn("?link=1")).location, settings("linked"));
+  assert.equal((await a.client.link()).location, settings("linked"));
   assert.equal((await identityOf(hina.state.sub))!.accountId, a.accountId);
-  assert.equal((await a.client.signIn("?link=1")).location, settings("linked"), "linking again is harmless");
+  assert.equal((await a.client.link()).location, settings("linked"), "linking again is harmless");
 
   const b = await passwordUser(app);
-  assert.equal((await b.client.signIn("?link=1")).location, settings("taken"));
+  assert.equal((await b.client.link()).location, settings("taken"));
   assert.equal((await identityOf(hina.state.sub))!.accountId, a.accountId);
   assert.equal((await b.client.get("/api/auth/me")).json.user.id, b.accountId, "still signed in as itself");
 });
@@ -197,17 +224,63 @@ test("hina link: the signed-in account gets the identity; the same Hina user on 
 test("hina link: a session that changed between start and callback links nothing", async () => {
   const app = await startApp();
   const a = await passwordUser(app);
-  const { callback } = await a.client.toHina("?link=1");
+  const callback = await a.client.linkToHina();
   // The same browser signs out before Hina sends it back.
   a.client.cookie = "";
   assert.equal((await a.client.get(callback)).location, loginError());
   assert.equal(await identityOf(hina.state.sub), null);
 });
 
-test("hina link: link=1 without a session is a plain sign-in", async () => {
+test("hina link: starting it needs a session, so an expired one creates no account", async () => {
   const client = (await startApp()).client();
-  assert.equal((await client.signIn("?link=1")).location, dashboard());
-  assert.ok(await identityOf(hina.state.sub));
+  assert.equal((await client.send("POST", "/api/auth/hina/link")).status, 401);
+  assert.equal(await identityOf(hina.state.sub), null);
+});
+
+test("hina link: another site cannot start it", async () => {
+  const app = await startApp();
+  const a = await passwordUser(app);
+  const res = await fetch(a.client.base + "/api/auth/hina/link", { method: "POST", headers: { cookie: a.client.cookie, origin: "https://evil.test" } });
+  assert.equal(res.status, 403);
+});
+
+test("hina callback: an unknown Hina user gets no account until they ask for one", async () => {
+  const client = (await startApp()).client();
+  assert.equal((await client.get((await client.toHina()).callback)).location, `${config.frontendUrl}/auth/login?hina=new`);
+  assert.equal(await identityOf(hina.state.sub), null);
+  assert.equal((await client.get("/api/auth/me")).status, 401);
+  assert.equal((await client.send("POST", "/api/auth/hina/create")).status, 200);
+  assert.equal((await client.get("/api/auth/me")).json.user.id, (await identityOf(hina.state.sub))!.accountId);
+  assert.equal((await client.send("POST", "/api/auth/hina/create")).status, 400, "once only");
+});
+
+test("hina unlink: removes the link, but never the only way to sign in", async () => {
+  const app = await startApp();
+  const only = app.client();
+  await only.signIn();
+  assert.deepEqual((await only.get("/api/auth/hina/link")).json, { linked: true, canUnlink: false });
+  assert.equal((await only.send("DELETE", "/api/auth/hina/link")).status, 409);
+
+  hina.state.sub = `${run}-${randomUUID()}`;
+  const a = await passwordUser(app);
+  await a.client.link();
+  assert.deepEqual((await a.client.get("/api/auth/hina/link")).json, { linked: true, canUnlink: true });
+  assert.equal((await a.client.send("DELETE", "/api/auth/hina/link")).status, 204);
+  assert.equal(await identityOf(hina.state.sub), null);
+});
+
+test("hina callback: a key endpoint outage is logged as one, not as a refused token", async () => {
+  const logged: string[] = [];
+  const spy = mock.method(console, "error", (...args: unknown[]) => void logged.push(JSON.stringify(args)));
+  hina.state.failJwks = true;
+  try {
+    const client = (await startApp()).client();
+    assert.equal((await client.get((await client.toHina()).callback)).location, loginError());
+    assert.match(logged.join(), /HinaKeysUnavailable/);
+  } finally {
+    hina.state.failJwks = false;
+    spy.mock.restore();
+  }
 });
 
 test("hina callback: access and refresh tokens are stored nowhere and not logged", async () => {
@@ -261,8 +334,8 @@ test("hina callback: failures count against the login rate limit, successes do n
   const app = await startApp({ rateLimit: { limit: 2, windowMs: 60_000 } });
   const client = app.client();
   for (let i = 0; i < 3; i++) assert.equal((await client.signIn()).status, 302, "successes are free");
-  for (let i = 0; i < 2; i++) assert.equal((await client.get("/api/auth/hina/callback?code=a&state=b")).status, 302);
-  assert.equal((await client.get("/api/auth/hina/callback?code=a&state=b")).status, 429);
+  for (let i = 0; i < 2; i++) assert.equal((await client.get("/api/auth/hina/callback?code=a&state=b")).location, loginError());
+  assert.equal((await client.get("/api/auth/hina/callback?code=a&state=b")).location, `${config.frontendUrl}/auth/login?error=hina_limited`);
 });
 
 // ---- the fake and the copied helper --------------------------------------------------------------------------------

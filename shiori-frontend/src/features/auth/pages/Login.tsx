@@ -10,6 +10,7 @@ import CheckEmail from "../components/CheckEmail";
 import FormMessage from "../components/FormMessage";
 import GoogleButton from "../components/GoogleButton";
 import HinaButton from "../components/HinaButton";
+import NewHinaAccount from "../components/NewHinaAccount";
 import OrDivider from "../components/OrDivider";
 import PasswordInput from "../components/PasswordInput";
 import { toAuthFailure } from "../authErrors";
@@ -20,7 +21,7 @@ import { useAppPath } from "../../../plugin/useAppPath";
 type Field = "email" | "password";
 
 const Login = () => {
-  const { login } = useAuth();
+  const { login, createWithHina } = useAuth();
   const navigate = useNavigate();
   const appPath = useAppPath();
   const location = useLocation();
@@ -97,6 +98,8 @@ const Login = () => {
   const verified = params.get("verified");
   const fromGoogleError = params.get("error") === "google";
   const fromHinaError = params.get("error") === "hina";
+  const hinaLimited = params.get("error") === "hina_limited";
+  const unknownHina = params.get("hina") === "new";
 
   return (
     <AuthLayout
@@ -134,6 +137,12 @@ const Login = () => {
           Hina sign in did not finish. Try again, or sign in another way.
         </Notice>
       )}
+      {hinaLimited && (
+        <Notice tone="danger" className="mb-5">
+          Too many attempts. Try again in a few minutes.
+        </Notice>
+      )}
+      {unknownHina && <NewHinaAccount create={createWithHina} />}
 
       <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
         <AuthField label="Email" htmlFor={emailId}>

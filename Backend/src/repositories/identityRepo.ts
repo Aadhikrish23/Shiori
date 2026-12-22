@@ -69,6 +69,9 @@ export const createHina = async (accountId: string, hinaUserId: string): Promise
     data: { workspaceId: await workspaceOfAccount(accountId), accountId, kind: "hina", subject: hinaUserId },
   });
 
+export const removeHina = async (accountId: string): Promise<number> =>
+  isUuid(accountId) ? (await prisma.loginIdentity.deleteMany({ where: { accountId, kind: "hina" } })).count : 0;
+
 // Test-only: the app verifies through verifyWithToken (token + identity in one transaction).
 export const markVerified = (identityId: string) =>
   prisma.loginIdentity.updateMany({

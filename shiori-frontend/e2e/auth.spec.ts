@@ -330,8 +330,19 @@ test.describe("sign in", () => {
     await page.getByRole("button", { name: "Link Hina account" }).click();
     await expect(page.getByRole("status").filter({ hasText: /Hina is linked/ })).toBeVisible();
     await expect(page).toHaveURL(/\/settings$/);
+    await page.getByRole("button", { name: "Unlink Hina" }).click();
+    await expect(page.getByRole("button", { name: "Link Hina account" })).toBeVisible();
     await page.goto("/settings?hina=taken");
     await expect(page.getByRole("alert").filter({ hasText: /already linked to another/ })).toBeVisible();
+  });
+
+  test("an unknown Hina user is asked before an account is created", async ({ page }) => {
+    const { state } = await mockApi(page, signedOut({ hinaSignIn: true }));
+    await page.goto("/auth/login?hina=new");
+    expect(state.calls).not.toContain("POST /auth/hina/create");
+    await page.getByRole("button", { name: "Create a new account" }).click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    expect(state.calls).toContain("POST /auth/hina/create");
   });
 
   test("the password can be shown and hidden with a real button", async ({ page }) => {
