@@ -4,7 +4,8 @@
 // Then, with Hina's CLI: hina module pack <folder> <out>
 //
 // The folder must load with nothing beside it: compiled src (server/), the manifest pointing at it, the migrations, the
-// built plugin (web/dist), font licences and production node_modules installed from this lockfile.
+// built plugin (web/dist), font licences and production node_modules installed from this lockfile. It holds no native
+// add-ons, so one package serves Hina on Windows and on a Linux server.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -24,7 +25,7 @@ const PARTS = ["hina.module.json", "licenses", "node_modules", "package.json", "
 const bin = (project: string, pkg: string, file: string) => path.join(project, "node_modules", pkg, file);
 
 function main(): void {
-  // node_modules holds native add-ons of the machine that installs them.
+  // The one build that is tried; the result does not depend on the platform.
   if (process.platform !== "win32" || process.arch !== "x64" || !process.versions.node.startsWith("24.")) {
     throw new Error(`Package on Windows x64 with Node 24 (what Hina ships), not ${process.platform} ${process.arch} ${process.version}.`);
   }
@@ -63,6 +64,10 @@ function main(): void {
   node(out, [npm, "ci", "--omit=dev", "--no-audit", "--no-fund"]);
   // Command shims the module never runs.
   fs.rmSync(at("node_modules", ".bin"), { recursive: true, force: true });
+  // msgpackr's optional native add-on: without it msgpackr uses its own JavaScript.
+  for (const name of ["msgpackr-extract", "@msgpackr-extract"]) fs.rmSync(at("node_modules", name), { recursive: true, force: true });
+  const native = fs.readdirSync(at("node_modules"), { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".node"));
+  if (native.length) throw new Error(`These load on one platform only: ${native.join(", ")}`);
   fs.rmSync(at("package-lock.json"));
   fs.writeFileSync(at("package.json"), `${JSON.stringify({ type: "commonjs" })}\n`);
 
