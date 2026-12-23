@@ -1,8 +1,39 @@
 # Shiori
 
-Gmail automation: sign in with email and password or with Google, connect one or more Gmail mailboxes, classify their email with an AI service, then label and archive it, with live progress over WebSockets.
+**Email without the noise.** Shiori reads what arrives in your Gmail, sorts it with AI, archives the junk and shows you what needs your attention.
+
+![Shiori's dashboard, showing what it sorted in three mailboxes](images/dashboard.png)
+
+## What it does
+
+- **Sorts every email.** Each one gets a label, a type and an action: needs action, waiting, info or noise.
+- **Uses your own labels.** Describe a label once and Shiori applies it in Gmail. You can switch a label off for any mailbox.
+- **Handles several mailboxes.** Connect more than one Gmail account and see them in one list.
+- **Runs when you want.** Process now, or on a schedule, with live progress.
+- **Suggests replies.** It writes a draft for you to edit and save in Gmail. It never sends anything.
+- **Can keep email on your machine.** Use a local model through Ollama, or OpenAI if you prefer.
+
+| Every mailbox in one list | A reply to edit, never sent for you |
+|---|---|
+| ![The email list with labels and actions](images/emails.png) | ![A suggested reply in the message drawer](images/reply.png) |
+
+The screenshots use made-up emails.
+
+## Status
+
+In progress, and not deployed yet. It runs locally. What is missing for production is listed in [Backend/README.md](Backend/README.md#not-ready-for-production).
+
+## Built with
+
+React, TypeScript, Tailwind CSS, Node.js, Express, PostgreSQL (Prisma), Redis (BullMQ), Socket.IO, Python and FastAPI.
+
+## Run it locally
+
+You need Node.js 22.12 or newer, Python 3, PostgreSQL, Redis and a Google OAuth client.
 
 Password accounts need a confirmation link by email, and no email sender exists yet: in development the link is printed to the backend console, and outside development only Google sign-in works. See "Not ready for production" in [Backend/README.md](Backend/README.md).
+
+**The parts**
 
 - `Backend/`: Express + TypeScript API on Postgres (Prisma) and Redis. Setup and details in [Backend/README.md](Backend/README.md).
 - `shiori-frontend/`: React + Vite app. `npm install && npm run dev` (copy `shiori-frontend/.env.example` to `shiori-frontend/.env` first: it holds `VITE_API_BASE_URL` and `VITE_SOCKET_URL`).
