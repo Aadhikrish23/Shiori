@@ -1,5 +1,7 @@
 # Shiori as a Hina module: conformance report
 
+> **Update 2026-12-29:** the kit was re-run against Hina `56deb7a` (21 passed, 0 failed, 11 skipped) and the `.hinapkg` is built. The package is not yet tried on a Linux server, real Google or Gmail. The text below is the 2026-12-21 report.
+
 Written 2026-12-21 for the Hina maintainer and the owner. This is the report the Hina module guide asks for (its part A7 and the checklist in part B).
 
 What was checked, and how:

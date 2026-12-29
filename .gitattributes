@@ -1,1 +1,3 @@
 *.sql text eol=lf
+# Read by Linux
+AI-Services/deploy/* text eol=lf

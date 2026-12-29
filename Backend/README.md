@@ -70,7 +70,7 @@ Two steps, two routes (both under `/api/email/:connectionId/:id/`, both need a s
 
 **Trying it.** Start the AI service (it reads `AI-Services/.env`, copy `AI-Services/.env.example`), then the backend, and open a message:
 - `AI_PROVIDER=ollama` (default): needs Ollama running locally, with `OLLAMA_URL` set to the `/api/generate` URL (for example `http://localhost:11434/api/generate`) and `OLLAMA_MODEL_FAST` to a model you have pulled. Keep the `OPENAI_API_KEY=` line in `AI-Services/.env` (it may stay empty): the OpenAI client is built when the service starts, and the service will not start without that line.
-- `AI_PROVIDER=openai`: set `OPENAI_API_KEY`; `OPENAI_MODEL` defaults to `gpt-5-mini`. The reply path sends `max_completion_tokens` and no temperature, since that is a reasoning model.
+- `AI_PROVIDER=openai`: set `OPENAI_API_KEY`; `OPENAI_MODEL` defaults to `gpt-5.4-nano`. The reply path sends `max_completion_tokens` and no temperature, since that is a reasoning model.
 - There is no NVIDIA or other base-URL setting; only these two providers exist.
 - Run it on localhost only: `cd AI-Services && venv\Scripts\activate && uvicorn app.main:app --host 127.0.0.1` (`start-dev.bat` does this). **The AI service has no authentication of its own.** Anyone who can reach its port can use your model key and send it text, so never bind it to `0.0.0.0` or put it behind a public address.
 - If the service is not running, the drawer shows "The reply assistant is not available right now." with Try again.

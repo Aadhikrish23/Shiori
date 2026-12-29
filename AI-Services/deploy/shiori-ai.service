@@ -1,0 +1,19 @@
+# A user service: ~/.config/systemd/user/shiori-ai.service. It needs no root.
+[Unit]
+Description=Shiori AI service (localhost only)
+StartLimitIntervalSec=600
+StartLimitBurst=10
+
+[Service]
+# The service reads .env from here and writes its usage reports (counts only) to reports/.
+WorkingDirectory=%h/shiori-ai
+# It has no login: never change the address to anything but 127.0.0.1.
+ExecStart=%h/shiori-ai/venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8102
+Restart=on-failure
+RestartSec=5
+MemoryMax=300M
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
