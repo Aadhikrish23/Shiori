@@ -93,6 +93,8 @@ export function createStandaloneContext(parts: { env: StandaloneEnv; db: ModuleD
     logger: parts.logger ?? consoleLogger,
     db: parts.db,
     auth: { getAuth: getAuthFromSession },
+    // There is no connect switch outside Hina: an account that exists is in use.
+    connected: async () => true,
     jobs: parts.jobs,
     files: noFiles,
     ai: noAi,

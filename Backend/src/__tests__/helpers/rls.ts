@@ -30,7 +30,7 @@ export function failInCiWithoutRls(suite: string): void {
 const migrationsDir = path.join(__dirname, "..", "..", "..", "prisma", "migrations");
 
 // Tables the host declares as shared (no workspace_id, no row-level security).
-const SHARED_TABLES = new Set(["tag_library", "tag_counts"]);
+const SHARED_TABLES = new Set<string>();
 
 const q = (ident: string): string => `"${ident.replace(/"/g, '""')}"`;
 

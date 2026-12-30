@@ -14,6 +14,7 @@ import { PROCESS_JOB, STALE_AFTER_MS, STALE_WAITING_MS, TICK_JOB, inFlightCount,
 import type { Timers } from "../jobs/registerJobs";
 import type { JobsApi, ModuleDb } from "../module/contract";
 import { cleanupAccounts, makeAccount, makeConnection, newRun } from "./helpers/fakes";
+import { fakeJobs } from "./helpers/ctx";
 import { createScratch, failInCiWithoutRls, rlsAvailable, rlsSkipReason, type Scratch } from "./helpers/rls";
 
 // The job handler, the scheduler tick and the stale-run reaper, as the Hina host's job runner drives them
@@ -43,6 +44,8 @@ afterEach(() => {
   events = [];
 });
 const capture = () => setPublisher(async (channel, payload) => void events.push({ channel, payload }));
+
+const yes = async () => true;
 
 type Enqueued = { name: string; payload: any };
 const dispatcher = () => {
@@ -93,7 +96,7 @@ test("handler: a payload for workspace A is ignored when scoped to B", async () 
   const { queue } = dispatcher();
   const p = await queued(queue, conn.id, account.id, conn.workspaceId);
   const calls: string[] = [];
-  await runProcessJob(p, { db: hostDb([randomUUID()]), handle: okHandle(calls) });
+  await runProcessJob(p, { connected: yes, db: hostDb([randomUUID()]), handle: okHandle(calls) });
   assert.deepEqual(calls, []);
   assert.equal((await stateOf(p.jobKey)).state, "waiting");
   assert.equal((await stateOf(p.jobKey)).attempts, 0);
@@ -106,7 +109,7 @@ test("handler: a run whose connection belongs to another workspace is failed con
   // The run says workspace A, the connection it points at says B.
   await prisma.connection.update({ where: { id: conn.id }, data: { workspaceId: randomUUID() } });
   const calls: string[] = [];
-  await runProcessJob(p, { db: hostDb([conn.workspaceId]), handle: okHandle(calls) });
+  await runProcessJob(p, { connected: yes, db: hostDb([conn.workspaceId]), handle: okHandle(calls) });
   assert.deepEqual(calls, []);
   const row = await stateOf(p.jobKey);
   assert.equal(row.state, "failed");
@@ -123,7 +126,7 @@ test("handler: two concurrent deliveries of one jobKey process once", async () =
     await new Promise((r) => setTimeout(r, 50));
     return undefined;
   };
-  const d = { db: hostDb([conn.workspaceId]), handle: slow };
+  const d = { connected: yes, db: hostDb([conn.workspaceId]), handle: slow };
   await Promise.all([runProcessJob(p, d), runProcessJob(p, d)]);
   assert.equal(calls.length, 1);
   assert.equal((await stateOf(p.jobKey)).state, "completed");
@@ -140,7 +143,7 @@ test("handler: an error inside forEachWorkspace's callback is re-thrown to the r
     throw new Error("boom");
   };
   // hostDb swallows, exactly like the host's forEachWorkspace.
-  await assert.rejects(runProcessJob(p, { db: hostDb([conn.workspaceId]), handle: boom }), /boom/);
+  await assert.rejects(runProcessJob(p, { connected: yes, db: hostDb([conn.workspaceId]), handle: boom }), /boom/);
   assert.equal((await stateOf(p.jobKey)).state, "waiting");
 });
 
@@ -152,7 +155,7 @@ test("handler: attempts 1 and 2 requeue and throw, attempt 3 fails the run and d
   const boom: typeof routeJob = async () => {
     throw new Error("boom");
   };
-  const d = { db: hostDb([conn.workspaceId]), handle: boom };
+  const d = { connected: yes, db: hostDb([conn.workspaceId]), handle: boom };
   for (const attempt of [1, 2]) {
     await assert.rejects(runProcessJob(p, d), /boom/);
     const row = await stateOf(p.jobKey);
@@ -178,7 +181,7 @@ test("handler: ReconnectRequired fails the run without retry and marks the conne
     calls++;
     throw new UnrecoverableError("needs a new login");
   };
-  await runProcessJob(p, { db: hostDb([conn.workspaceId]), handle: reconnect }); // no throw: no retry
+  await runProcessJob(p, { connected: yes, db: hostDb([conn.workspaceId]), handle: reconnect }); // no throw: no retry
   assert.equal(calls, 1);
   const row = await stateOf(p.jobKey);
   assert.equal(row.state, "failed");
@@ -200,7 +203,7 @@ test("handler: progress events update run_jobs and still reach the process-wide 
     midRun = await stateOf(p.jobKey);
     return undefined;
   };
-  await runProcessJob(p, { db: hostDb([conn.workspaceId]), handle: progressing });
+  await runProcessJob(p, { connected: yes, db: hostDb([conn.workspaceId]), handle: progressing });
   assert.equal(midRun!.state, "active");
   assert.equal(midRun!.stage, "processing");
   assert.equal(midRun!.fetched, 4);
@@ -220,14 +223,14 @@ test("handler: a cancelled (deleted) run is skipped quietly", async () => {
   const p = await queued(queue, conn.id, account.id, conn.workspaceId);
   assert.equal(await runJobRepo.removeWaiting(p.jobKey), true);
   const calls: string[] = [];
-  await runProcessJob(p, { db: hostDb([conn.workspaceId]), handle: okHandle(calls) });
+  await runProcessJob(p, { connected: yes, db: hostDb([conn.workspaceId]), handle: okHandle(calls) });
   assert.deepEqual(calls, []);
 });
 
 test("handler: registered on ctx.jobs, a malformed payload is dropped without a retry", async () => {
   const handlers = new Map<string, (p: unknown) => Promise<void>>();
   const jobs: JobsApi = { handle: (name, h) => void handlers.set(name, h), schedule: () => {}, enqueue: async () => {} };
-  registerJobs({ jobs, db: hostDb([]), now: () => new Date() });
+  registerJobs({ jobs, connected: yes, db: hostDb([]), now: () => new Date() });
   await handlers.get(PROCESS_JOB)!({ jobKey: "x", connectionId: "not-a-uuid" });
   await handlers.get(PROCESS_JOB)!(null);
 });
@@ -255,6 +258,7 @@ const registerWith = (queue: RunJobsQueue, enqueued: Enqueued[], db: Pick<Module
   registerJobs({
     jobs,
     db,
+    connected: yes,
     now,
     // Only this test's connections, so the tick never touches other rows of the dev database.
     tick: (o) => runSchedulerTick({ ...o, queue, listScheduled: async () => (await o!.listScheduled!()).filter((c) => mine.includes(c.id)) }),
@@ -359,7 +363,7 @@ test("tick: forEachWorkspace for A never claims B's connection", { skip: rlsSkip
   const schedules = new Map<string, () => Promise<void>>();
   registerJobs({
     jobs: { handle: () => {}, schedule: (name, _c, h) => void schedules.set(name, h), enqueue: async (name, payload) => void enqueued.push({ name, payload }) },
-    db: hostDb([A.workspaceId], (ws, fn) => s!.as(ws, fn)),
+    connected: yes, db: hostDb([A.workspaceId], (ws, fn) => s!.as(ws, fn)),
     now: () => new Date(),
     tick: (o) => runSchedulerTick({ ...o, queue, listScheduled: async () => connectionRepo.listScheduled() }),
   });
@@ -397,7 +401,7 @@ test("tick: the reaper runs per workspace and resets the run lock inside the sam
   const schedules = new Map<string, () => Promise<void>>();
   registerJobs({
     jobs: { handle: () => {}, schedule: (name, _c, h) => void schedules.set(name, h), enqueue: async (name, payload) => void enqueued.push({ name, payload }) },
-    db: hostDb([A.workspaceId], (ws, fn) => s!.as(ws, fn)), // only A is visited
+    connected: yes, db: hostDb([A.workspaceId], (ws, fn) => s!.as(ws, fn)), // only A is visited
     now: () => new Date(),
     tick: async () => {},
   });
@@ -422,12 +426,12 @@ test("handler: under row-level security a run is processed only in its own works
   const status = async () => (await s!.admin.query(`select state, attempts from "${s!.schema}"."run_jobs" where job_key = $1`, [jobKey])).rows[0];
 
   // A's run, but the payload (forged or wrong) names B's workspace: B's scope cannot see the row, so nothing happens.
-  await runProcessJob({ jobKey, connectionId: A.connectionId, workspaceId: B.workspaceId }, { db: hostDb([A.workspaceId, B.workspaceId], scoped), handle: okHandle(calls) });
+  await runProcessJob({ jobKey, connectionId: A.connectionId, workspaceId: B.workspaceId }, { connected: yes, db: hostDb([A.workspaceId, B.workspaceId], scoped), handle: okHandle(calls) });
   assert.deepEqual(calls, []);
   assert.deepEqual(await status(), { state: "waiting", attempts: 0 });
 
   // The right payload under the host's loop over both workspaces: processed once, in A.
-  await runProcessJob({ jobKey, connectionId: A.connectionId, workspaceId: A.workspaceId }, { db: hostDb([B.workspaceId, A.workspaceId], scoped), handle: okHandle(calls) });
+  await runProcessJob({ jobKey, connectionId: A.connectionId, workspaceId: A.workspaceId }, { connected: yes, db: hostDb([B.workspaceId, A.workspaceId], scoped), handle: okHandle(calls) });
   assert.deepEqual(calls, [jobKey]);
   assert.deepEqual(await status(), { state: "completed", attempts: 1 });
 });
@@ -453,7 +457,7 @@ test("reaper: a stale run that is still in flight in this process is left alone"
     assert.equal((await stateOf(p.jobKey)).state, "active");
     return undefined;
   };
-  await runProcessJob(p, { db: hostDb([conn.workspaceId]), handle: sleeping });
+  await runProcessJob(p, { connected: yes, db: hostDb([conn.workspaceId]), handle: sleeping });
   assert.equal(reapedMidRun, 0);
   assert.deepEqual(enqueued, []);
   assert.equal((await stateOf(p.jobKey)).state, "completed");
@@ -498,7 +502,7 @@ test("heartbeat: a long run with no progress events keeps updated_at fresh and t
     seen = (await stateOf(p.jobKey)).updatedAt;
     return undefined;
   };
-  await runProcessJob(p, { db: hostDb([conn.workspaceId]), handle: longRun, heartbeatMs: 30, timers: t.timers });
+  await runProcessJob(p, { connected: yes, db: hostDb([conn.workspaceId]), handle: longRun, heartbeatMs: 30, timers: t.timers });
   assert.ok(seen && Date.now() - seen.getTime() < 10_000, "the timer bumped updated_at while nothing else did");
   assert.deepEqual(t.counts(), { sets: 1, clears: 1 });
   assert.equal(t.live.size, 0);
@@ -508,12 +512,12 @@ test("heartbeat: a long run with no progress events keeps updated_at fresh and t
   const boom: typeof routeJob = async () => {
     throw new Error("boom");
   };
-  await assert.rejects(runProcessJob(q2, { db: hostDb([conn.workspaceId]), handle: boom, heartbeatMs: 30, timers: t.timers }), /boom/);
+  await assert.rejects(runProcessJob(q2, { connected: yes, db: hostDb([conn.workspaceId]), handle: boom, heartbeatMs: 30, timers: t.timers }), /boom/);
   assert.deepEqual(t.counts(), { sets: 2, clears: 2 });
   assert.equal(t.live.size, 0);
 
   // A duplicate delivery that claims nothing starts no timer.
-  await runProcessJob(p, { db: hostDb([conn.workspaceId]), handle: longRun, heartbeatMs: 30, timers: t.timers });
+  await runProcessJob(p, { connected: yes, db: hostDb([conn.workspaceId]), handle: longRun, heartbeatMs: 30, timers: t.timers });
   assert.deepEqual(t.counts(), { sets: 2, clears: 2 });
 
   // The default timer is unref'ed and cleared: watch the global interval functions for the one this run creates (10 ms).
@@ -532,7 +536,7 @@ test("heartbeat: a long run with no progress events keeps updated_at fresh and t
   }) as typeof clearInterval;
   try {
     const q3 = await queued(queue, conn.id, account.id, conn.workspaceId);
-    await runProcessJob(q3, { db: hostDb([conn.workspaceId]), handle: okHandle(), heartbeatMs: 10 });
+    await runProcessJob(q3, { connected: yes, db: hostDb([conn.workspaceId]), handle: okHandle(), heartbeatMs: 10 });
   } finally {
     global.setInterval = realSet;
     global.clearInterval = realClear;
@@ -564,7 +568,7 @@ test("reaper: a waiting run older than STALE_WAITING_MS is re-enqueued once and 
 
   // The re-delivered run is processed once by the handler (a duplicate of the lost delivery would find it claimed).
   const calls: string[] = [];
-  const d = { db: hostDb([conn.workspaceId]), handle: okHandle(calls) };
+  const d = { connected: yes, db: hostDb([conn.workspaceId]), handle: okHandle(calls) };
   await Promise.all([runProcessJob(old, d), runProcessJob(old, d)]);
   assert.deepEqual(calls, [old.jobKey]);
 });
@@ -596,7 +600,7 @@ test("handler: a payload naming workspace A cannot claim a run of workspace B", 
   const runB = await queued(queue, connB.id, accB.id, connB.workspaceId);
   const calls: string[] = [];
   // Forged: B's key and connection, A's workspace. Standalone has no row-level wall: the claim itself is scoped.
-  await runProcessJob({ ...runB, workspaceId: connA.workspaceId }, { db: hostDb([connA.workspaceId, connB.workspaceId]), handle: okHandle(calls) });
+  await runProcessJob({ ...runB, workspaceId: connA.workspaceId }, { connected: yes, db: hostDb([connA.workspaceId, connB.workspaceId]), handle: okHandle(calls) });
   assert.deepEqual(calls, []);
   const row = await stateOf(runB.jobKey);
   assert.equal(row.state, "waiting");
@@ -604,7 +608,7 @@ test("handler: a payload naming workspace A cannot claim a run of workspace B", 
   void accA;
   // A same-named run of A is A's own: claimed by A's payload, B's stays waiting.
   await prisma.runJob.create({ data: { workspaceId: connA.workspaceId, connectionId: connA.id, jobKey: runB.jobKey, kind: "free", payload: {} } });
-  await runProcessJob({ jobKey: runB.jobKey, connectionId: connA.id, workspaceId: connA.workspaceId }, { db: hostDb([connA.workspaceId]), handle: okHandle(calls) });
+  await runProcessJob({ jobKey: runB.jobKey, connectionId: connA.id, workspaceId: connA.workspaceId }, { connected: yes, db: hostDb([connA.workspaceId]), handle: okHandle(calls) });
   assert.deepEqual(calls, [runB.jobKey]);
   assert.equal((await stateOf(runB.jobKey)).state, "waiting", "B's run with the same key is untouched");
   assert.equal((await prisma.runJob.findFirst({ where: { jobKey: runB.jobKey, workspaceId: connA.workspaceId } }))!.state, "completed");
@@ -682,7 +686,7 @@ test("handler: under row-level security a payload naming workspace A cannot clai
   await s!.as(B.workspaceId, () => queue.add(PROCESS_JOB, dataFor(B.connectionId, B.accountId), { jobId: jobKey }));
   const calls: string[] = [];
   const scoped = <T>(ws: string, fn: () => Promise<T>) => s!.as(ws, fn);
-  await runProcessJob({ jobKey, connectionId: B.connectionId, workspaceId: A.workspaceId }, { db: hostDb([A.workspaceId, B.workspaceId], scoped), handle: okHandle(calls) });
+  await runProcessJob({ jobKey, connectionId: B.connectionId, workspaceId: A.workspaceId }, { connected: yes, db: hostDb([A.workspaceId, B.workspaceId], scoped), handle: okHandle(calls) });
   assert.deepEqual(calls, []);
   const r = await s!.admin.query(`select state, attempts from "${s!.schema}"."run_jobs" where job_key = $1`, [jobKey]);
   assert.deepEqual(r.rows[0], { state: "waiting", attempts: 0 });
@@ -702,7 +706,7 @@ test("heartbeat: the timer keeps the run's workspace scope under row-level secur
     age = (await s!.admin.query(`select extract(epoch from ((now() at time zone 'utc') - updated_at)) as secs from ${t("run_jobs")} where job_key = $1`, [jobKey])).rows[0].secs;
     return undefined;
   };
-  await runProcessJob({ jobKey, connectionId: A.connectionId, workspaceId: A.workspaceId }, { db: hostDb([A.workspaceId], (ws, fn) => s!.as(ws, fn)), handle: longRun, heartbeatMs: 30 });
+  await runProcessJob({ jobKey, connectionId: A.connectionId, workspaceId: A.workspaceId }, { connected: yes, db: hostDb([A.workspaceId], (ws, fn) => s!.as(ws, fn)), handle: longRun, heartbeatMs: 30 });
   assert.ok(Number(age) < 60, `heartbeat refreshed updated_at inside the workspace scope (age ${age}s)`);
 });
 
@@ -755,7 +759,7 @@ test("limit: a handler that outlives maxRunMs ends the run failed job_failed, re
           settle = () => (how === "resolves late" ? resolve(undefined) : reject(new Error("late failure")));
         });
 
-      const running = runProcessJob(p, { db: hostDb([conn.workspaceId]), handle: hung, timers: t.timers, heartbeatMs: 5, maxRunMs: 1234 });
+      const running = runProcessJob(p, { connected: yes, db: hostDb([conn.workspaceId]), handle: hung, timers: t.timers, heartbeatMs: 5, maxRunMs: 1234 });
       await until(() => t.afters.length === 1);
       assert.equal(t.afters[0]!.ms, 1234);
       assert.equal(inFlightCount(), before + 1);
@@ -782,7 +786,7 @@ test("limit: a handler that outlives maxRunMs ends the run failed job_failed, re
 
       // A second delivery for the same connection claims a fresh run and completes it.
       const again = await queued(queue, conn.id, account.id, conn.workspaceId);
-      await runProcessJob(again, { db: hostDb([conn.workspaceId]), handle: okHandle() });
+      await runProcessJob(again, { connected: yes, db: hostDb([conn.workspaceId]), handle: okHandle() });
       assert.equal((await stateOf(again.jobKey)).state, "completed");
     }
     assert.deepEqual(unhandled, [], "no unhandled rejection");
@@ -796,8 +800,43 @@ test("limit: a run that ends in time clears its limit timer and never times out 
   const { queue } = dispatcher();
   const p = await queued(queue, conn.id, account.id, conn.workspaceId);
   const t = manualTimers();
-  await runProcessJob(p, { db: hostDb([conn.workspaceId]), handle: okHandle(), timers: t.timers, maxRunMs: 50 });
+  await runProcessJob(p, { connected: yes, db: hostDb([conn.workspaceId]), handle: okHandle(), timers: t.timers, maxRunMs: 50 });
   assert.equal((await stateOf(p.jobKey)).state, "completed");
   assert.equal(t.afters.length, 1);
   assert.equal(t.live.size, 0);
+});
+
+// ----- An account that disconnected the app: Hina runs jobs per app, so the module asks before it touches the account. -----
+
+test("handler: a workspace that disconnected the app is not processed; its waiting run goes and the mailbox is freed", async () => {
+  const { account, conn } = await fresh();
+  const { queue } = dispatcher();
+  const p = await queued(queue, conn.id, account.id, account.workspaceId);
+  await connectionRepo.claimCronRun(conn.id);
+  let handled = 0;
+
+  await runProcessJob(p, { connected: async () => false, db: hostDb([account.workspaceId]), handle: async () => void handled++ });
+
+  assert.equal(handled, 0);
+  assert.equal(await prisma.runJob.count({ where: { jobKey: p.jobKey } }), 0);
+  assert.equal((await connectionRepo.findById(conn.id))!.isRunning, false);
+});
+
+test("tick: a workspace that disconnected the app gets no scheduled run; a connected one still does", async () => {
+  const off = await fresh();
+  const on = await fresh();
+  const jobs = fakeJobs();
+  const ticked: string[] = [];
+  registerJobs({
+    jobs,
+    db: hostDb([off.account.workspaceId, on.account.workspaceId]),
+    connected: async (ws) => ws === on.account.workspaceId,
+    now: () => new Date(),
+    tick: async (deps) => void ticked.push(...(await deps!.listScheduled!()).map((c) => c.workspaceId)),
+  });
+  for (const c of [off.conn, on.conn]) await prisma.connection.update({ where: { id: c.id }, data: { scheduleEnabled: true } });
+
+  await jobs.schedules.find((s) => s.name === TICK_JOB)!.fn();
+
+  assert.deepEqual(ticked, [on.account.workspaceId]);
 });

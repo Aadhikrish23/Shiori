@@ -132,10 +132,17 @@ async function seed(workspaceId: string, name: string): Promise<Ids> {
       [randomUUID(), workspaceId, ids.connA, jobKey, state, stage],
     );
   }
+  const lib = randomUUID();
+  await q(`insert into ${t("tag_library")} (id, workspace_id, account_id, keyword, "updatedAt") values ($1, $2, $3, $4, now())`, [
+    lib,
+    workspaceId,
+    ids.accountId,
+    ids.labelName,
+  ]);
+  await q(`insert into ${t("tag_counts")} (id, workspace_id, "libraryId", tag) values ($1, $2, $3, $4)`, [randomUUID(), workspaceId, lib, `tag-${name}`]);
   return ids;
 }
 
-const TAG_KEYWORD = `sweep-${randomUUID()}`;
 const DATA_TABLES = [
   "accounts",
   "login_identities",
@@ -146,6 +153,8 @@ const DATA_TABLES = [
   "label_connections",
   "reply_drafts",
   "run_jobs",
+  "tag_library",
+  "tag_counts",
 ];
 
 // Every row of one workspace, as text, in a fixed order: equal before and after means the workspace was not touched.
@@ -175,6 +184,7 @@ async function rowsPointingAtA(): Promise<Record<string, number>> {
     ["connections", "account_id", [A.accountId]],
     ["login_identities", "account_id", [A.accountId]],
     ["verification_tokens", "identity_id", [A.identityId]],
+    ["tag_library", "account_id", [A.accountId]],
   ];
   const out: Record<string, number> = {};
   for (const [table, column, ids] of checks) {
@@ -189,7 +199,7 @@ async function rowsPointingAtA(): Promise<Record<string, number>> {
 
 // What the sweep can mistake for A's data coming back: ids and values only A's rows hold.
 const idMarkers = () => [A.workspaceId, A.accountId, A.identityId, A.connA, A.connB, A.labelId];
-const dataMarkers = () => [A.email, A.rawToken, sha256(A.rawToken), A.addressA, A.addressB, A.labelName, A.subject, A.draftId, A.runWait, A.runActive, A.runDone, "hash-alpha", "pending-alpha", "tok-a-alpha", "tok-r-alpha"];
+const dataMarkers = () => [A.email, A.rawToken, sha256(A.rawToken), A.addressA, A.addressB, A.labelName, A.subject, A.draftId, A.runWait, A.runActive, A.runDone, "hash-alpha", "pending-alpha", "tok-a-alpha", "tok-r-alpha", "tag-alpha"];
 
 // ---------- expectations ----------
 
@@ -217,8 +227,6 @@ interface Entry {
   cases: () => Case[];
   /** Not a database call: nothing to leak, listed so the table stays complete. */
   pure?: boolean;
-  /** tagLibraryRepo only: the tables are shared on purpose, so the generic "nothing of A" scan does not apply. */
-  shared?: boolean;
 }
 
 const draft = { providerDraftId: "evil-draft", openUrl: null };
@@ -731,18 +739,12 @@ const TABLE: Entry[] = [
     cases: () => [[async () => workspaceRepo.validIds([A.connA, "not-a-uuid"]), (r) => assert.deepEqual(r, [A.connA])]],
   },
 
-  // ----- tagLibraryRepo: the one documented exception. The catalog has no workspace and no policy, on purpose. -----
-  {
-    repo: "tagLibraryRepo",
-    fn: "getTopTags",
-    shared: true,
-    cases: () => [[() => tagRepo.getTopTags(TAG_KEYWORD), (r) => assert.deepEqual(r, ["alpha-tag"])]],
-  },
+  // ----- tagLibraryRepo: suggestions are the account's own -----
+  { repo: "tagLibraryRepo", fn: "getTopTags", cases: () => [[() => tagRepo.getTopTags(A.accountId, A.labelName), isEmpty]] },
   {
     repo: "tagLibraryRepo",
     fn: "updateTagLibrary",
-    shared: true,
-    cases: () => [[() => tagRepo.updateTagLibrary(TAG_KEYWORD, ["alpha-tag"]) as Promise<unknown>, isUndefined]],
+    cases: () => [[() => tagRepo.updateTagLibrary(A.accountId, A.labelName, ["evil-tag"]) as Promise<unknown>, throwsOwnerNotFound]],
   },
 ];
 
@@ -763,10 +765,6 @@ before(async () => {
   s = await createScratch();
   A = await seed(WS_A, "alpha");
   B = await seed(WS_B, "beta");
-  // The shared tag catalog: recorded once, by the superuser.
-  const lib = randomUUID();
-  await s.admin.query(`insert into ${t("tag_library")} (id, keyword, "updatedAt") values ($1, $2, now())`, [lib, TAG_KEYWORD]);
-  await s.admin.query(`insert into ${t("tag_counts")} (id, "libraryId", tag) values ($1, $2, 'alpha-tag')`, [randomUUID(), lib]);
 });
 after(async () => {
   if (s) await s.dispose();
@@ -826,14 +824,14 @@ for (const entry of TABLE) {
         assert.ok(!settled.ok, `expected a rejection (${expected.text}) but it returned ${settled.ok ? JSON.stringify(settled.value) : ""}`);
         assert.ok(expected.match(settled.error), `expected ${expected.text}, got ${String((settled.error as Error)?.message ?? settled.error)}`);
         // An error must not carry A's data either (the ids passed in are the caller's own).
-        if (!entry.shared) {
+        {
           const text = String((settled.error as Error)?.message ?? settled.error);
           for (const marker of dataMarkers()) assert.ok(!text.includes(marker), `the error text contains A's ${marker}`);
         }
       } else {
         if (!settled.ok) throw settled.error;
         expected(settled.value);
-        if (!entry.shared && !entry.pure) {
+        if (!entry.pure) {
           const text = JSON.stringify(settled.value) ?? "";
           for (const marker of [...idMarkers(), ...dataMarkers()]) assert.ok(!text.includes(marker), `the result contains A's ${marker}`);
         }
@@ -861,23 +859,11 @@ test("rls sweep: the same job key in two workspaces is two runs", { skip }, asyn
   await s.admin.query(`delete from ${t("run_jobs")} where job_key = $1`, [key]);
 });
 
-test("rls sweep: the shared tag catalog is the one exception, and it is shared both ways", { skip }, async () => {
-  const keyword = `exception-${randomUUID()}`;
-  // B records, A reads it: no workspace on the catalog (documented in the module guide and the host's shared-table list).
-  await s.as(WS_B, () => tagRepo.updateTagLibrary(keyword, ["from-b"]));
-  assert.deepEqual(await s.as(WS_A, () => tagRepo.getTopTags(keyword)), ["from-b"]);
-  const rls = await s.admin.query<{ relname: string; rowsecurity: boolean }>(
-    `select c.relname, c.relrowsecurity as rowsecurity from pg_class c join pg_namespace n on n.oid = c.relnamespace
-      where n.nspname = $1 and c.relname in ('tag_library', 'tag_counts')`,
-    [s.schema],
-  );
-  assert.equal(rls.rows.length, 2);
-  assert.ok(rls.rows.every((r) => r.rowsecurity === false), "the shared tables carry no row-level security");
-  // Every other table of the schema is locked down (so the shared pair is the only exception).
-  const locked = await s.admin.query<{ relname: string }>(
+test("rls sweep: every table of the schema carries row-level security", { skip }, async () => {
+  const open = await s.admin.query<{ relname: string }>(
     `select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = $1 and c.relkind = 'r' and not c.relrowsecurity and c.relname not like '\\_%'`,
     [s.schema],
   );
-  assert.deepEqual(locked.rows.map((r) => r.relname).sort(), ["tag_counts", "tag_library"]);
+  assert.deepEqual(open.rows.map((r) => r.relname), []);
 });

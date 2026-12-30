@@ -122,8 +122,8 @@ test("manifest: sharedTables are exactly the tables without workspace_id in sche
     const table = /@@map\("([^"]+)"\)/.exec(body)?.[1] ?? match[1]!;
     if (!/@map\("workspace_id"\)/.test(body)) shared.push(table);
   }
-  assert.ok(shared.length > 0, "found the shared tables");
-  assert.deepEqual([...manifest.database.sharedTables].sort(), shared.sort());
+  assert.deepEqual(shared, [], "every table belongs to a workspace");
+  assert.deepEqual([...(manifest.database.sharedTables ?? [])].sort(), shared.sort());
 });
 
 test("manifest: untrusted output is described in the tool text, and the files the kit reads exist", () => {

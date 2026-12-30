@@ -22,7 +22,7 @@ Node.js + Express 5 + TypeScript. Data lives in Postgres through Prisma 7; Redis
 - `npm run db:generate`: `prisma generate`
 
 ## Data model
-Defined in `prisma/schema.prisma`, all ids are UUIDs. Every user-owned table carries a `workspace_id` (generated per account, the future Hina workspace); only the shared tag catalog does not.
+Defined in `prisma/schema.prisma`, all ids are UUIDs. Every table carries a `workspace_id` (generated per account; inside Hina it is the Hina workspace).
 - `accounts`: the person (display name, plan, `workspace_id`)
 - `login_identities`: how an account signs in. `kind` is `password` (email, scrypt hash, set once the email is verified) or `google`; unique per kind and subject
 - `verification_tokens`: hashed email-confirmation tokens (24 hours), each holding the password submitted with its sign-up
@@ -31,7 +31,7 @@ Defined in `prisma/schema.prisma`, all ids are UUIDs. Every user-owned table car
 - `labels`: the account's label definitions with tags, stored lowercase, unique per account and name
 - `label_connections`: per-connection opt-out of a label (no row means the label applies)
 - `reply_drafts`: one row per message that has a saved reply draft: ids and a link only (see Reply suggestions)
-- `tag_library` and `tag_counts`: shared tag suggestions per keyword
+- `tag_library` and `tag_counts`: tag suggestions per label name, each account's own
 
 ## Layout
 `src/routes` -> `controllers` -> `services` -> `repositories` (all Prisma calls) -> `src/db/prisma.ts`.

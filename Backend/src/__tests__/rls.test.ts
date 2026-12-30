@@ -186,15 +186,12 @@ test("rls: a query outside any workspace sees no rows", { skip }, async () => {
   });
 });
 
-test("rls: shared tag tables work for both workspaces", { skip }, async () => {
+test("rls: tag suggestions stay inside their own workspace", { skip }, async () => {
   const keyword = `kw-${randomUUID()}`;
-  await s.as(WS_A, () => tagRepo.updateTagLibrary(keyword, ["alpha", "beta"]));
-  // The tag catalog has no workspace: what A recorded is what B reads (documented, shared on purpose).
-  const seenByB = await s.as(WS_B, () => tagRepo.getTopTags(keyword));
-  assert.deepEqual([...seenByB].sort(), ["alpha", "beta"]);
-  await s.as(WS_B, () => tagRepo.updateTagLibrary(keyword, ["alpha"]));
-  const seenByA = await s.as(WS_A, () => tagRepo.getTopTags(keyword));
-  assert.equal(seenByA[0], "alpha");
+  const mine = await s.as(WS_A, () => prisma.account.create({ data: { workspaceId: WS_A, displayName: "tags" } }));
+  await s.as(WS_A, () => tagRepo.updateTagLibrary(mine.id, keyword, ["alpha", "beta"]));
+  assert.deepEqual([...(await s.as(WS_A, () => tagRepo.getTopTags(mine.id, keyword)))].sort(), ["alpha", "beta"]);
+  assert.deepEqual(await s.as(WS_B, () => tagRepo.getTopTags(mine.id, keyword)), []);
 });
 
 // Every migration is safe to apply a second time (the host may replay them).

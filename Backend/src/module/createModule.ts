@@ -48,7 +48,9 @@ export const createModule: CreateModule = async (ctx: ModuleContext): Promise<Hi
     bindDb({ prisma: withoutBatching(client), schema: ctx.db.schema });
     bindRuntime({ settings, logger: ctx.logger, now: ctx.clock, random: ctx.random });
     setEmailQueue(new RunJobsQueue({ enqueue: ctx.jobs.enqueue.bind(ctx.jobs) }));
-    registerJobs({ jobs: ctx.jobs, db: ctx.db, now: ctx.clock });
+    // bind() throws on a host without ctx.connected (before Hina 877045c), so such a host refuses the module instead of
+    // reading the mail of people who disconnected it.
+    registerJobs({ jobs: ctx.jobs, db: ctx.db, now: ctx.clock, connected: ctx.connected.bind(ctx) });
 
     router = createShioriRouter({
       authenticated: createAuthenticated(ctx.auth.getAuth),
