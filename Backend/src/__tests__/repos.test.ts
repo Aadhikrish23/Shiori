@@ -515,9 +515,9 @@ test("tag library: concurrent updates keep exact counts", async () => {
 test("tag suggestions belong to one account: another account's tags are never offered", async () => {
   const [a, b] = [await makeAccount("tags-a"), await makeAccount("tags-b")];
   const kw = `${run}-mine`;
-    await tagRepo.updateTagLibrary(a.id, kw, ["from-a"]);
-    assert.deepEqual(await tagRepo.getTopTags(a.id, kw), ["from-a"]);
-    assert.deepEqual(await tagRepo.getTopTags(b.id, kw), []);
-    await tagRepo.updateTagLibrary(b.id, kw, ["from-b"]);
-    assert.deepEqual(await tagRepo.getTopTags(a.id, kw), ["from-a"]);
+  await tagRepo.updateTagLibrary(a.id, kw, ["from-a"]);
+  assert.deepEqual(await tagRepo.getTopTags(a.id, kw), ["from-a"]);
+  assert.deepEqual(await tagRepo.getTopTags(b.id, kw), []);
+  await tagRepo.updateTagLibrary(b.id, kw, ["from-b"]);
+  assert.deepEqual(await tagRepo.getTopTags(a.id, kw), ["from-a"]);
 });

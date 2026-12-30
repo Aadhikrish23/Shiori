@@ -824,10 +824,8 @@ for (const entry of TABLE) {
         assert.ok(!settled.ok, `expected a rejection (${expected.text}) but it returned ${settled.ok ? JSON.stringify(settled.value) : ""}`);
         assert.ok(expected.match(settled.error), `expected ${expected.text}, got ${String((settled.error as Error)?.message ?? settled.error)}`);
         // An error must not carry A's data either (the ids passed in are the caller's own).
-        {
-          const text = String((settled.error as Error)?.message ?? settled.error);
-          for (const marker of dataMarkers()) assert.ok(!text.includes(marker), `the error text contains A's ${marker}`);
-        }
+        const text = String((settled.error as Error)?.message ?? settled.error);
+        for (const marker of dataMarkers()) assert.ok(!text.includes(marker), `the error text contains A's ${marker}`);
       } else {
         if (!settled.ok) throw settled.error;
         expected(settled.value);
