@@ -1108,6 +1108,8 @@ export async function mockApi(page: Page, state: MockState = emptyState()): Prom
     state.bodies.push({ call: `${method} ${path}`, body });
     const forced = state.forced[`${method} ${path}`];
     if (forced) return json(route, forced.status, forced.body);
+    // Hosted screens ask whether the Google app is there; unless a test says otherwise it is configured by the host.
+    if (method === "GET" && path === "/setup/google") return json(route, 200, { configured: true, source: "config", canChange: false, redirectUri: null });
     for (const [m, re, handler] of routes) {
       if (m !== method) continue;
       const match = re.exec(path);

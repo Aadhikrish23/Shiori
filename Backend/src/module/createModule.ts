@@ -6,6 +6,8 @@ import { bindDb, unbindDb } from "./db";
 import { withoutBatching } from "./noBatching";
 import { bindRuntime, unbindRuntime } from "./runtime";
 import { settingsFrom } from "./settings";
+import { resolveCryptoSecret } from "./cryptoSecret";
+import { openGoogleApp } from "./googleApp";
 import { createAuthenticated } from "./auth";
 import { createShioriRouter } from "./router";
 import { setEmailQueue } from "../queue/emailQueue";
@@ -22,7 +24,14 @@ import { buildTools } from "./tools";
 //
 // Binds process-wide seams (database, runtime, queue); onShutdown unbinds every one of them.
 export const createModule: CreateModule = async (ctx: ModuleContext): Promise<HinaModule> => {
-  const settings = settingsFrom(ctx.config);
+  const cryptoSecret = await resolveCryptoSecret(ctx.config.CRYPTO_SECRET, ctx.files);
+  // Read key by key: ctx.config is the host's live view and is not copied.
+  const settings = settingsFrom(
+    new Proxy({} as Record<string, string | undefined>, {
+      get: (_target, key: string) => (key === "CRYPTO_SECRET" ? cryptoSecret : ctx.config[key]),
+    }),
+  );
+  const googleApp = await openGoogleApp(ctx.files, settings);
   const budget = new Budget();
   const replyLimits = createReplyLimits();
   const pool = ctx.db.createPool(pg.Pool);
@@ -55,6 +64,7 @@ export const createModule: CreateModule = async (ctx: ModuleContext): Promise<Hi
     router = createShioriRouter({
       authenticated: createAuthenticated(ctx.auth.getAuth),
       tags: true,
+      googleApp,
       replyLimiters: replyLimits,
     });
   } catch (err) {

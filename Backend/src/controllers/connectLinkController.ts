@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
 import type { AuthInfo } from "../module/contract";
 import { completeLink, startLink } from "../services/connectLink";
+import { assertGoogleSetUp, redirectUriFor } from "../services/googleRedirect";
 import { NOT_FOUND_BODY } from "../middlewares/ownedConnection";
 import { isUuid } from "../types/ids";
 import type { AuthRequest } from "../types/express";
@@ -27,10 +28,13 @@ const noStore = (res: Response) => res.set("Cache-Control", "no-store");
 
 export const link = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { reconnectId } = bodyOf(req);
+    const { reconnectId, origin } = bodyOf(req);
     // Anything but a uuid (or no value at all) cannot be a connection of this caller: 404 like an unknown one.
     if (reconnectId !== undefined && !isUuid(reconnectId)) return res.status(404).json(NOT_FOUND_BODY);
-    const started = await startLink(authOf(req), reconnectId);
+    assertGoogleSetUp();
+    const redirectUri = redirectUriFor(origin);
+    if (!redirectUri) return res.status(400).json({ message: "Open Shiori over https to connect", code: "bad_origin" });
+    const started = await startLink(authOf(req), reconnectId, redirectUri);
     if (!started) return res.status(404).json(NOT_FOUND_BODY);
     noStore(res).json({ url: started.url });
   } catch (err) {
@@ -41,6 +45,7 @@ export const link = async (req: Request, res: Response, next: NextFunction) => {
 export const complete = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const body = bodyOf(req);
+    assertGoogleSetUp();
     const result = await completeLink(authOf(req), text(body.code), text(body.state));
     if ("error" in result) {
       return noStore(res).status(400).json({ message: "Could not connect that mailbox", code: result.error });

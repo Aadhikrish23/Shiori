@@ -12,7 +12,8 @@ import AddMailboxButton from "../components/AddMailboxButton";
 import ConnectionCard from "../components/ConnectionCard";
 import RemoveConnectionDialog from "../components/RemoveConnectionDialog";
 import { useUrlParams } from "../../email/hooks/useUrlParams";
-import { useConnectionColors, useConnections, useRemoveConnection } from "../hooks/useConnections";
+import GoogleSetup from "../components/GoogleSetup";
+import { useConnectionColors, useConnections, useGoogleSetup, useRemoveConnection } from "../hooks/useConnections";
 
 type Flash =
   | { kind: "connected"; id: string }
@@ -131,6 +132,8 @@ const ConnectionsPanel = () => {
   // A connected notice names the address, so it waits for the list instead of flashing a nameless version.
   const showFlash = !!content;
   const hasConnections = !!data && data.length > 0;
+  const googleSetup = useGoogleSetup();
+  const googleMissing = googleSetup?.configured === false;
 
   return (
     <section aria-labelledby="connections-heading">
@@ -140,7 +143,7 @@ const ConnectionsPanel = () => {
             Connections
           </h2>
         </div>
-        {hasConnections && <AddMailboxButton variant="secondary" />}
+        {hasConnections && !googleMissing && <AddMailboxButton variant="secondary" />}
       </div>
 
       {showFlash && content && (
@@ -153,6 +156,8 @@ const ConnectionsPanel = () => {
           {content.body}
         </Notice>
       )}
+
+      {googleSetup && <GoogleSetup status={googleSetup} />}
 
       {isPending && (
         <div role="status" className="space-y-3">
@@ -180,7 +185,7 @@ const ConnectionsPanel = () => {
         <EmptyState
           icon={Mail}
           title="Connect your first mailbox"
-          action={<AddMailboxButton size="md" />}
+          action={googleMissing ? undefined : <AddMailboxButton size="md" />}
         >
           Shiori reads and sorts the mail in a Gmail mailbox once you connect it. You can add more later, and every message will say which mailbox it came from.
         </EmptyState>

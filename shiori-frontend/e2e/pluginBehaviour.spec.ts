@@ -134,7 +134,7 @@ test.describe("hosted: Gmail connect through the shell page", () => {
     await root(page).getByRole("button", { name: "Add Gmail mailbox" }).click();
     const request = await google;
     expect(state.calls).toContain("POST /connections/google/link");
-    expect(state.bodies.find((b) => b.call === "POST /connections/google/link")?.body).toEqual({});
+    expect(state.bodies.find((b) => b.call === "POST /connections/google/link")?.body).toEqual({ origin: expect.any(String) });
     expect(new URL(request.url()).searchParams.get("state")).toBe("mock-state.new");
     // Google sends the browser back to the shell page, which completes the connect and shows Settings.
     await expect(root(page).getByText("new-1@example.com is connected")).toBeVisible();
@@ -174,7 +174,7 @@ test.describe("hosted: Gmail connect through the shell page", () => {
     const google = page.waitForRequest(/^https:\/\/accounts\.google\.com\//);
     await root(page).getByRole("button", { name: /^Reconnect studio@example\.com/ }).click();
     expect(new URL((await google).url()).searchParams.get("state")).toBe(`mock-state.${CONN_B}`);
-    expect(state.bodies.find((b) => b.call === "POST /connections/google/link")?.body).toEqual({ reconnectId: CONN_B });
+    expect(state.bodies.find((b) => b.call === "POST /connections/google/link")?.body).toEqual({ reconnectId: CONN_B, origin: expect.any(String) });
     expect(state.calls).not.toContain(`POST /connections/${CONN_B}/reconnect`);
     await expect(root(page).getByText("studio@example.com is connected")).toBeVisible();
     expect(state.connections.find((c) => c.id === CONN_B)?.status).toBe("active");
@@ -192,7 +192,7 @@ test.describe("hosted: Gmail connect through the shell page", () => {
     await google;
     expect(seen).toHaveLength(1);
     expect(seen[0].type).toMatch(/^application\/json/);
-    expect(JSON.parse(seen[0].body ?? "null")).toEqual({ reconnectId: CONN_B });
+    expect(JSON.parse(seen[0].body ?? "null")).toEqual({ reconnectId: CONN_B, origin: expect.any(String) });
     expect(seen[0].auth).toBe("Bearer host-test-token");
   });
 });
@@ -532,3 +532,28 @@ for (const size of [DESKTOP, { width: 390, height: 844 }]) {
     expect(sockets).toEqual([]);
   });
 }
+
+test.describe("hosted: setting up the Google app", () => {
+  const missing = { status: 200, body: { configured: false, source: "none", canChange: true, redirectUri: "https://hina.example/app/shiori/connect/google" } };
+
+  test("without one, Settings shows the steps and the address to register instead of Add Gmail mailbox", async ({ page }) => {
+    const state = seededState({ connections: [] });
+    state.forced["GET /setup/google"] = missing;
+    await openHost(page, state, { at: "/settings" });
+    await expect(root(page).getByRole("heading", { name: "Set up Google once" })).toBeVisible();
+    await expect(root(page).getByText("https://hina.example/app/shiori/connect/google")).toBeVisible();
+    await expect(root(page).getByLabel("Google's JSON file")).toBeVisible();
+    await expect(root(page).getByRole("button", { name: "Add Gmail mailbox" })).toHaveCount(0);
+  });
+
+  test("choosing the file sends its text; a refused one says why", async ({ page, expectResponse }) => {
+    expectResponse("PUT /setup/google 400");
+    const state = seededState({ connections: [] });
+    state.forced["GET /setup/google"] = missing;
+    state.forced["PUT /setup/google"] = { status: 400, body: { code: "bad_file" } };
+    await openHost(page, state, { at: "/settings" });
+    await root(page).getByLabel("Google's JSON file").setInputFiles({ name: "client.json", mimeType: "application/json", buffer: Buffer.from('{"installed":{}}') });
+    await expect(root(page).getByRole("alert")).toContainText("not the file of a Web application client");
+    expect(state.bodies.find((b) => b.call === "PUT /setup/google")?.body).toEqual({ file: '{"installed":{}}', origin: expect.any(String) });
+  });
+});

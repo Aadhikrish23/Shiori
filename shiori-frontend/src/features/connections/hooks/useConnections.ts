@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useContext, useMemo } from "react";
 import {
+  getGoogleSetup,
   listConnections,
   reconnectConnection,
   removeConnection,
@@ -47,6 +48,13 @@ export const useConnections = () => {
     enabled: !!accountId,
     refetchInterval: hostedWithoutSocket ? (query) => (query.state.data?.some((c) => c.isRunning) ? RUNNING_REFRESH_MS : false) : false,
   });
+};
+
+/** The Google app's state, asked only inside Hina. Undefined while unknown: the screen then behaves as if it were set up. */
+export const useGoogleSetup = () => {
+  const accountId = useAccountId();
+  const hosted = useContext(PluginContext).connect === "link";
+  return useQuery({ queryKey: ["google-setup", accountId], queryFn: getGoogleSetup, enabled: hosted && !!accountId }).data;
 };
 
 /**
