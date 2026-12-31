@@ -22,7 +22,7 @@ Node.js + Express 5 + TypeScript. Data lives in Postgres through Prisma 7; Redis
 - `npm run db:generate`: `prisma generate`
 
 ## Data model
-Defined in `prisma/schema.prisma`, all ids are UUIDs. Every user-owned table carries a `workspace_id` (generated per account, the future Hina workspace); only the shared tag catalog does not.
+Defined in `prisma/schema.prisma`, all ids are UUIDs. Every table carries a `workspace_id` (generated per account; inside Hina it is the Hina workspace).
 - `accounts`: the person (display name, plan, `workspace_id`)
 - `login_identities`: how an account signs in. `kind` is `password` (email, scrypt hash, set once the email is verified) or `google`; unique per kind and subject
 - `verification_tokens`: hashed email-confirmation tokens (24 hours), each holding the password submitted with its sign-up
@@ -31,7 +31,7 @@ Defined in `prisma/schema.prisma`, all ids are UUIDs. Every user-owned table car
 - `labels`: the account's label definitions with tags, stored lowercase, unique per account and name
 - `label_connections`: per-connection opt-out of a label (no row means the label applies)
 - `reply_drafts`: one row per message that has a saved reply draft: ids and a link only (see Reply suggestions)
-- `tag_library` and `tag_counts`: shared tag suggestions per keyword
+- `tag_library` and `tag_counts`: tag suggestions per label name, each account's own
 
 ## Layout
 `src/routes` -> `controllers` -> `services` -> `repositories` (all Prisma calls) -> `src/db/prisma.ts`.
@@ -70,7 +70,7 @@ Two steps, two routes (both under `/api/email/:connectionId/:id/`, both need a s
 
 **Trying it.** Start the AI service (it reads `AI-Services/.env`, copy `AI-Services/.env.example`), then the backend, and open a message:
 - `AI_PROVIDER=ollama` (default): needs Ollama running locally, with `OLLAMA_URL` set to the `/api/generate` URL (for example `http://localhost:11434/api/generate`) and `OLLAMA_MODEL_FAST` to a model you have pulled. Keep the `OPENAI_API_KEY=` line in `AI-Services/.env` (it may stay empty): the OpenAI client is built when the service starts, and the service will not start without that line.
-- `AI_PROVIDER=openai`: set `OPENAI_API_KEY`; `OPENAI_MODEL` defaults to `gpt-5-mini`. The reply path sends `max_completion_tokens` and no temperature, since that is a reasoning model.
+- `AI_PROVIDER=openai`: set `OPENAI_API_KEY`; `OPENAI_MODEL` defaults to `gpt-5.4-nano`. The reply path sends `max_completion_tokens` and no temperature, since that is a reasoning model.
 - There is no NVIDIA or other base-URL setting; only these two providers exist.
 - Run it on localhost only: `cd AI-Services && venv\Scripts\activate && uvicorn app.main:app --host 127.0.0.1` (`start-dev.bat` does this). **The AI service has no authentication of its own.** Anyone who can reach its port can use your model key and send it text, so never bind it to `0.0.0.0` or put it behind a public address.
 - If the service is not running, the drawer shows "The reply assistant is not available right now." with Try again.

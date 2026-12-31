@@ -84,7 +84,7 @@ export const createLabel = async (
     },
   });
 
-  await updateTagLibrary(name, tags);
+  await updateTagLibrary(accountId, name, tags);
 
   return label;
 };
@@ -109,7 +109,7 @@ export const updateLabel = async (
   });
   if (count === 0) return null;
 
-  await updateTagLibrary(name, tags);
+  await updateTagLibrary(accountId, name, tags);
 
   return prisma.label.findFirst({ where: { id, accountId } });
 };

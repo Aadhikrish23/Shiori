@@ -185,10 +185,10 @@ test("createModule: a ctx with no AI_SERVICE_URL reports ai not_configured and c
     assert.equal(none.jobs.enqueued.length, 1);
     const p = { jobKey: jobKey!, connectionId: conn.id, workspaceId: conn.workspaceId };
     for (let attempt = 1; attempt <= 2; attempt++) {
-      await assert.rejects(runProcessJob(p, { db: none.ctx.db, handle, heartbeatMs: 60_000 }), AiUnavailable);
+      await assert.rejects(runProcessJob(p, { db: none.ctx.db, connected: none.ctx.connected, handle, heartbeatMs: 60_000 }), AiUnavailable);
       assert.equal((await runJobRepo.find(jobKey!))!.state, "waiting");
     }
-    await runProcessJob(p, { db: none.ctx.db, handle, heartbeatMs: 60_000 });
+    await runProcessJob(p, { db: none.ctx.db, connected: none.ctx.connected, handle, heartbeatMs: 60_000 });
     const row = (await runJobRepo.find(jobKey!))!;
     assert.equal(row.state, "failed");
     assert.equal(row.errorCode, "job_failed");
@@ -237,7 +237,7 @@ test("createModule: onShutdown stops every run timer, and a heartbeat tick after
     let release!: () => void;
     const gate: typeof routeJob = () => new Promise((resolve) => (release = () => resolve(undefined)));
     const p = { jobKey: jobKey!, connectionId: conn.id, workspaceId: conn.workspaceId };
-    const running = runProcessJob(p, { db: m.ctx.db, handle: gate, timers, heartbeatMs: 5 });
+    const running = runProcessJob(p, { db: m.ctx.db, connected: m.ctx.connected, handle: gate, timers, heartbeatMs: 5 });
     for (let i = 0; i < 1000 && live.size < 2; i++) await new Promise((r) => setTimeout(r, 5));
     assert.equal(ticks.length, 1, "the run started its heartbeat");
     assert.equal(live.size, 2, "heartbeat and time limit are live");
@@ -336,4 +336,14 @@ test("replyLimits: counted per workspace/user pair on the module's clock, a wind
   assert.equal(draftPassed, false, "60 drafts per window");
   limits.reset();
   assert.ok(hit("w1", "u1") && draftPassed === false);
+});
+
+// Without ctx.connected the module would read the mail of accounts that disconnected it, so it refuses to start.
+test("createModule: a host that cannot say who is connected is refused", async () => {
+  const t = testContext();
+  try {
+    await assert.rejects(async () => createModule({ ...t.ctx, connected: undefined as never }), TypeError);
+  } finally {
+    await t.standaloneDb.close();
+  }
 });

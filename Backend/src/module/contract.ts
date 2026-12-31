@@ -102,6 +102,8 @@ export interface ModuleContext {
   readonly jobs: JobsApi;
   readonly files: FilesApi;
   readonly ai: AiApi;
+  /** Whether this account has the app connected. Work done in the background asks before touching an account. */
+  connected(workspaceId: string): Promise<boolean>;
   readonly clock: () => Date;
   readonly random: () => number;
 }

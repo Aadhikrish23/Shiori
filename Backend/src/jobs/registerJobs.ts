@@ -105,6 +105,8 @@ export interface RegisterDeps {
   jobs: JobsApi;
   db: Pick<ModuleDb, "forEachWorkspace">;
   now(): Date;
+  /** Hina's answer to "has this account the app connected?". Standalone has no such switch and always says yes. */
+  connected(workspaceId: string): Promise<boolean>;
   handle?: typeof routeJob;
   tick?: typeof runSchedulerTick;
   heartbeatMs?: number;
@@ -145,7 +147,7 @@ const isNeedsReconnect = (err: unknown) => err instanceof UnrecoverableError || 
 // One delivery of a run. Safe to run twice: only the delivery that claims the waiting row does the work.
 export async function runProcessJob(
   p: ProcessPayload,
-  d: Pick<RegisterDeps, "db" | "handle" | "heartbeatMs" | "maxRunMs" | "timers">,
+  d: Pick<RegisterDeps, "db" | "connected" | "handle" | "heartbeatMs" | "maxRunMs" | "timers">,
 ): Promise<void> {
   const ids = { jobKey: p.jobKey, connectionId: p.connectionId, workspaceId: p.workspaceId };
 
@@ -157,6 +159,13 @@ export async function runProcessJob(
     if (workspaceId !== p.workspaceId) return;
     scoped = true;
     try {
+      // Jobs run per app, not per account. A run of a disconnected account is dropped and its mailbox lock freed; a
+      // duplicate delivery of a run already going removes nothing and leaves the lock alone.
+      if (!(await d.connected(workspaceId))) {
+        if (await runJobRepo.removeWaiting(p.jobKey)) await connectionRepo.resetRunLock(p.connectionId);
+        log().info("run dropped: the app is not connected for this account", ids);
+        return;
+      }
       await runInScope(p, d.handle ?? routeJob, {
         heartbeatMs: d.heartbeatMs ?? HEARTBEAT_MS,
         maxRunMs: d.maxRunMs ?? MAX_RUN_MS,
@@ -383,6 +392,7 @@ export function registerJobs(d: RegisterDeps): void {
   // Once a minute, in every workspace: first the stale runs, then the due connections.
   d.jobs.schedule(TICK_JOB, "* * * * *", () =>
     d.db.forEachWorkspace(async (workspaceId) => {
+      if (!(await d.connected(workspaceId))) return;
       await reapStale(d, workspaceId).catch((err) => log().error("reaper failed", { workspaceId, ...errorFields(err) }));
       await (d.tick ?? runSchedulerTick)({
         now: d.now,

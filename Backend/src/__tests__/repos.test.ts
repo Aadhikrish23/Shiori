@@ -40,7 +40,6 @@ const emailData = (over: Partial<Parameters<typeof msgRepo.markAsProcessed>[2]> 
 
 after(async () => {
   await prisma.account.deleteMany({ where: { displayName: { startsWith: run } } });
-  await prisma.tagLibrary.deleteMany({ where: { keyword: { startsWith: run } } });
   await prisma.$disconnect();
 });
 
@@ -497,17 +496,28 @@ test("verification tokens: single use, hashed at rest, expiry", async () => {
 
 test("tag library: concurrent updates keep exact counts", async () => {
   const kw = `${run}-concurrent`;
+  const { id } = await makeAccount("tags");
   await Promise.all(
-    Array.from({ length: 10 }, () => tagRepo.updateTagLibrary(kw, ["One", "two", "ONE"])),
+    Array.from({ length: 10 }, () => tagRepo.updateTagLibrary(id, kw, ["One", "two", "ONE"])),
   );
-  const lib = await prisma.tagLibrary.findUnique({
-    where: { keyword: kw },
+  const lib = await prisma.tagLibrary.findFirst({
+    where: { accountId: id, keyword: kw },
     include: { tags: true },
   });
   assert.equal(lib!.usageCount, 10);
   assert.equal(lib!.tags.find((t) => t.tag === "one")!.count, 10);
   assert.equal(lib!.tags.find((t) => t.tag === "two")!.count, 10);
 
-  await tagRepo.updateTagLibrary(kw, ["two"]);
-  assert.deepEqual((await tagRepo.getTopTags(kw.toUpperCase()))[0], "two");
+  await tagRepo.updateTagLibrary(id, kw, ["two"]);
+  assert.deepEqual((await tagRepo.getTopTags(id, kw.toUpperCase()))[0], "two");
+});
+
+test("tag suggestions belong to one account: another account's tags are never offered", async () => {
+  const [a, b] = [await makeAccount("tags-a"), await makeAccount("tags-b")];
+  const kw = `${run}-mine`;
+  await tagRepo.updateTagLibrary(a.id, kw, ["from-a"]);
+  assert.deepEqual(await tagRepo.getTopTags(a.id, kw), ["from-a"]);
+  assert.deepEqual(await tagRepo.getTopTags(b.id, kw), []);
+  await tagRepo.updateTagLibrary(b.id, kw, ["from-b"]);
+  assert.deepEqual(await tagRepo.getTopTags(a.id, kw), ["from-a"]);
 });

@@ -3,7 +3,7 @@
   "id": "shiori",
   "name": "Shiori",
   "description": "Email manager: label, archive and reply drafts. Never sends.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "kind": "module",
   "engines": {
     "hina": ">=0.1.0 <1.0.0"
@@ -13,52 +13,49 @@
   },
   "database": {
     "schema": "shiori",
-    "migrations": "prisma/migrations",
-    "sharedTables": [
-      "tag_library",
-      "tag_counts"
-    ]
+    "migrations": "prisma/migrations"
   },
   "requires": [
     "jobs"
   ],
+  "asksBeforeBackgroundWork": true,
   "config": [
     {
       "key": "CRYPTO_SECRET",
       "required": true,
       "secret": true,
-      "description": "Exactly 32 bytes; the key that encrypts stored Gmail tokens."
+      "description": "Protects the stored Gmail sign-ins. Exactly 32 characters; make them once with: openssl rand -hex 16. Keep a copy: without it every mailbox must be connected again."
     },
     {
       "key": "GOOGLE_CLIENT_ID",
       "required": true,
-      "description": "Google OAuth client id used to connect Gmail."
+      "description": "Client ID of your Google Cloud web application (Google Auth Platform, Clients). It ends in .apps.googleusercontent.com."
     },
     {
       "key": "GOOGLE_CLIENT_SECRET",
       "required": true,
       "secret": true,
-      "description": "Google OAuth client secret."
+      "description": "Client secret of the same Google Cloud web application."
     },
     {
       "key": "GOOGLE_CONNECT_REDIRECT_URI",
       "required": true,
-      "description": "Where Google sends the person back after they connect a mailbox."
+      "description": "Your Hina address followed by /app/shiori/connect/google, for example https://hina.example.ts.net:4443/app/shiori/connect/google. Add exactly the same text to the Google client under Authorised redirect URIs."
     },
     {
       "key": "AI_SERVICE_URL",
       "required": false,
-      "description": "Base URL of the AI service used to classify mail and suggest replies. Without it, AI features answer unavailable."
+      "description": "Optional. Address of Shiori's AI service on the server, for example http://127.0.0.1:8102. With it, mail text is sent to that service (and to OpenAI if it uses OpenAI). Without it, sorting and reply suggestions are off."
     },
     {
       "key": "AI_REPLY_TIMEOUT_MS",
       "required": false,
-      "description": "How long to wait for a reply suggestion, in milliseconds (default 45000)."
+      "description": "Optional, leave empty. How long to wait for a reply suggestion, in milliseconds (default 45000)."
     },
     {
       "key": "CONFORMANCE_PROBE",
       "required": false,
-      "description": "Test only: seeds a fake mailbox for the conformance kit. Never set this in a real install."
+      "description": "Leave empty. Only for testing: it adds a fake mailbox to every account."
     }
   ],
   "tools": [

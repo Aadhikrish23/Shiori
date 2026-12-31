@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { getTagSuggestions } from "../services/tag.service";
+import type { AuthRequest } from "../types/express";
 
 export const getSuggestions = async (req: Request, res: Response) => {
   try {
@@ -9,7 +10,7 @@ export const getSuggestions = async (req: Request, res: Response) => {
       return res.status(400).json({ message: "Keyword required" });
     }
 
-    const tags = await getTagSuggestions(keyword as string);
+    const tags = await getTagSuggestions((req as AuthRequest).user!.id, keyword as string);
 
     res.json({ tags });
   } catch (err) {
