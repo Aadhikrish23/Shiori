@@ -557,3 +557,12 @@ test.describe("hosted: setting up the Google app", () => {
     expect(state.bodies.find((b) => b.call === "PUT /setup/google")?.body).toEqual({ file: '{"installed":{}}', origin: expect.any(String) });
   });
 });
+
+test("hosted: with no Google app, a mailbox that needs a reconnect does not offer one", async ({ page }) => {
+  const state = seededState();
+  state.forced["GET /setup/google"] = { status: 200, body: { configured: false, source: "none", canChange: true, redirectUri: null } };
+  await openHost(page, state, { at: "/settings" });
+  await expect(root(page).getByRole("heading", { name: "Set up Google once" })).toBeVisible();
+  await expect(root(page).getByText("Needs reconnect")).toBeVisible();
+  await expect(root(page).getByRole("button", { name: /^Reconnect/ })).toHaveCount(0);
+});

@@ -42,10 +42,22 @@ export function parseGoogleClientFile(text: string): (GoogleClient & { redirectU
 
 type Stored = GoogleClient & { uploadedBy: string };
 
+// Null for a file that was cut short or edited by hand: Shiori then asks for the Google file again instead of not starting.
+const readStored = (bytes: Uint8Array): Stored | null => {
+  try {
+    const s = JSON.parse(Buffer.from(bytes).toString()) as Partial<Stored> | null;
+    const whole = [s?.clientId, s?.clientSecret, s?.uploadedBy].every((v) => typeof v === "string" && v !== "");
+    return whole ? (s as Stored) : null;
+  } catch {
+    return null;
+  }
+};
+
 // Writes what it loads into `settings`, where every Gmail caller already looks.
 export async function openGoogleApp(
   files: FilesApi,
   settings: Pick<ShioriSettings, "googleClientId" | "googleClientSecret">,
+  onDamaged: () => void = () => {},
 ): Promise<GoogleAppStore> {
   const fromConfig = !!settings.googleClientId;
   let stored: Stored | null = null;
@@ -57,7 +69,11 @@ export async function openGoogleApp(
   };
   if (!fromConfig) {
     const bytes = await files.get(FILE);
-    if (bytes) apply(JSON.parse(Buffer.from(bytes).toString()) as Stored);
+    if (bytes) {
+      const read = readStored(bytes);
+      if (read) apply(read);
+      else onDamaged();
+    }
   }
 
   const mayChange = (userId: string) => !fromConfig && (!stored || stored.uploadedBy === userId);

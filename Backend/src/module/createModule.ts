@@ -31,7 +31,9 @@ export const createModule: CreateModule = async (ctx: ModuleContext): Promise<Hi
       get: (_target, key: string) => (key === "CRYPTO_SECRET" ? cryptoSecret : ctx.config[key]),
     }),
   );
-  const googleApp = await openGoogleApp(ctx.files, settings);
+  const googleApp = await openGoogleApp(ctx.files, settings, () =>
+    ctx.logger.error("keys/google-app.json is damaged: upload the Google file again"),
+  );
   const budget = new Budget();
   const replyLimits = createReplyLimits();
   const pool = ctx.db.createPool(pg.Pool);

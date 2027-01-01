@@ -198,6 +198,7 @@ const ConnectionsPanel = () => {
               key={connection.id}
               connection={connection}
               colorIndex={colors[connection.id] ?? 0}
+              canReconnect={!googleMissing}
               onRemove={(c) => {
                 setRemoveError(null);
                 setTarget(c);

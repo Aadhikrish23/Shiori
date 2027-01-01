@@ -51,14 +51,17 @@ function extractBody(payload: any): string {
   return getBody(payload) || "";
 }
 
-// Google gives up on a grant with `invalid_grant`, or answers 401 even after the client refreshed.
+// Google gives up on a grant with `invalid_grant`, answers `unauthorized_client` for a token issued to another Google
+// app (the uploaded one was replaced), or answers 401 even after the client refreshed.
+const LOST_GRANT = ["invalid_grant", "unauthorized_client"];
+
 // HTTP status of a Google error, wherever the client library put it (number or string).
 const statusOf = (err: any): number => Number(err?.code ?? err?.status ?? err?.response?.status);
 
 const needsReconnect = (err: any): boolean => {
   if (err instanceof ReconnectRequired) return true;
-  if (err?.response?.data?.error === "invalid_grant") return true;
-  if (typeof err?.message === "string" && err.message.includes("invalid_grant")) return true;
+  if (LOST_GRANT.includes(err?.response?.data?.error)) return true;
+  if (typeof err?.message === "string" && LOST_GRANT.some((e) => err.message.includes(e))) return true;
   return statusOf(err) === 401;
 };
 

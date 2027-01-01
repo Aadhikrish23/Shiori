@@ -12,7 +12,7 @@ export async function resolveCryptoSecret(configured: string | undefined, files:
   const stored = await files.get(FILE);
   if (stored) {
     const secret = Buffer.from(stored).toString();
-    if (Buffer.byteLength(secret) !== 32) throw new SettingsError("The stored encryption secret is not 32 bytes");
+    if (Buffer.byteLength(secret) !== 32) throw new SettingsError(`The stored encryption secret is not 32 bytes: restore ${FILE} in Shiori's files folder from a backup`);
     return secret;
   }
   const made = randomBytes(16).toString("hex");

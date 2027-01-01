@@ -21,6 +21,8 @@ export function redirectUriFor(origin: unknown): string | null {
   }
 }
 
+export const isGoogleNotSetUp = (err: unknown): boolean => err instanceof ProblemError && err.code === "google_not_set_up";
+
 export function assertGoogleSetUp(): void {
   const { googleClientId, googleClientSecret } = runtime().settings;
   if (!googleClientId || !googleClientSecret) {
