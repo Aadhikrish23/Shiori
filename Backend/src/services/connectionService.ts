@@ -5,6 +5,7 @@ import * as connectionRepo from "../repositories/connectionRepo";
 import { AlreadyConnected } from "../repositories/connectionRepo";
 import { decrypt, encrypt } from "../utils/crypto";
 import { errorFields } from "../utils/logFields";
+import { assertGoogleSetUp } from "./googleRedirect";
 
 // The state kept in the session between /start and /callback. A reconnect carries the connection id.
 export type ConnectState = { nonce: string; createdAt: number; reconnectId?: string };
@@ -40,18 +41,20 @@ export type GoogleConnectResult = {
 
 // The network seam of mailbox connect; tests replace it.
 export interface GoogleConnectClient {
-  exchangeCode(code: string): Promise<GoogleConnectResult>;
+  /** `redirectUri` is the one the consent URL carried, when it is not the configured one. */
+  exchangeCode(code: string, redirectUri?: string): Promise<GoogleConnectResult>;
   revoke(token: string): Promise<void>;
 }
 
-const newOAuthClient = () => {
+const newOAuthClient = (redirectUri?: string) => {
+  assertGoogleSetUp();
   const s = runtime().settings;
-  return new google.auth.OAuth2(s.googleClientId, s.googleClientSecret, s.googleConnectRedirectUri);
+  return new google.auth.OAuth2(s.googleClientId, s.googleClientSecret, redirectUri ?? s.googleConnectRedirectUri);
 };
 
 const realClient: GoogleConnectClient = {
-  async exchangeCode(code) {
-    const client = newOAuthClient();
+  async exchangeCode(code, redirectUri) {
+    const client = newOAuthClient(redirectUri);
     const { tokens } = await client.getToken(code);
     if (!tokens.access_token) throw new Error("Google returned no access token");
     client.setCredentials(tokens);
@@ -84,8 +87,8 @@ export const setOnConnectionRemoved = (fn: RemovedHook | null) => {
 // ---------- connect ----------
 
 // The Google consent URL both connect flows send the user to; `state` is whatever the flow verifies on the way back.
-export const buildGoogleAuthUrl = (state: string): string =>
-  newOAuthClient().generateAuthUrl({
+export const buildGoogleAuthUrl = (state: string, redirectUri?: string): string =>
+  newOAuthClient(redirectUri).generateAuthUrl({
     access_type: "offline",
     prompt: "consent",
     include_granted_scopes: false,
@@ -139,12 +142,13 @@ export const finishGoogleConnect = async (
   accountId: string,
   code: string,
   reconnectId?: string,
+  redirectUri?: string,
 ): Promise<{ connectionId: string } | { error: ConnectError }> => {
   if (!code) return { error: "google_failed" };
 
   let result: GoogleConnectResult;
   try {
-    result = await client.exchangeCode(code);
+    result = await client.exchangeCode(code, redirectUri);
   } catch (e) {
     // Never log the error object: it can carry the request, code included.
     log().error("google connect exchange failed", errorFields(e));

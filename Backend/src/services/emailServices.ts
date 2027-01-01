@@ -5,6 +5,7 @@ import { getProvider } from "./messageService";
 import * as messageService from "./messageService";
 import { resolveOwnedConnections } from "./connectionScope";
 import { MessageNotFound, ReconnectRequired } from "./providers";
+import { isGoogleNotSetUp } from "./googleRedirect";
 import { EmailAction, EmailType } from "../generated/prisma/enums";
 
 // A filter value the API does not know is a client mistake, not "no filter".
@@ -54,6 +55,7 @@ export const getEmailList = async (
     label: text(query.label),
     text: options.text,
     isArchived: query.isArchived === "true",
+    notArchived: query.inInbox === "true",
     isImportant: query.isImportant === "true",
     page,
     limit,
@@ -102,7 +104,7 @@ export const getEmailOverview = async (accountId: string, connectionIds?: unknow
         const total = await (await getProvider(c.id)).countMessages();
         return { total, processed, unprocessed: Math.max(total - processed, 0) };
       } catch (err) {
-        if (!(err instanceof ReconnectRequired)) throw err;
+        if (!(err instanceof ReconnectRequired) && !isGoogleNotSetUp(err)) throw err;
         skipped.push(c.id);
         return { total: 0, processed, unprocessed: 0 };
       }
@@ -135,7 +137,7 @@ export const archiveNoiseEmails = async (accountId: string, connectionIds?: unkn
     try {
       provider = await getProvider(c.id);
     } catch (err) {
-      if (err instanceof ReconnectRequired) continue;
+      if (err instanceof ReconnectRequired || isGoogleNotSetUp(err)) continue;
       throw err;
     }
     for (const email of noise) {

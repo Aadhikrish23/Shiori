@@ -12,7 +12,8 @@ import AddMailboxButton from "../components/AddMailboxButton";
 import ConnectionCard from "../components/ConnectionCard";
 import RemoveConnectionDialog from "../components/RemoveConnectionDialog";
 import { useUrlParams } from "../../email/hooks/useUrlParams";
-import { useConnectionColors, useConnections, useRemoveConnection } from "../hooks/useConnections";
+import GoogleSetup from "../components/GoogleSetup";
+import { useConnectionColors, useConnections, useGoogleSetup, useRemoveConnection } from "../hooks/useConnections";
 
 type Flash =
   | { kind: "connected"; id: string }
@@ -131,16 +132,18 @@ const ConnectionsPanel = () => {
   // A connected notice names the address, so it waits for the list instead of flashing a nameless version.
   const showFlash = !!content;
   const hasConnections = !!data && data.length > 0;
+  const googleSetup = useGoogleSetup();
+  const googleMissing = googleSetup?.configured === false;
 
   return (
-    <section aria-labelledby="connections-heading">
+    <section aria-labelledby="connections-heading" className="flex flex-col">
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <h2 id="connections-heading" ref={headingRef} tabIndex={-1} className="text-lg outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
             Connections
           </h2>
         </div>
-        {hasConnections && <AddMailboxButton variant="secondary" />}
+        {hasConnections && !googleMissing && <AddMailboxButton variant="secondary" />}
       </div>
 
       {showFlash && content && (
@@ -152,6 +155,14 @@ const ConnectionsPanel = () => {
         >
           {content.body}
         </Notice>
+      )}
+
+      {/* Until there is a Google app its steps come first; afterwards it is a footnote under the mailboxes. One element
+          either way, so what it just said ("Saved") survives the move. */}
+      {googleSetup && (
+        <div className={googleMissing ? undefined : "order-last mt-4"}>
+          <GoogleSetup status={googleSetup} />
+        </div>
       )}
 
       {isPending && (
@@ -180,7 +191,7 @@ const ConnectionsPanel = () => {
         <EmptyState
           icon={Mail}
           title="Connect your first mailbox"
-          action={<AddMailboxButton size="md" />}
+          action={googleMissing ? undefined : <AddMailboxButton size="md" />}
         >
           Shiori reads and sorts the mail in a Gmail mailbox once you connect it. You can add more later, and every message will say which mailbox it came from.
         </EmptyState>
@@ -193,6 +204,7 @@ const ConnectionsPanel = () => {
               key={connection.id}
               connection={connection}
               colorIndex={colors[connection.id] ?? 0}
+              canReconnect={!googleMissing}
               onRemove={(c) => {
                 setRemoveError(null);
                 setTarget(c);

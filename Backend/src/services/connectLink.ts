@@ -20,7 +20,7 @@ const STATE_INFO = "shiori/connect-state";
 // The route caps both inputs at this length; a longer state cannot be ours.
 const MAX_STATE_LENGTH = 2048;
 
-type Claims = { v: number; uid: string; wid: string; nonce: string; iat: number; rid?: string };
+type Claims = { v: number; uid: string; wid: string; nonce: string; iat: number; rid?: string; ru?: string };
 
 const subkey = (): Buffer =>
   Buffer.from(crypto.hkdfSync("sha256", Buffer.from(runtime().settings.cryptoSecret), Buffer.alloc(0), STATE_INFO, 32));
@@ -57,6 +57,7 @@ const verify = (auth: AuthInfo, state: unknown): Claims | null => {
   if (!claims || typeof claims !== "object" || claims.v !== STATE_VERSION) return null;
   if (typeof claims.uid !== "string" || typeof claims.wid !== "string" || typeof claims.nonce !== "string") return null;
   if (claims.rid !== undefined && typeof claims.rid !== "string") return null;
+  if (claims.ru !== undefined && typeof claims.ru !== "string") return null;
   if (claims.uid !== auth.userId || claims.wid !== auth.workspaceId) return null;
   const age = runtime().now().getTime() - Number(claims.iat);
   if (typeof claims.iat !== "number" || !Number.isFinite(age) || age < 0 || age > CONNECT_STATE_TTL_MS) return null;
@@ -65,7 +66,11 @@ const verify = (auth: AuthInfo, state: unknown): Claims | null => {
 
 // The Google URL to send the user to. A reconnect must name a connection the caller owns (looked up through their own
 // account, so a connection of another user or workspace looks exactly like a missing one); null otherwise.
-export async function startLink(auth: AuthInfo, reconnectId?: string): Promise<{ url: string } | null> {
+export async function startLink(
+  auth: AuthInfo,
+  reconnectId?: string,
+  redirectUri?: string,
+): Promise<{ url: string } | null> {
   if (reconnectId !== undefined && !(await connectionRepo.findOwned(auth.userId, reconnectId))) return null;
   const state = sign({
     v: STATE_VERSION,
@@ -74,8 +79,9 @@ export async function startLink(auth: AuthInfo, reconnectId?: string): Promise<{
     nonce: crypto.randomBytes(16).toString("base64url"),
     iat: runtime().now().getTime(),
     ...(reconnectId !== undefined ? { rid: reconnectId } : {}),
+    ...(redirectUri !== undefined ? { ru: redirectUri } : {}),
   });
-  return { url: buildGoogleAuthUrl(state) };
+  return { url: buildGoogleAuthUrl(state, redirectUri) };
 }
 
 // Finishes the connect from the shell page's `{ code, state }`. Nothing is exchanged with Google until the state checks out.
@@ -87,5 +93,5 @@ export async function completeLink(
 ): Promise<{ connectionId: string } | { error: ConnectError }> {
   const claims = verify(auth, state);
   if (!claims) return { error: "state" };
-  return finishGoogleConnect(auth.userId, code, claims.rid);
+  return finishGoogleConnect(auth.userId, code, claims.rid, claims.ru);
 }

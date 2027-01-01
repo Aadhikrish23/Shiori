@@ -15,6 +15,8 @@ interface Props {
   connection: Connection;
   /** Palette slot from the mailbox's position in the account's list. */
   colorIndex: number;
+  /** False while there is no Google app to reconnect through. */
+  canReconnect: boolean;
   onRemove: (connection: Connection) => void;
   /** The server says this mailbox no longer exists (a schedule call answered 404). */
   onGone: (connection: Connection) => void;
@@ -24,7 +26,7 @@ interface Props {
  * One mailbox as a small ledger: the chip and its actions on top, then Status, Last processed and Schedule as labelled
  * rows. Status is always words plus an icon.
  */
-const ConnectionCard = ({ connection, colorIndex, onRemove, onGone }: Props) => {
+const ConnectionCard = ({ connection, colorIndex, canReconnect, onRemove, onGone }: Props) => {
   const needsReconnect = connection.status === "needs_reconnect";
   const reconnect = useReconnect();
   // Inside Hina the browser goes to Google with window.location.assign, after a link call that needs no session cookie.
@@ -114,7 +116,7 @@ const ConnectionCard = ({ connection, colorIndex, onRemove, onGone }: Props) => 
       )}
 
       <div className="flex flex-wrap gap-2 [&>*]:flex-1 sm:col-start-2 sm:row-start-1 sm:[&>*]:flex-none">
-        {needsReconnect && (
+        {needsReconnect && canReconnect && (
           <Button size="sm" loading={opening} onClick={startReconnect} aria-label={opening ? undefined : `Reconnect ${connection.address}`}>
             {!opening && <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />}
             {opening ? "Opening Google" : "Reconnect"}

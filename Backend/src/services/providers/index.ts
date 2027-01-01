@@ -4,6 +4,7 @@ import { FakeMailbox, isProbeConnection } from "../../module/probe";
 import * as connectionRepo from "../../repositories/connectionRepo";
 import { decrypt, encrypt } from "../../utils/crypto";
 import { errorFields } from "../../utils/logFields";
+import { assertGoogleSetUp } from "../googleRedirect";
 import { GmailProvider } from "./gmailProvider";
 import { MailProvider, ReconnectRequired } from "./types";
 
@@ -27,6 +28,7 @@ export async function providerFor(
   // Only when the conformance probe setting is on, and only for the probe's own address.
   if (isProbeConnection(connection)) return new FakeMailbox();
 
+  assertGoogleSetUp();
   const settings = runtime().settings;
   const oAuth2Client = new google.auth.OAuth2(
     settings.googleClientId,

@@ -34,7 +34,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
   }, [hosted]);
 
   return (
-    <div className={hosted ? "flex flex-1 bg-bg" : "min-h-screen bg-bg md:flex"}>
+    <div className={hosted ? "flex min-h-screen flex-1 bg-bg" : "min-h-screen bg-bg md:flex"}>
       <a
         href={skipHref}
         onClick={onSkip}

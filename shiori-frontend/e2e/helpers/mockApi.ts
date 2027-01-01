@@ -862,6 +862,7 @@ const routes: Array<[string, RegExp, Handler]> = [
       if (q.get("label")) rows = rows.filter((e) => e.category === q.get("label"));
       // Archived messages are listed too unless asked for alone (isArchived=true is "only archived", never "hide them").
       if (q.get("isArchived") === "true") rows = rows.filter((e) => e.isArchived);
+      if (q.get("inInbox") === "true") rows = rows.filter((e) => !e.isArchived);
       if (q.get("isImportant") === "true") rows = rows.filter((e) => e.isImportant);
       rows.sort((a, b) => Date.parse(b.processedAt) - Date.parse(a.processedAt));
       const data = rows.slice((page - 1) * limit, page * limit).map((e) => emailView(state, e));
@@ -1108,6 +1109,8 @@ export async function mockApi(page: Page, state: MockState = emptyState()): Prom
     state.bodies.push({ call: `${method} ${path}`, body });
     const forced = state.forced[`${method} ${path}`];
     if (forced) return json(route, forced.status, forced.body);
+    // Hosted screens ask whether the Google app is there; unless a test says otherwise it is configured by the host.
+    if (method === "GET" && path === "/setup/google") return json(route, 200, { configured: true, source: "config", canChange: false, redirectUri: null });
     for (const [m, re, handler] of routes) {
       if (m !== method) continue;
       const match = re.exec(path);

@@ -43,6 +43,9 @@ const mailboxBox = (page: Page, address: string) => mailboxFilter(page).getByRol
 const urlIds = (page: Page) => new URL(page.url()).searchParams.get("connectionIds");
 const lastList = (state: MockState) => decodeURIComponent([...state.urls].reverse().find((u) => u.startsWith("GET /email/list"))!);
 
+/** One of the "Show" buttons over the list. */
+const show = (page: Page, name: string) => page.getByRole("group", { name: "Show", exact: true }).getByRole("radio", { name, exact: true });
+
 test.describe("merged list", () => {
   test("one page title, and the mail of every mailbox in one list, each row with its address chip", async ({ page }) => {
     await open(page);
@@ -168,7 +171,7 @@ test.describe("mailbox filter", () => {
     await expect(mailboxBox(page, A)).toBeChecked();
     await expect(mailboxBox(page, B)).toBeChecked();
     await expect(mailboxBox(page, C)).not.toBeChecked();
-    await expect(page.getByLabel("Action")).toHaveValue("needs_action");
+    await expect(show(page, "Needs action")).toBeChecked();
     await expect(page.getByLabel("Type")).toHaveValue("primary");
     await expect(page.getByLabel("Label")).toHaveValue("Finance");
     await page.reload();
@@ -207,10 +210,10 @@ test.describe("mailbox filter", () => {
 test.describe("filters and pages", () => {
   test("action, type and label filters ask the server", async ({ page }) => {
     const { state } = await open(page);
-    await page.getByLabel("Action").selectOption("needs_action");
+    await show(page, "Needs action").click();
     await expect(rows(page)).toHaveCount(2);
     expect(lastList(state)).toContain("action=needs_action");
-    await page.getByLabel("Action").selectOption("");
+    await show(page, "All").click();
     await page.getByLabel("Type").selectOption("update");
     await expect(rows(page)).toHaveCount(1);
     await page.getByLabel("Type").selectOption("");
@@ -227,7 +230,7 @@ test.describe("filters and pages", () => {
         Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(el, value);
         el.dispatchEvent(new Event("change", { bubbles: true }));
       };
-      set("filter-action", "needs_action");
+      (document.getElementById("filter-action-needs_action") as HTMLInputElement).click();
       set("filter-type", "primary");
     });
     await expect.poll(() => new URL(page.url()).search).toContain("action=needs_action");
@@ -238,11 +241,11 @@ test.describe("filters and pages", () => {
     const state = threeMailboxes();
     state.emails[1].isArchived = true;
     const { state: s } = await open(page, state);
-    await page.getByLabel("Action").selectOption("archived");
+    await show(page, "Archived").click();
     await expect(rows(page)).toHaveCount(1);
     expect(lastList(s)).toContain("isArchived=true");
     expect(lastList(s)).not.toContain("action=");
-    await page.getByLabel("Action").selectOption("important");
+    await show(page, "Important").click();
     await expect(rows(page)).toHaveCount(2);
     expect(lastList(s)).toContain("isImportant=true");
   });
@@ -1278,7 +1281,7 @@ test.describe("phone first screen and the one-pattern controls", () => {
     const box = (await first.boundingBox())!;
     expect(box.y + box.height, "the whole first message is inside the first screen (844 px)").toBeLessThanOrEqual(844);
     await expect(mailboxFilter(page)).toBeHidden();
-    await expect(page.getByLabel("Action")).toBeHidden();
+    await expect(show(page, "All")).toBeHidden();
     await expect(page.getByRole("region", { name: "Mailboxes" })).toBeHidden();
 
     const mailboxes = page.getByRole("button", { name: /^Mailboxes\b/ });
@@ -1338,7 +1341,7 @@ test.describe("phone first screen and the one-pattern controls", () => {
     await expect(page.getByRole("button", { name: /^Filters\b/ })).toBeHidden();
     await expect(page.getByRole("button", { name: /^Mailboxes\b/ })).toBeHidden();
     await expect(mailboxFilter(page)).toBeVisible();
-    await expect(page.getByLabel("Action")).toBeVisible();
+    await expect(show(page, "All")).toBeVisible();
     await expect(page.getByRole("region", { name: "Mailboxes" })).toBeVisible();
   });
 

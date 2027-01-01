@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import Ajv2020 from "ajv/dist/2020";
 import { Budget } from "../module/budget";
-import { SettingsError, settingsFrom } from "../module/settings";
+import { settingsFrom } from "../module/settings";
 import { buildTools } from "../module/tools";
 
 // hina.module.json is what the Hina host reads; these tests keep it in step with the code it describes. None of them
@@ -98,18 +98,8 @@ test("manifest: config keys equal the keys settingsFrom reads", () => {
   settingsFrom(spy);
   assert.deepEqual(manifest.config.map((c) => c.key).sort(), [...read].sort());
 
-  // `required` means: leaving the key out is an error that names it.
-  const full: Record<string, string> = {};
-  for (const key of read) full[key] = key === "CRYPTO_SECRET" ? "0123456789abcdef0123456789abcdef" : "1";
-  for (const entry of manifest.config) {
-    const without = { ...full };
-    delete without[entry.key];
-    if (entry.required) {
-      assert.throws(() => settingsFrom(without), (e) => e instanceof SettingsError && e.message.includes(entry.key), entry.key);
-    } else {
-      assert.doesNotThrow(() => settingsFrom(without), entry.key);
-    }
-  }
+  // Nothing has to be typed to install: every key is optional.
+  assert.deepEqual(manifest.config.filter((c) => c.required), []);
   const secrets = manifest.config.filter((c) => c.secret).map((c) => c.key).sort();
   assert.deepEqual(secrets, ["CRYPTO_SECRET", "GOOGLE_CLIENT_SECRET"]);
 });

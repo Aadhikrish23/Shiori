@@ -37,12 +37,16 @@ test("settings: missing required keys are listed by name only", () => {
       e instanceof SettingsError &&
       e.message.includes("CRYPTO_SECRET") &&
       e.message.includes("GOOGLE_CLIENT_SECRET") &&
-      e.message.includes("GOOGLE_CONNECT_REDIRECT_URI") &&
       !e.message.includes("GOOGLE_CLIENT_ID") &&
       !e.message.includes("client-id-VALUE"),
   );
-  // Blank counts as missing.
+  // Blank counts as missing, and half a Google app is reported.
   assert.throws(() => settingsFrom({ ...good, GOOGLE_CLIENT_ID: "   " }), /GOOGLE_CLIENT_ID/);
+});
+
+test("settings: the Google app and the redirect address may be left out", () => {
+  const s = settingsFrom({ CRYPTO_SECRET: KEY });
+  assert.deepEqual([s.googleClientId, s.googleClientSecret, s.googleConnectRedirectUri], [undefined, undefined, undefined]);
 });
 
 test("settings: CRYPTO_SECRET of 31 bytes is refused", () => {

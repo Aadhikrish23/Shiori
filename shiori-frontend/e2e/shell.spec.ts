@@ -224,7 +224,7 @@ test("@shots shell and gallery screenshots", async ({ page, isMobile }, testInfo
     await page.addInitScript((t) => localStorage.setItem("theme", t), theme);
     await page.goto("/dashboard");
     await expect(page.getByRole("main")).toBeVisible();
-    await expect(page.getByText("Labels in use")).toBeVisible();
+    await expect(page.getByRole("list", { name: "Messages by label" })).toBeVisible();
     await page.screenshot({ path: `e2e/screenshots/dashboard-${theme}-${name}.png` });
     await page.goto("/dev/ui");
     await expect(page.getByRole("heading", { name: "Components" })).toBeVisible();

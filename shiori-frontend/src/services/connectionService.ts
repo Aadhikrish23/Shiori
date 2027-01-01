@@ -50,8 +50,31 @@ export const removeConnection = async (id: string): Promise<void> => {
  * request carries its JSON content type through the host's fetcher.
  */
 export const startConnect = async (reconnectId?: string): Promise<string> => {
-  const res = await API.post<{ url: string }>("/connections/google/link", reconnectId === undefined ? {} : { reconnectId });
+  const origin = window.location.origin;
+  const res = await API.post<{ url: string }>("/connections/google/link", reconnectId === undefined ? { origin } : { reconnectId, origin });
   return res.data.url;
+};
+
+/** Whether the Google app is there (Hina only; standalone has it in its environment). Never carries the secret. */
+export interface GoogleSetupStatus {
+  configured: boolean;
+  source: "config" | "file" | "none";
+  canChange: boolean;
+  redirectUri: string | null;
+}
+
+export const getGoogleSetup = async (): Promise<GoogleSetupStatus> => {
+  const res = await API.get<GoogleSetupStatus>("/setup/google", { params: { origin: window.location.origin } });
+  return res.data;
+};
+
+export const uploadGoogleApp = async (file: string): Promise<{ redirectListed: boolean }> => {
+  const res = await API.put<{ redirectListed: boolean }>("/setup/google", { file, origin: window.location.origin });
+  return res.data;
+};
+
+export const removeGoogleApp = async (): Promise<void> => {
+  await API.delete("/setup/google");
 };
 
 /** Why finishing a connect failed: one of the backend's ConnectError codes (see features/connections/connectErrors.ts), `google_failed` when there is no answer. */

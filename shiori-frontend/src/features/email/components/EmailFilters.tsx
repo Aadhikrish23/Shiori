@@ -10,7 +10,17 @@ interface Props {
 
 const sr = "sr-only";
 
-/** Label, action and type filters. They live in the URL (useEmailFilters); each has a hidden but real label. */
+const SHOW: Array<[ActionFilter, string]> = [
+  ["", "All"],
+  ["needs_action", "Needs action"],
+  ["waiting", "Waiting"],
+  ["info", "Info"],
+  ["noise", "Noise"],
+  ["archived", "Archived"],
+  ["important", "Important"],
+];
+
+/** What to show (as buttons), then label and type. They live in the URL (useEmailFilters). */
 const EmailFilters = ({ filters, onChange }: Props) => {
   const { data: labels = [] } = useLabels();
   // A label from the URL that no longer exists still has to show as chosen, or the select would lie about the list.
@@ -18,6 +28,19 @@ const EmailFilters = ({ filters, onChange }: Props) => {
 
   return (
     <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+      <fieldset className="col-span-2 flex w-full flex-wrap gap-1.5">
+        <legend className={sr}>Show</legend>
+        {SHOW.map(([value, name]) => (
+          <label
+            key={value}
+            className="relative inline-flex min-h-11 cursor-pointer items-center rounded-control border border-line-strong bg-surface px-3 text-sm font-medium text-ink has-checked:border-accent has-checked:bg-accent has-checked:text-accent-ink sm:min-h-8"
+          >
+            <input type="radio" name="filter-action" id={`filter-action-${value || "all"}`} className="absolute inset-0 cursor-pointer appearance-none rounded-control focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent" checked={filters.action === value} onChange={() => onChange({ action: value })} />
+            {name}
+          </label>
+        ))}
+      </fieldset>
+
       <label htmlFor="filter-label" className={sr}>
         Label
       </label>
@@ -28,19 +51,6 @@ const EmailFilters = ({ filters, onChange }: Props) => {
             {name.charAt(0).toUpperCase() + name.slice(1)}
           </option>
         ))}
-      </Select>
-
-      <label htmlFor="filter-action" className={sr}>
-        Action
-      </label>
-      <Select id="filter-action" className="sm:w-44" value={filters.action} onChange={(e) => onChange({ action: e.target.value as ActionFilter })}>
-        <option value="">All actions</option>
-        <option value="needs_action">Needs action</option>
-        <option value="info">Info</option>
-        <option value="waiting">Waiting</option>
-        <option value="noise">Noise</option>
-        <option value="archived">Archived</option>
-        <option value="important">Important</option>
       </Select>
 
       <label htmlFor="filter-type" className={sr}>

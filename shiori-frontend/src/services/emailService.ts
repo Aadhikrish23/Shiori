@@ -86,6 +86,8 @@ export interface ListParams {
   type?: EmailType;
   isArchived?: boolean;
   isImportant?: boolean;
+  /** Only what has not been archived. */
+  inInbox?: boolean;
 }
 
 /** `connectionIds` as the backend reads it from a URL: one comma-separated value. Nothing at all means every mailbox. */

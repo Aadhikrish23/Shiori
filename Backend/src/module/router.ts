@@ -5,11 +5,15 @@ import { createMessageRoutes } from "../routes/emailRoutes";
 import labelConfigRoutes from "../routes/labelConfig.routes";
 import scheduleRoutes from "../routes/schedule.routes";
 import { meHandler } from "./auth";
+import { createGoogleSetupRoutes } from "../controllers/googleSetupController";
+import type { GoogleAppStore } from "./googleApp";
 
 export interface RouterOptions {
   // Puts the caller's account on `req.user` (Hina: createAuthenticated(ctx.auth.getAuth); standalone: the session guards
   // that app.ts mounts in front, so a pass-through here). A request it refuses never reaches a Shiori route.
   authenticated: RequestHandler;
+  // Inside Hina: the screen that uploads the Google app.
+  googleApp?: GoogleAppStore;
   // Mount the tag router.
   tags?: boolean;
   // Per-account limits of the two reply routes. Without them there is no limit.
@@ -37,6 +41,7 @@ export function createShioriRouter(o: RouterOptions): Router {
 
   router.use("/api/labels", authenticated, labelConfigRoutes);
   router.use("/api/schedule", authenticated, scheduleRoutes);
+  if (o.googleApp) router.use("/api/setup/google", authenticated, createGoogleSetupRoutes(o.googleApp));
 
   if (o.tags) {
     // Loaded on demand so tests that never use tags do not pull in its controller.

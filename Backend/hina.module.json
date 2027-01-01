@@ -3,7 +3,7 @@
   "id": "shiori",
   "name": "Shiori",
   "description": "Email manager: label, archive and reply drafts. Never sends.",
-  "version": "0.2.0",
+  "version": "0.4.0",
   "kind": "module",
   "engines": {
     "hina": ">=0.1.0 <1.0.0"
@@ -22,25 +22,25 @@
   "config": [
     {
       "key": "CRYPTO_SECRET",
-      "required": true,
+      "required": false,
       "secret": true,
-      "description": "Protects the stored Gmail sign-ins. Exactly 32 characters; make them once with: openssl rand -hex 16. Keep a copy: without it every mailbox must be connected again."
+      "description": "Leave empty: Shiori makes one and keeps it with its files. Only for an install that already has a secret (exactly 32 characters)."
     },
     {
       "key": "GOOGLE_CLIENT_ID",
-      "required": true,
-      "description": "Client ID of your Google Cloud web application (Google Auth Platform, Clients). It ends in .apps.googleusercontent.com."
+      "required": false,
+      "description": "Leave empty and upload your Google file inside Shiori instead. If set, the secret must be set too."
     },
     {
       "key": "GOOGLE_CLIENT_SECRET",
-      "required": true,
+      "required": false,
       "secret": true,
-      "description": "Client secret of the same Google Cloud web application."
+      "description": "Leave empty and upload your Google file inside Shiori instead. If set, the ID must be set too."
     },
     {
       "key": "GOOGLE_CONNECT_REDIRECT_URI",
-      "required": true,
-      "description": "Your Hina address followed by /app/shiori/connect/google, for example https://hina.example.ts.net:4443/app/shiori/connect/google. Add exactly the same text to the Google client under Authorised redirect URIs."
+      "required": false,
+      "description": "Leave empty: Shiori uses the address you open it on. If set, it is your Hina address followed by /app/shiori/connect/google."
     },
     {
       "key": "AI_SERVICE_URL",
