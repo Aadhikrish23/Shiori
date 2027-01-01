@@ -156,6 +156,7 @@ export const list = async (
     limit: number;
     isImportant: boolean;
     isArchived: boolean;
+    notArchived?: boolean;
   },
 ) => {
   const where: Prisma.ProcessedMessageWhereInput = {
@@ -176,6 +177,7 @@ export const list = async (
   }
   if (filters.isImportant) where.isImportant = true;
   if (filters.isArchived) where.isArchived = true;
+  else if (filters.notArchived) where.isArchived = false;
 
   const skip = (filters.page - 1) * filters.limit;
 

@@ -55,6 +55,7 @@ export const getEmailList = async (
     label: text(query.label),
     text: options.text,
     isArchived: query.isArchived === "true",
+    notArchived: query.inInbox === "true",
     isImportant: query.isImportant === "true",
     page,
     limit,

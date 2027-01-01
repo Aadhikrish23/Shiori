@@ -224,7 +224,6 @@ const Emails = () => {
           </div>
 
           <div id="emails-panel-mailboxes" className={cn("flex flex-col gap-5", phoneOnly(panels.mailboxes))}>
-            <MailboxStatus />
             <ConnectionFilter selection={selection} />
           </div>
 
@@ -265,6 +264,11 @@ const Emails = () => {
               <div className={page && page.data.length > 0 ? "overflow-hidden rounded-panel border border-line bg-surface" : undefined}>{body}</div>
             )}
             <Pagination pagination={page?.pagination} onPageChange={(next) => update({ page: next })} />
+          </div>
+
+          {/* When each mailbox next runs: worth having, but below the mail. */}
+          <div className={phoneOnly(panels.mailboxes)}>
+            <MailboxStatus />
           </div>
         </div>
       )}

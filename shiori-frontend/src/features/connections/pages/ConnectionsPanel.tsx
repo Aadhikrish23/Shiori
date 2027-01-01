@@ -136,7 +136,7 @@ const ConnectionsPanel = () => {
   const googleMissing = googleSetup?.configured === false;
 
   return (
-    <section aria-labelledby="connections-heading">
+    <section aria-labelledby="connections-heading" className="flex flex-col">
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <h2 id="connections-heading" ref={headingRef} tabIndex={-1} className="text-lg outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
@@ -157,7 +157,13 @@ const ConnectionsPanel = () => {
         </Notice>
       )}
 
-      {googleSetup && <GoogleSetup status={googleSetup} />}
+      {/* Until there is a Google app its steps come first; afterwards it is a footnote under the mailboxes. One element
+          either way, so what it just said ("Saved") survives the move. */}
+      {googleSetup && (
+        <div className={googleMissing ? undefined : "order-last mt-4"}>
+          <GoogleSetup status={googleSetup} />
+        </div>
+      )}
 
       {isPending && (
         <div role="status" className="space-y-3">

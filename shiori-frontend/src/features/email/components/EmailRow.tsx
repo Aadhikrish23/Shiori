@@ -32,7 +32,8 @@ const EmailRow = ({ email, colorIndex, busy, onOpen, onAction }: Props) => {
   const subject = email.subject || "(No subject)";
   return (
     <li className="relative flex items-start gap-2 px-4 py-3 transition-colors duration-[120ms] ease-out-soft hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)]">
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 lg:grid lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-x-6">
+        <div className="min-w-0">
         <button
           type="button"
           aria-haspopup="dialog"
@@ -41,9 +42,14 @@ const EmailRow = ({ email, colorIndex, busy, onOpen, onAction }: Props) => {
         >
           {subject}
         </button>
-        <p className="truncate text-sm text-muted">{email.from}</p>
-        {email.snippet && <p className="truncate text-sm text-faint">{email.snippet}</p>}
-        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5">
+        <div className="min-w-0 lg:flex lg:gap-2">
+          <div className="min-w-0 lg:max-w-[45%] lg:shrink-0">
+            <p className="truncate text-sm text-muted">{email.from}</p>
+          </div>
+          {email.snippet && <p className="min-w-0 truncate text-sm text-faint">{email.snippet}</p>}
+        </div>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 lg:mt-0 lg:max-w-88 lg:justify-end">
           <ConnectionChip connection={email.connection} colorIndex={colorIndex} />
           <Badge>{email.category}</Badge>
           <Badge tone={email.action === "needs_action" ? "warn" : "neutral"}>{ACTION_LABEL[email.action] ?? email.action}</Badge>

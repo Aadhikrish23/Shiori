@@ -566,3 +566,15 @@ test("hosted: with no Google app, a mailbox that needs a reconnect does not offe
   await expect(root(page).getByText("Needs reconnect")).toBeVisible();
   await expect(root(page).getByRole("button", { name: /^Reconnect/ })).toHaveCount(0);
 });
+
+// A host gives the app no height of its own: the screen still has to be filled.
+for (const [name, at] of [["signed in", "/dashboard"], ["signed out", "/login"]] as const) {
+  test(`hosted, tall window (${name}): the app reaches the bottom of the window`, async ({ page }) => {
+    await openHost(page, seededState({ connections: [] }), { at, size: { width: 1440, height: 1600 } });
+    await expect(root(page).getByRole("heading", { level: 1 })).toBeVisible();
+    // The installed shell's content area is only as tall as what is in it.
+    await page.addStyleTag({ content: ".shell { align-items: start !important; } .content { align-self: start !important; }" });
+    const app = await root(page).locator("[data-shiori-app] > div").first().boundingBox();
+    expect(app!.y + app!.height).toBeGreaterThanOrEqual(1600);
+  });
+}

@@ -12,11 +12,13 @@ import DeleteLabelDialog from "../components/DeleteLabelDialog";
 import LabelCard from "../components/LabelCard";
 import LabelFormDialog from "../components/LabelFormDialog";
 import { useLabels } from "../hooks/useLabels";
+import { useDashboard } from "../../dashboard/hooks/useDashboard";
 
 const Labels = () => {
   const labels = useLabels();
   const connections = useConnections();
   const colors = useConnectionColors();
+  const sorted = useDashboard(undefined, true).data?.labels;
   // `undefined` is closed, `null` is a new label, a Label is being edited.
   const [editing, setEditing] = useState<Label | null | undefined>(undefined);
   const [deleting, setDeleting] = useState<Label | null>(null);
@@ -72,6 +74,7 @@ const Labels = () => {
           {list.map((label) => (
             <LabelCard
               key={label.id}
+              sorted={sorted && (sorted.find((s) => s.category?.toLowerCase() === label.name.toLowerCase())?.count ?? 0)}
               label={label}
               connections={connections.data ?? []}
               colors={colors}

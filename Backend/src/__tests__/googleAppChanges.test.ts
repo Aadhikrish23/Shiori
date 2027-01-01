@@ -6,7 +6,7 @@ import { openGoogleApp } from "../module/googleApp";
 import { resolveCryptoSecret } from "../module/cryptoSecret";
 import { bindRuntime, runtime } from "../module/runtime";
 import type { FilesApi } from "../module/contract";
-import { archiveNoiseEmails, getEmailOverview } from "../services/emailServices";
+import { archiveNoiseEmails, getEmailList, getEmailOverview } from "../services/emailServices";
 import { GmailProvider, ReconnectRequired } from "../services/providers";
 import { cleanupAccounts, makeAccount, makeConnection, newRun } from "./helpers/fakes";
 import { rebindBootstrap } from "./helpers/bootstrap";
@@ -64,4 +64,17 @@ test("a damaged Google app file means not set up, and can be uploaded again", as
 
 test("a damaged secret still stops the start, naming the file", async () => {
   await assert.rejects(resolveCryptoSecret(undefined, holding("")), /keys\/crypto-secret/);
+});
+
+test("inInbox=true lists only what is still in the inbox; left out it lists everything", async () => {
+  const account = await makeAccount();
+  accounts.push(account.id);
+  const connection = await makeConnection(account.id, `${run}-inbox@example.com`);
+  const data = { category: "work", type: "promotion", action: "noise", confidence: 1, subject: "s", from: "f", snippet: "x" };
+  await processedMessageRepo.markAsProcessed(connection.id, "kept", data);
+  await processedMessageRepo.markAsProcessed(connection.id, "gone", data);
+  await processedMessageRepo.saveArchived(connection.id, "gone", []);
+  assert.equal((await getEmailList(account.id, { action: "noise" })).pagination.total, 2);
+  const inbox = await getEmailList(account.id, { action: "noise", inInbox: "true" });
+  assert.deepEqual(inbox.data.map((m) => m.externalId), ["kept"]);
 });

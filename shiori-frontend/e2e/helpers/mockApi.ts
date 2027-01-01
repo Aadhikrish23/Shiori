@@ -862,6 +862,7 @@ const routes: Array<[string, RegExp, Handler]> = [
       if (q.get("label")) rows = rows.filter((e) => e.category === q.get("label"));
       // Archived messages are listed too unless asked for alone (isArchived=true is "only archived", never "hide them").
       if (q.get("isArchived") === "true") rows = rows.filter((e) => e.isArchived);
+      if (q.get("inInbox") === "true") rows = rows.filter((e) => !e.isArchived);
       if (q.get("isImportant") === "true") rows = rows.filter((e) => e.isImportant);
       rows.sort((a, b) => Date.parse(b.processedAt) - Date.parse(a.processedAt));
       const data = rows.slice((page - 1) * limit, page * limit).map((e) => emailView(state, e));

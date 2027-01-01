@@ -3,7 +3,7 @@
   "id": "shiori",
   "name": "Shiori",
   "description": "Email manager: label, archive and reply drafts. Never sends.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "kind": "module",
   "engines": {
     "hina": ">=0.1.0 <1.0.0"
